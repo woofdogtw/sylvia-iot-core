@@ -12,8 +12,8 @@ use axum::{
     http::Method,
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use futures::future::BoxFuture;
+use jiff::Timestamp;
 use reqwest;
 use serde::{self, Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -172,7 +172,7 @@ where
                 Some(q) => q,
             };
 
-            let req_time = Utc::now();
+            let req_time = Timestamp::now();
 
             // Collect body (and generate a new stream) and information for logging the operation.
             let source_ip = match req.extensions().get::<ConnectInfo<SocketAddr>>() {
@@ -229,14 +229,14 @@ where
                 Err(_) => return Ok(res),
                 Ok(token_info) => token_info,
             };
-            let res_time = Utc::now();
+            let res_time = Timestamp::now();
             let msg = SendDataMsg {
                 kind: DataMsgKind::OPERATION.to_string(),
                 data: SendDataKind::Operation {
                     data_id: strings::random_id(&req_time, DATA_ID_RAND_LEN),
                     req_time: strings::time_str(&req_time),
                     res_time: strings::time_str(&res_time),
-                    latency_ms: res_time.timestamp_millis() - req_time.timestamp_millis(),
+                    latency_ms: res_time.as_millisecond() - req_time.as_millisecond(),
                     status: res.status().as_u16() as isize,
                     source_ip,
                     method,

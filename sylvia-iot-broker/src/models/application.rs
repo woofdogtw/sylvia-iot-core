@@ -3,7 +3,7 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 /// The item content.
@@ -13,8 +13,8 @@ pub struct Application {
     pub code: String,
     pub unit_id: String,
     pub unit_code: String,
-    pub created_at: DateTime<Utc>,
-    pub modified_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub modified_at: Timestamp,
     pub host_uri: String,
     pub name: String,
     pub info: Map<String, Value>,
@@ -82,7 +82,7 @@ pub struct UpdateQueryCond<'a> {
 /// The update fields by using [`Some`]s.
 #[derive(Default)]
 pub struct Updates<'a> {
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<Timestamp>,
     pub host_uri: Option<&'a str>,
     pub name: Option<&'a str>,
     pub info: Option<&'a Map<String, Value>>,

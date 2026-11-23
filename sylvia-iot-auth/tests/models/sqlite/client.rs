@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use sql_builder::{SqlBuilder, quote};
 use sqlx::AssertSqlSafe;
@@ -8,6 +7,7 @@ use sqlx::AssertSqlSafe;
 use sylvia_iot_auth::models::{Model, client::QueryCond};
 
 use super::{super::common::client as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 const TABLE_NAME: &'static str = "client";
 const FIELDS: &'static [&'static str] = &[
@@ -49,13 +49,13 @@ pub fn get_by_client_id(context: &mut SpecContext<TestState>) -> Result<(), Stri
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().client();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let sql = match SqlBuilder::insert_into(TABLE_NAME)
         .fields(FIELDS)
         .values(&vec![
             quote("client_id_get_none"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             "NULL".to_string(),
             quote(""),
             quote(""),
@@ -110,8 +110,8 @@ pub fn get_by_client_id(context: &mut SpecContext<TestState>) -> Result<(), Stri
         .fields(FIELDS)
         .values(&vec![
             quote("client_id_get_some"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("secret_get"),
             quote("uri1 uri2"),
             quote("scope1 scope2"),
@@ -160,7 +160,7 @@ pub fn get_by_user_client(context: &mut SpecContext<TestState>) -> Result<(), St
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().client();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let client_id_get = "client_id_get";
     let client_id_not_get = "client_id_not_get";
     let client_id_get_other = "client_id_get_other";
@@ -168,8 +168,8 @@ pub fn get_by_user_client(context: &mut SpecContext<TestState>) -> Result<(), St
         .fields(FIELDS)
         .values(&vec![
             quote(client_id_get),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             "NULL".to_string(),
             quote(""),
             quote(""),
@@ -190,8 +190,8 @@ pub fn get_by_user_client(context: &mut SpecContext<TestState>) -> Result<(), St
         .fields(FIELDS)
         .values(&vec![
             quote(client_id_not_get),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             "NULL".to_string(),
             quote(""),
             quote(""),
@@ -212,8 +212,8 @@ pub fn get_by_user_client(context: &mut SpecContext<TestState>) -> Result<(), St
         .fields(FIELDS)
         .values(&vec![
             quote(client_id_get_other),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             "NULL".to_string(),
             quote(""),
             quote(""),

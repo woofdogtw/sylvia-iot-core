@@ -10,10 +10,10 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose};
 use bytes::{Bytes, BytesMut};
-use chrono::Utc;
 use csv::WriterBuilder;
 use futures_util::StreamExt;
 use hex;
+use jiff::Timestamp;
 use log::error;
 use reqwest;
 use serde::{Deserialize, Serialize};
@@ -1074,7 +1074,7 @@ async fn post_network_uldata(
     let hostname = hostname.as_str();
     let scheme = uri.scheme();
     let payload = match serde_json::to_string(&UlData {
-        time: strings::time_str(&Utc::now()),
+        time: strings::time_str(&Timestamp::now()),
         network_addr: device.network_addr,
         data: body.data.payload.clone(),
         ..Default::default()

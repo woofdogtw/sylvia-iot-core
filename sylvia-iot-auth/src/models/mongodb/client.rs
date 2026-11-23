@@ -15,6 +15,7 @@ use super::super::client::{
     Client, ClientModel, Cursor, ListOptions, ListQueryCond, QueryCond, SortKey, UpdateQueryCond,
     Updates,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -130,8 +131,8 @@ impl ClientModel for Model {
         if let Some(item) = cursor.try_next().await? {
             return Ok(Some(Client {
                 client_id: item.client_id,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 client_secret: item.client_secret,
                 redirect_uris: item.redirect_uris,
                 scopes: item.scopes,
@@ -146,8 +147,8 @@ impl ClientModel for Model {
     async fn add(&self, client: &Client) -> Result<(), Box<dyn StdError>> {
         let item = Schema {
             client_id: client.client_id.clone(),
-            created_at: client.created_at.into(),
-            modified_at: client.modified_at.into(),
+            created_at: to_bson_time(&client.created_at),
+            modified_at: to_bson_time(&client.modified_at),
             client_secret: client.client_secret.clone(),
             redirect_uris: client.redirect_uris.clone(),
             scopes: client.scopes.clone(),
@@ -201,8 +202,8 @@ impl Cursor for DbCursor {
             self.offset += 1;
             return Ok(Some(Client {
                 client_id: item.client_id,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 client_secret: item.client_secret,
                 redirect_uris: item.redirect_uris,
                 scopes: item.scopes,
@@ -298,10 +299,7 @@ fn get_update_doc(updates: &Updates) -> Option<Document> {
     let mut count = 0;
     let mut document = Document::new();
     if let Some(value) = updates.modified_at.as_ref() {
-        document.insert(
-            "modifiedAt",
-            DateTime::from_millis(value.timestamp_millis()),
-        );
+        document.insert("modifiedAt", to_bson_time(value));
         count += 1;
     }
     if let Some(value) = updates.client_secret.as_ref() {

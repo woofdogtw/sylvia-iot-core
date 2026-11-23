@@ -1,11 +1,11 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
 
 use super::super::refresh_token::{QueryCond, RefreshToken, RefreshTokenModel};
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -82,7 +82,7 @@ impl RefreshTokenModel for Model {
         };
         Ok(Some(RefreshToken {
             refresh_token: row.refresh_token,
-            expires_at: Utc.timestamp_nanos(row.expires_at * 1000000),
+            expires_at: timestamp::from_millis(row.expires_at),
             scope: row.scope,
             client_id: row.client_id,
             user_id: row.user_id,
@@ -97,7 +97,7 @@ impl RefreshTokenModel for Model {
         };
         let values = vec![
             quote(token.refresh_token.as_str()),
-            token.expires_at.timestamp_millis().to_string(),
+            token.expires_at.as_millisecond().to_string(),
             scope,
             quote(token.client_id.as_str()),
             quote(token.redirect_uri.as_str()),

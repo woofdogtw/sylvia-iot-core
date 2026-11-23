@@ -11,6 +11,8 @@ use serde::Deserialize;
 
 use sylvia_iot_data::models::{Model, coremgr_opdata::CoremgrOpData};
 
+use sylvia_iot_corelib::timestamp;
+
 use super::{super::common::coremgr_opdata as common_test, STATE, TestState};
 
 struct Db<'a> {
@@ -195,8 +197,8 @@ impl<'a> common_test::Db for Db<'a> {
         if let Some(item) = cursor.try_next().await? {
             return Ok(Some(CoremgrOpData {
                 data_id: item.data_id,
-                req_time: item.req_time.into(),
-                res_time: item.res_time.into(),
+                req_time: timestamp::from_millis(item.req_time.timestamp_millis()),
+                res_time: timestamp::from_millis(item.res_time.timestamp_millis()),
                 latency_ms: item.latency_ms,
                 status: item.status,
                 source_ip: item.source_ip,

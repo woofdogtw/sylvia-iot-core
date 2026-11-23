@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use chrono::{TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::SpecContext;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -345,17 +345,13 @@ pub fn operation(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = state.sqlite.as_ref().unwrap();
 
     runtime.block_on(async {
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data = SendDataMsg::CmOpData {
             kind: "operation".to_string(),
             data: CmOpData {
                 data_id: "data_id1".to_string(),
                 req_time: strings::time_str(&now),
-                res_time: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                res_time: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 latency_ms: 1,
                 status: 200,
                 source_ip: "::1".to_string(),
@@ -381,7 +377,7 @@ pub fn operation(context: &mut SpecContext<TestState>) -> Result<(), String> {
             data: CmOpData {
                 data_id: "data_id2".to_string(),
                 req_time: strings::time_str(&now),
-                res_time: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 2000000))),
+                res_time: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
                 latency_ms: 2,
                 status: 400,
                 source_ip: "::1".to_string(),
@@ -442,7 +438,7 @@ pub fn operation_wrong(context: &mut SpecContext<TestState>) -> Result<(), Strin
             return Err(format!("send kind error: {}", e));
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut content = CmOpData {
             data_id: "data_id1".to_string(),
             req_time: "2022-20-28T00:00:00Z".to_string(),

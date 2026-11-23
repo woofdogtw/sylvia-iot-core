@@ -3,7 +3,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -23,6 +23,7 @@ use super::{
     },
     request, response,
 };
+use sylvia_iot_corelib::timestamp;
 
 pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
@@ -1102,7 +1103,7 @@ fn test_post(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let req = server
         .post("/broker/api/v1/unit")
         .add_header(
@@ -1111,7 +1112,7 @@ fn test_post(
         )
         .json(param);
     let resp = runtime.block_on(async { req.await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let status = resp.status_code();
     if status != StatusCode::OK {
         let body: ApiError = resp.json();
@@ -1389,17 +1390,21 @@ fn test_get(
     expect(body.data.unit_id.as_str()).to_equal(unit_info.unit_id.as_str())?;
     expect(body.data.code.as_str()).to_equal(unit_info.code.as_str())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.created_at.as_str())
+        body.data
+            .created_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(unit_info.created_at.timestamp_millis())?;
+    .to_equal(unit_info.created_at.as_millisecond())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.modified_at.as_str())
+        body.data
+            .modified_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(unit_info.modified_at.timestamp_millis())?;
+    .to_equal(unit_info.modified_at.as_millisecond())?;
     expect(body.data.owner_id.as_str()).to_equal(unit_info.owner_id.as_str())?;
     expect(body.data.member_ids.as_slice()).to_equal(unit_info.member_ids.as_slice())?;
     expect(body.data.name.as_str()).to_equal(unit_info.name.as_str())?;
@@ -1442,7 +1447,7 @@ fn test_patch(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let mut info = Map::<String, Value>::new();
     info.insert(
         "key_update".to_string(),
@@ -1466,7 +1471,7 @@ fn test_patch(
     let resp = runtime.block_on(async { req.await });
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
 
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let unit_info = get_unit_model(runtime, state, unit_id, true)?.unwrap();
     expect(unit_info.modified_at.ge(&time_before)).to_equal(true)?;
     expect(unit_info.modified_at.le(&time_after)).to_equal(true)?;
@@ -1649,7 +1654,7 @@ fn count_list_dataset(
     runtime: &Runtime,
     state: &routes::State,
 ) -> Result<(usize, usize, usize), String> {
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let mut unit = create_unit("test", "manager");
     unit.created_at = now;
@@ -1662,8 +1667,8 @@ fn count_list_dataset(
     })?;
 
     let mut unit = create_unit("manager1", "manager");
-    unit.created_at = now + TimeDelta::try_milliseconds(1).unwrap();
-    unit.modified_at = now + TimeDelta::try_milliseconds(4).unwrap();
+    unit.created_at = now + SignedDuration::from_millis(1);
+    unit.modified_at = now + SignedDuration::from_millis(4);
     runtime.block_on(async {
         if let Err(e) = state.model.unit().add(&unit).await {
             return Err(format!("add unit {} error: {}", unit.unit_id, e));
@@ -1672,8 +1677,8 @@ fn count_list_dataset(
     })?;
 
     let mut unit = create_unit("manager2", "manager");
-    unit.created_at = now + TimeDelta::try_milliseconds(2).unwrap();
-    unit.modified_at = now + TimeDelta::try_milliseconds(3).unwrap();
+    unit.created_at = now + SignedDuration::from_millis(2);
+    unit.modified_at = now + SignedDuration::from_millis(3);
     runtime.block_on(async {
         if let Err(e) = state.model.unit().add(&unit).await {
             return Err(format!("add unit {} error: {}", unit.unit_id, e));
@@ -1682,8 +1687,8 @@ fn count_list_dataset(
     })?;
 
     let mut unit = create_unit("owner1", "owner");
-    unit.created_at = now + TimeDelta::try_milliseconds(3).unwrap();
-    unit.modified_at = now + TimeDelta::try_milliseconds(2).unwrap();
+    unit.created_at = now + SignedDuration::from_millis(3);
+    unit.modified_at = now + SignedDuration::from_millis(2);
     unit.name = "owner2".to_string();
     runtime.block_on(async {
         if let Err(e) = state.model.unit().add(&unit).await {
@@ -1693,8 +1698,8 @@ fn count_list_dataset(
     })?;
 
     let mut unit = create_unit("owner2", "owner");
-    unit.created_at = now + TimeDelta::try_milliseconds(4).unwrap();
-    unit.modified_at = now + TimeDelta::try_milliseconds(1).unwrap();
+    unit.created_at = now + SignedDuration::from_millis(4);
+    unit.modified_at = now + SignedDuration::from_millis(1);
     unit.member_ids.push("member".to_string());
     unit.name = "owner1".to_string();
     runtime.block_on(async {

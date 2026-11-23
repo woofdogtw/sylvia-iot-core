@@ -14,6 +14,7 @@ use sylvia_iot_corelib::strings;
 use super::super::user::{
     Cursor, ListOptions, ListQueryCond, QueryCond, SortKey, Updates, User, UserModel,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -135,19 +136,19 @@ impl UserModel for Model {
             return Ok(Some(User {
                 user_id: user.user_id,
                 account: user.account,
-                created_at: user.created_at.into(),
-                modified_at: user.modified_at.into(),
+                created_at: from_bson_time(&user.created_at),
+                modified_at: from_bson_time(&user.modified_at),
                 verified_at: match user.verified_at {
                     None => None,
-                    Some(value) => Some(value.into()),
+                    Some(value) => Some(from_bson_time(&value)),
                 },
                 expired_at: match user.expired_at {
                     None => None,
-                    Some(value) => Some(value.into()),
+                    Some(value) => Some(from_bson_time(&value)),
                 },
                 disabled_at: match user.disabled_at {
                     None => None,
-                    Some(value) => Some(value.into()),
+                    Some(value) => Some(from_bson_time(&value)),
                 },
                 roles: user.roles,
                 password: user.password,
@@ -163,19 +164,19 @@ impl UserModel for Model {
         let item = Schema {
             user_id: user.user_id.clone(),
             account: user.account.to_lowercase(),
-            created_at: user.created_at.into(),
-            modified_at: user.modified_at.into(),
+            created_at: to_bson_time(&user.created_at),
+            modified_at: to_bson_time(&user.modified_at),
             verified_at: match user.verified_at {
                 None => None,
-                Some(value) => Some(value.into()),
+                Some(value) => Some(to_bson_time(&value)),
             },
             expired_at: match user.expired_at {
                 None => None,
-                Some(value) => Some(value.into()),
+                Some(value) => Some(to_bson_time(&value)),
             },
             disabled_at: match user.disabled_at {
                 None => None,
-                Some(value) => Some(value.into()),
+                Some(value) => Some(to_bson_time(&value)),
             },
             roles: user.roles.clone(),
             password: user.password.clone(),
@@ -226,19 +227,19 @@ impl Cursor for DbCursor {
             return Ok(Some(User {
                 user_id: item.user_id,
                 account: item.account,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 verified_at: match item.verified_at {
                     None => None,
-                    Some(value) => Some(value.into()),
+                    Some(value) => Some(from_bson_time(&value)),
                 },
                 expired_at: match item.expired_at {
                     None => None,
-                    Some(value) => Some(value.into()),
+                    Some(value) => Some(from_bson_time(&value)),
                 },
                 disabled_at: match item.disabled_at {
                     None => None,
-                    Some(value) => Some(value.into()),
+                    Some(value) => Some(from_bson_time(&value)),
                 },
                 roles: item.roles,
                 password: item.password,
@@ -352,17 +353,11 @@ fn get_update_doc(updates: &Updates) -> Option<Document> {
     let mut count = 0;
     let mut document = Document::new();
     if let Some(value) = updates.modified_at.as_ref() {
-        document.insert(
-            "modifiedAt",
-            DateTime::from_millis(value.timestamp_millis()),
-        );
+        document.insert("modifiedAt", to_bson_time(value));
         count += 1;
     }
     if let Some(value) = updates.verified_at.as_ref() {
-        document.insert(
-            "verifiedAt",
-            DateTime::from_millis(value.timestamp_millis()),
-        );
+        document.insert("verifiedAt", to_bson_time(value));
         count += 1;
     }
     if let Some(value) = updates.expired_at.as_ref() {
@@ -371,7 +366,7 @@ fn get_update_doc(updates: &Updates) -> Option<Document> {
                 document.insert("expiredAt", Bson::Null);
             }
             Some(value) => {
-                document.insert("expiredAt", DateTime::from_millis(value.timestamp_millis()));
+                document.insert("expiredAt", to_bson_time(value));
             }
         }
         count += 1;
@@ -382,10 +377,7 @@ fn get_update_doc(updates: &Updates) -> Option<Document> {
                 document.insert("disabledAt", Bson::Null);
             }
             Some(value) => {
-                document.insert(
-                    "disabledAt",
-                    DateTime::from_millis(value.timestamp_millis()),
-                );
+                document.insert("disabledAt", to_bson_time(value));
             }
         }
         count += 1;

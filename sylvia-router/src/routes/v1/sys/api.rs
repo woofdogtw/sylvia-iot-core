@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use axum::{extract::State, response::IntoResponse};
-use chrono::Utc;
+use jiff::Timestamp;
 use sylvia_iot_sdk::util::{err::ErrResp, http::Json, strings};
 use tokio::task;
 
@@ -60,7 +60,7 @@ pub async fn get_usage(State(state): State<AppState>) -> impl IntoResponse {
 pub async fn get_time() -> impl IntoResponse {
     Json(response::GetTime {
         data: response::GetTimeData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
         },
     })
 }

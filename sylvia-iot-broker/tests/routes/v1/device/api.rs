@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -14,7 +14,7 @@ use sylvia_iot_broker::{
     models::device::{ListOptions, ListQueryCond, QueryCond, SortCond, SortKey},
     routes,
 };
-use sylvia_iot_corelib::{err, strings};
+use sylvia_iot_corelib::{err, strings, timestamp};
 
 use super::{
     super::{
@@ -3783,7 +3783,7 @@ fn test_post(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let req = server
         .post("/broker/api/v1/device")
         .add_header(
@@ -3792,7 +3792,7 @@ fn test_post(
         )
         .json(param);
     let resp = runtime.block_on(async { req.await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let status = resp.status_code();
     if status != StatusCode::OK {
         let body: ApiError = resp.json();
@@ -4321,17 +4321,21 @@ fn test_get(
     expect(body.data.network_code.as_str()).to_equal(device_info.network_code.as_str())?;
     expect(body.data.network_addr.as_str()).to_equal(device_info.network_addr.as_str())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.created_at.as_str())
+        body.data
+            .created_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(device_info.created_at.timestamp_millis())?;
+    .to_equal(device_info.created_at.as_millisecond())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.modified_at.as_str())
+        body.data
+            .modified_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(device_info.modified_at.timestamp_millis())?;
+    .to_equal(device_info.modified_at.as_millisecond())?;
     expect(body.data.profile.as_str()).to_equal(device_info.profile.as_str())?;
     expect(body.data.name.as_str()).to_equal(device_info.name.as_str())?;
     expect(body.data.info).to_equal(device_info.info)
@@ -4376,7 +4380,7 @@ fn test_patch(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let mut info = Map::<String, Value>::new();
     info.insert(
         "key_update".to_string(),
@@ -4416,7 +4420,7 @@ fn test_patch(
 
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
 
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let device_info = get_device_model(runtime, state, device_id, true)?.unwrap();
     if new_network.0 != "" {
         expect(device_info.network_id.as_str()).to_equal(new_network.0)?;
@@ -4521,11 +4525,11 @@ fn count_list_dataset(
     add_network_model(runtime, state, "manager", "manager", "amqp://host")?;
     add_network_model(runtime, state, "owner1", "owner1", "amqp://host")?;
     add_network_model(runtime, state, "owner2", "owner2", "amqp://host")?;
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let mut device = create_device("manager", "public", "manager-public", true, "owner1");
-    device.created_at = now - TimeDelta::try_milliseconds(2).unwrap();
-    device.modified_at = now - TimeDelta::try_milliseconds(2).unwrap();
+    device.created_at = now - SignedDuration::from_millis(2);
+    device.modified_at = now - SignedDuration::from_millis(2);
     runtime.block_on(async {
         if let Err(e) = state.model.device().add(&device).await {
             return Err(format!("add device {} error: {}", device.device_id, e));
@@ -4534,8 +4538,8 @@ fn count_list_dataset(
     })?;
 
     let mut device = create_device("owner1", "public", "owner-public", true, "public");
-    device.created_at = now - TimeDelta::try_milliseconds(1).unwrap();
-    device.modified_at = now - TimeDelta::try_milliseconds(1).unwrap();
+    device.created_at = now - SignedDuration::from_millis(1);
+    device.modified_at = now - SignedDuration::from_millis(1);
     runtime.block_on(async {
         if let Err(e) = state.model.device().add(&device).await {
             return Err(format!("add device {} error: {}", device.device_id, e));
@@ -4545,7 +4549,7 @@ fn count_list_dataset(
 
     let mut device = create_device("manager", "manager", "manager", true, "");
     device.created_at = now;
-    device.modified_at = now + TimeDelta::try_milliseconds(5).unwrap();
+    device.modified_at = now + SignedDuration::from_millis(5);
     runtime.block_on(async {
         if let Err(e) = state.model.device().add(&device).await {
             return Err(format!("add device {} error: {}", device.device_id, e));
@@ -4554,8 +4558,8 @@ fn count_list_dataset(
     })?;
 
     let mut device = create_device("owner1", "owner1", "owner1-1", true, "owner1");
-    device.created_at = now + TimeDelta::try_milliseconds(1).unwrap();
-    device.modified_at = now + TimeDelta::try_milliseconds(4).unwrap();
+    device.created_at = now + SignedDuration::from_millis(1);
+    device.modified_at = now + SignedDuration::from_millis(4);
     runtime.block_on(async {
         if let Err(e) = state.model.device().add(&device).await {
             return Err(format!("add device {} error: {}", device.device_id, e));
@@ -4564,8 +4568,8 @@ fn count_list_dataset(
     })?;
 
     let mut device = create_device("owner1", "owner1", "owner1-2", true, "owner1");
-    device.created_at = now + TimeDelta::try_milliseconds(2).unwrap();
-    device.modified_at = now + TimeDelta::try_milliseconds(3).unwrap();
+    device.created_at = now + SignedDuration::from_millis(2);
+    device.modified_at = now + SignedDuration::from_millis(3);
     runtime.block_on(async {
         if let Err(e) = state.model.device().add(&device).await {
             return Err(format!("add device {} error: {}", device.device_id, e));
@@ -4574,8 +4578,8 @@ fn count_list_dataset(
     })?;
 
     let mut device = create_device("owner1", "owner1", "owner1-3", true, "owner1");
-    device.created_at = now + TimeDelta::try_milliseconds(3).unwrap();
-    device.modified_at = now + TimeDelta::try_milliseconds(2).unwrap();
+    device.created_at = now + SignedDuration::from_millis(3);
+    device.modified_at = now + SignedDuration::from_millis(2);
     runtime.block_on(async {
         if let Err(e) = state.model.device().add(&device).await {
             return Err(format!("add device {} error: {}", device.device_id, e));
@@ -4584,8 +4588,8 @@ fn count_list_dataset(
     })?;
 
     let mut device = create_device("owner2", "owner2", "owner2-1", true, "owner1");
-    device.created_at = now + TimeDelta::try_milliseconds(4).unwrap();
-    device.modified_at = now + TimeDelta::try_milliseconds(1).unwrap();
+    device.created_at = now + SignedDuration::from_millis(4);
+    device.modified_at = now + SignedDuration::from_millis(1);
     device.name = "owner2-2".to_string();
     runtime.block_on(async {
         if let Err(e) = state.model.device().add(&device).await {
@@ -4595,7 +4599,7 @@ fn count_list_dataset(
     })?;
 
     let mut device = create_device("owner2", "owner2", "owner2-2", true, "owner2");
-    device.created_at = now + TimeDelta::try_milliseconds(5).unwrap();
+    device.created_at = now + SignedDuration::from_millis(5);
     device.modified_at = now;
     device.name = "owner2-1".to_string();
     runtime.block_on(async {

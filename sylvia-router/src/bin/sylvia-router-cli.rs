@@ -4,8 +4,8 @@ use std::{
     io::{Error as IoError, ErrorKind},
 };
 
-use chrono::Utc;
 use clap::{Arg, ArgMatches, Command};
+use jiff::Timestamp;
 use serde::Deserialize;
 use tokio;
 
@@ -28,16 +28,16 @@ async fn main() -> Result<(), Box<dyn StdError>> {
         Err(e) => return Err(e),
         Ok((conf, args)) => (conf, args),
     };
-    let start = Utc::now().timestamp_millis();
+    let start = Timestamp::now().as_millisecond();
     match coremgr_cli_libs::run(&conf.coremgr_cli, &args).await {
         Err(e) => {
-            let diff = Utc::now().timestamp_millis() - start;
+            let diff = Timestamp::now().as_millisecond() - start;
             println!("Error ({} ms): {}", diff, e);
             Err(e)
         }
         Ok(None) => match cli::run(&conf.router, &conf.coremgr_cli, &args).await {
             Err(e) => {
-                let diff = Utc::now().timestamp_millis() - start;
+                let diff = Timestamp::now().as_millisecond() - start;
                 println!("Error ({} ms): {}", diff, e);
                 Err(e)
             }
@@ -49,12 +49,12 @@ async fn main() -> Result<(), Box<dyn StdError>> {
                 )))
             }
             Ok(Some(_)) => {
-                println!("OK ({} ms)", Utc::now().timestamp_millis() - start);
+                println!("OK ({} ms)", Timestamp::now().as_millisecond() - start);
                 Ok(())
             }
         },
         Ok(Some(_)) => {
-            println!("OK ({} ms)", Utc::now().timestamp_millis() - start);
+            println!("OK ({} ms)", Timestamp::now().as_millisecond() - start);
             Ok(())
         }
     }

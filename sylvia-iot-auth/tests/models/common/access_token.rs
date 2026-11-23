@@ -1,15 +1,15 @@
-use chrono::{SubsecRound, Utc};
 use laboratory::expect;
 use tokio::runtime::Runtime;
 
 use sylvia_iot_auth::models::access_token::{AccessToken, AccessTokenModel, QueryCond};
+use sylvia_iot_corelib::timestamp;
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn AccessTokenModel) -> Result<(), String> {
     let token = AccessToken {
         access_token: "token_add_none".to_string(),
         refresh_token: None,
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: None,
         client_id: "client_id_add".to_string(),
         redirect_uri: "redirect_uri_add".to_string(),
@@ -31,7 +31,7 @@ pub fn add(runtime: &Runtime, model: &dyn AccessTokenModel) -> Result<(), String
     let token = AccessToken {
         access_token: "token_add_some".to_string(),
         refresh_token: Some("token_add_some".to_string()),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_add".to_string()),
         client_id: "client_id_add".to_string(),
         redirect_uri: "redirect_uri_add".to_string(),
@@ -56,7 +56,7 @@ pub fn add_dup(runtime: &Runtime, model: &dyn AccessTokenModel) -> Result<(), St
     let token = AccessToken {
         access_token: "token_add".to_string(),
         refresh_token: Some("token_add".to_string()),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_add".to_string()),
         client_id: "client_id_add".to_string(),
         redirect_uri: "redirect_uri_add".to_string(),
@@ -78,7 +78,7 @@ pub fn del_by_access_token(runtime: &Runtime, model: &dyn AccessTokenModel) -> R
     let mut token = AccessToken {
         access_token: token_del.to_string(),
         refresh_token: Some(token_not_del.to_string()),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_del".to_string()),
         client_id: "client_id_del".to_string(),
         redirect_uri: "redirect_uri_del".to_string(),
@@ -120,7 +120,7 @@ pub fn del_by_refresh_token(runtime: &Runtime, model: &dyn AccessTokenModel) -> 
     let mut token = AccessToken {
         access_token: token_not_del.to_string(),
         refresh_token: Some(token_del.to_string()),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_del".to_string()),
         client_id: "client_id_del".to_string(),
         redirect_uri: "redirect_uri_del".to_string(),
@@ -161,7 +161,7 @@ pub fn del_twice(runtime: &Runtime, model: &dyn AccessTokenModel) -> Result<(), 
     let token = AccessToken {
         access_token: token_del.to_string(),
         refresh_token: None,
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_del".to_string()),
         client_id: "client_id_del".to_string(),
         redirect_uri: "redirect_uri_del".to_string(),
@@ -189,7 +189,7 @@ pub fn del_by_client_id(runtime: &Runtime, model: &dyn AccessTokenModel) -> Resu
     let mut token = AccessToken {
         access_token: token_del1.to_string(),
         refresh_token: None,
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_del".to_string()),
         client_id: "client_id_del".to_string(),
         redirect_uri: "redirect_uri_del".to_string(),
@@ -241,7 +241,7 @@ pub fn del_by_user_id(runtime: &Runtime, model: &dyn AccessTokenModel) -> Result
     let mut token = AccessToken {
         access_token: token_del1.to_string(),
         refresh_token: None,
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_del".to_string()),
         client_id: "client_id_del".to_string(),
         redirect_uri: "redirect_uri_del".to_string(),
@@ -292,7 +292,7 @@ pub fn del_by_user_client(runtime: &Runtime, model: &dyn AccessTokenModel) -> Re
     let mut token = AccessToken {
         access_token: token_del.to_string(),
         refresh_token: None,
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_del".to_string()),
         client_id: "client_id_del".to_string(),
         redirect_uri: "redirect_uri_del".to_string(),

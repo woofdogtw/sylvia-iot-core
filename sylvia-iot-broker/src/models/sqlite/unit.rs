@@ -1,7 +1,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -13,6 +12,7 @@ use super::{
     },
     build_where_like,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -155,8 +155,8 @@ impl UnitModel for Model {
             list.push(Unit {
                 unit_id: row.unit_id,
                 code: row.code,
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-                modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
+                modified_at: timestamp::from_millis(row.modified_at),
                 owner_id: row.owner_id,
                 member_ids,
                 name: row.name,
@@ -211,8 +211,8 @@ impl UnitModel for Model {
         Ok(Some(Unit {
             unit_id: row.unit_id,
             code: row.code,
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-            modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
+            modified_at: timestamp::from_millis(row.modified_at),
             owner_id: row.owner_id,
             member_ids,
             name: row.name,
@@ -228,8 +228,8 @@ impl UnitModel for Model {
         let values = vec![
             quote(unit.unit_id.as_str()),
             quote(unit.code.as_str()),
-            unit.created_at.timestamp_millis().to_string(),
-            unit.modified_at.timestamp_millis().to_string(),
+            unit.created_at.as_millisecond().to_string(),
+            unit.modified_at.as_millisecond().to_string(),
             quote(unit.owner_id.as_str()),
             quote(unit.member_ids.join(" ")),
             quote(unit.name.as_str()),
@@ -372,7 +372,7 @@ fn build_update_where<'a>(
 ) -> Option<&'a mut SqlBuilder> {
     let mut count = 0;
     if let Some(value) = updates.modified_at.as_ref() {
-        builder.set("modified_at", value.timestamp_millis());
+        builder.set("modified_at", value.as_millisecond());
         count += 1;
     }
     if let Some(value) = updates.owner_id.as_ref() {

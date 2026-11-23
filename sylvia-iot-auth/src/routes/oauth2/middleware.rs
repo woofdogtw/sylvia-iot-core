@@ -11,8 +11,8 @@ use axum::{
     http::{Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use futures::future::BoxFuture;
+use jiff::Timestamp;
 use oxide_auth::code_grant::resource::{Error as ResourceError, Request as OxideResourceRequest};
 use oxide_auth_async::code_grant;
 use tower::{Layer, Service};
@@ -141,7 +141,7 @@ where
                         if user.disabled_at.is_some()
                             || user
                                 .expired_at
-                                .is_some_and(|expired_at| Utc::now() >= expired_at)
+                                .is_some_and(|expired_at| Timestamp::now() >= expired_at)
                         {
                             let e = ErrResp::ErrAuth(Some("user disabled or expired".to_string()));
                             return Ok(e.into_response());

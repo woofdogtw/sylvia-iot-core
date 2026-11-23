@@ -13,6 +13,7 @@ use super::super::coremgr_opdata::{
     CoremgrOpData, CoremgrOpDataModel, Cursor, EXPIRES, ListOptions, ListQueryCond, QueryCond,
     SortKey,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -129,8 +130,8 @@ impl CoremgrOpDataModel for Model {
     async fn add(&self, data: &CoremgrOpData) -> Result<(), Box<dyn StdError>> {
         let item = Schema {
             data_id: data.data_id.clone(),
-            req_time: data.req_time.into(),
-            res_time: data.res_time.into(),
+            req_time: to_bson_time(&data.req_time),
+            res_time: to_bson_time(&data.res_time),
             latency_ms: data.latency_ms,
             status: data.status,
             source_ip: data.source_ip.clone(),
@@ -176,8 +177,8 @@ impl Cursor for DbCursor {
             self.offset += 1;
             return Ok(Some(CoremgrOpData {
                 data_id: item.data_id,
-                req_time: item.req_time.into(),
-                res_time: item.res_time.into(),
+                req_time: from_bson_time(&item.req_time),
+                res_time: from_bson_time(&item.res_time),
                 latency_ms: item.latency_ms,
                 status: item.status,
                 source_ip: item.source_ip,
@@ -212,10 +213,10 @@ fn get_query_filter(cond: &QueryCond) -> Document {
     }
     let mut time_doc = Document::new();
     if let Some(value) = cond.req_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.req_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("reqTime", time_doc);
@@ -234,20 +235,20 @@ fn get_list_query_filter(cond: &ListQueryCond) -> Document {
     }
     let mut time_doc = Document::new();
     if let Some(value) = cond.req_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.req_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("reqTime", time_doc);
     }
     time_doc = Document::new();
     if let Some(value) = cond.res_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.res_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("resTime", time_doc);

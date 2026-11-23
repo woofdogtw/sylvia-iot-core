@@ -13,9 +13,9 @@ use axum::{
     http::Uri,
     response::Response,
 };
-use chrono::{SecondsFormat, Utc};
 use clap::{Arg, ArgMatches, Command};
 use futures::future::BoxFuture;
+use jiff::Timestamp;
 use log::{Level, LevelFilter, Record, info};
 use log4rs::{
     self,
@@ -25,6 +25,8 @@ use log4rs::{
 };
 use serde::{Deserialize, Serialize};
 use tower::{Layer, Service};
+
+use crate::strings;
 
 /// Logger configuration object.
 #[derive(Default, Deserialize)]
@@ -135,7 +137,7 @@ where
         let mut svc = self.service.clone();
 
         Box::pin(async move {
-            let start_time = Utc::now().timestamp_millis();
+            let start_time = Timestamp::now().as_millisecond();
             let remote = match req.extensions().get::<ConnectInfo<SocketAddr>>() {
                 None => "".to_string(),
                 Some(info) => info.0.to_string(),
@@ -145,7 +147,7 @@ where
 
             let res = svc.call(req).await?;
 
-            let latency = Utc::now().timestamp_millis() - start_time;
+            let latency = Timestamp::now().as_millisecond() - start_time;
             let status = res.status().as_u16();
 
             info!(
@@ -198,7 +200,7 @@ impl Encode for Log4jEncoder {
             }
             format!(
                 "{} {} [{}] {} {} {} ({} ms)\n",
-                Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                strings::time_str(&Timestamp::now()),
                 match &msg.status.chars().next() {
                     Some('4') => Level::Warn.as_str(),
                     Some('5') => Level::Error.as_str(),
@@ -213,7 +215,7 @@ impl Encode for Log4jEncoder {
         } else {
             format!(
                 "{} {} [{}] {}\n",
-                Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                strings::time_str(&Timestamp::now()),
                 record.level(),
                 module,
                 record.args().to_string().escape_debug()
@@ -254,7 +256,7 @@ impl Encode for JsonEncoder {
             serde_json::to_string(&msg)? + "\n"
         } else {
             let msg = JsonEncoderMsg {
-                ts: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+                ts: strings::time_str(&Timestamp::now()),
                 level: record.level().to_string().to_lowercase(),
                 module,
                 msg: record.args().to_string(),
@@ -466,7 +468,7 @@ fn get_http_msg(record: &Record<'_>) -> Option<JsonEncoderHttpMsg> {
         Some(method) => method,
     };
     Some(JsonEncoderHttpMsg {
-        ts: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+        ts: strings::time_str(&Timestamp::now()),
         level: record.level().to_string(),
         remote: remote.to_string(),
         status: status.to_string(),

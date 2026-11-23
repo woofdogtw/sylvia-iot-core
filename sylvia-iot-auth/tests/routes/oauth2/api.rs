@@ -7,7 +7,7 @@ use axum::{
     routing,
 };
 use axum_test::TestServer;
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use tokio::runtime::Runtime;
 
@@ -903,7 +903,7 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
     // Expired sessions cannot be used.
     let session = LoginSession {
         session_id: "session_id_expired".to_string(),
-        expires_at: Utc::now() - TimeDelta::try_minutes(1).unwrap(),
+        expires_at: Timestamp::now() - SignedDuration::from_mins(1),
         user_id: "user".to_string(),
         client_id: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
@@ -936,7 +936,7 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = routes_state.model.clone();
 
     // A user with the legacy password hash (10000 rounds) of `legacy`.
-    let mut user = create_user("legacy", Utc::now(), HashMap::new());
+    let mut user = create_user("legacy", Timestamp::now(), HashMap::new());
     user.password = "83aa57aeac5fbf0d4e25fb944629c7bb915bd874c112e95bd3abe7b2075086d0".to_string();
     if let Err(e) = runtime.block_on(async { model.user().add(&user).await }) {
         return Err(format!("add user error: {}", e));
@@ -989,11 +989,11 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
     }
 
     // Tokens of disabled or expired users are invalid.
-    let now = Utc::now();
+    let now = Timestamp::now();
     let access = AccessToken {
         access_token: "access_token_status".to_string(),
         refresh_token: Some("refresh_token_status".to_string()),
-        expires_at: now + TimeDelta::try_hours(1).unwrap(),
+        expires_at: now + SignedDuration::from_hours(1),
         scope: None,
         client_id: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
@@ -1001,7 +1001,7 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
     };
     let refresh = RefreshToken {
         refresh_token: "refresh_token_status".to_string(),
-        expires_at: now + TimeDelta::try_hours(1).unwrap(),
+        expires_at: now + SignedDuration::from_hours(1),
         scope: None,
         client_id: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
@@ -1038,7 +1038,7 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
         },
         UserUpdates {
             disabled_at: Some(None),
-            expired_at: Some(Some(now - TimeDelta::try_minutes(1).unwrap())),
+            expired_at: Some(Some(now - SignedDuration::from_mins(1))),
             ..Default::default()
         },
     ];

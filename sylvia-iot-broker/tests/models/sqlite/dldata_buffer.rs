@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use sql_builder::{SqlBuilder, quote};
 use sqlx::AssertSqlSafe;
@@ -8,6 +7,7 @@ use sqlx::AssertSqlSafe;
 use sylvia_iot_broker::models::Model;
 
 use super::{super::common::dldata_buffer as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 const TABLE_NAME: &'static str = "dldata_buffer";
 const FIELDS: &'static [&'static str] = &[
@@ -50,7 +50,7 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().dldata_buffer();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let sql = match SqlBuilder::insert_into(TABLE_NAME)
         .fields(FIELDS)
         .values(&vec![
@@ -62,8 +62,8 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
             quote("network_id_get"),
             quote("network_addr_get"),
             quote("device_id_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
         ])
         .sql()
     {

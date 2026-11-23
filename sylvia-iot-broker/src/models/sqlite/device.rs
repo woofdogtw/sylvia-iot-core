@@ -1,7 +1,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -13,6 +12,7 @@ use super::{
     },
     build_where_like,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -162,8 +162,8 @@ impl DeviceModel for Model {
                 network_id: row.network_id,
                 network_code: row.network_code,
                 network_addr: row.network_addr,
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-                modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
+                modified_at: timestamp::from_millis(row.modified_at),
                 profile: row.profile,
                 name: row.name,
                 info: serde_json::from_str(row.info.as_str())?,
@@ -213,8 +213,8 @@ impl DeviceModel for Model {
             network_id: row.network_id,
             network_code: row.network_code,
             network_addr: row.network_addr,
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-            modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
+            modified_at: timestamp::from_millis(row.modified_at),
             profile: row.profile,
             name: row.name,
             info: serde_json::from_str(row.info.as_str())?,
@@ -237,8 +237,8 @@ impl DeviceModel for Model {
             quote(device.network_id.as_str()),
             quote(device.network_code.as_str()),
             quote(device.network_addr.as_str()),
-            device.created_at.timestamp_millis().to_string(),
-            device.modified_at.timestamp_millis().to_string(),
+            device.created_at.as_millisecond().to_string(),
+            device.modified_at.as_millisecond().to_string(),
             quote(device.profile.as_str()),
             quote(device.name.as_str()),
             info,
@@ -274,8 +274,8 @@ impl DeviceModel for Model {
                 quote(device.network_id.as_str()),
                 quote(device.network_code.as_str()),
                 quote(device.network_addr.as_str()),
-                device.created_at.timestamp_millis().to_string(),
-                device.modified_at.timestamp_millis().to_string(),
+                device.created_at.as_millisecond().to_string(),
+                device.modified_at.as_millisecond().to_string(),
                 quote(device.profile.as_str()),
                 quote(device.name.as_str()),
                 info,
@@ -443,7 +443,7 @@ fn build_update_where<'a>(
         count += 1;
     }
     if let Some(value) = updates.modified_at.as_ref() {
-        builder.set("modified_at", value.timestamp_millis());
+        builder.set("modified_at", value.as_millisecond());
         count += 1;
     }
     if let Some(value) = updates.profile.as_ref() {

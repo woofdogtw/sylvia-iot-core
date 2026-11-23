@@ -6,7 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use laboratory::{SpecContext, expect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -553,7 +553,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         let mut ext = Map::<String, Value>::new();
         ext.insert("key".to_string(), Value::String("value".to_string()));
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "manager".to_string(),
             data: "01".to_string(),
             extension: Some(ext),
@@ -585,7 +585,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case public-manager";
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "public-manager".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -617,7 +617,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case public-owner";
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "public-owner".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -649,7 +649,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case owner1";
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "owner1".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -681,7 +681,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case owner2";
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "owner2".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -710,7 +710,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case not-exist";
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "not-exist".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -757,7 +757,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case manager";
 
-        let start_time = Utc::now().timestamp_millis();
+        let start_time = Timestamp::now().as_millisecond();
 
         // Step 1.
         let mut ext = Map::<String, Value>::new();
@@ -798,7 +798,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
                     mutex.pop()
                 };
                 if let Some(data) = result {
-                    end_time = Utc::now().timestamp_millis();
+                    end_time = Timestamp::now().as_millisecond();
                     recv_dldata = Some(*data);
                 }
             }
@@ -818,9 +818,9 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         expect(recv_dldata_resp.message.is_none()).equals(true)?;
         expect(recv_dldata.data_id.as_str())
             .equals(recv_dldata_resp.data_id.as_ref().unwrap().as_str())?;
-        let pub_time = match DateTime::parse_from_rfc3339(recv_dldata.publish.as_str()) {
+        let pub_time = match recv_dldata.publish.parse::<Timestamp>() {
             Err(e) => return Err(format!("{} downlink time error: {}", CASE, e)),
-            Ok(t) => t.timestamp_millis(),
+            Ok(t) => t.as_millisecond(),
         };
         expect(pub_time >= start_time).equals(true)?;
         expect(pub_time <= end_time).equals(true)?;
@@ -946,7 +946,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             },
         };
 
-        let start_time = Utc::now().timestamp_millis();
+        let start_time = Timestamp::now().as_millisecond();
 
         // Step 1.
         let mut ext = Map::<String, Value>::new();
@@ -986,7 +986,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
                     mutex.pop()
                 };
                 if let Some(data) = result {
-                    end_time = Utc::now().timestamp_millis();
+                    end_time = Timestamp::now().as_millisecond();
                     recv_dldata = Some(*data);
                 }
             }
@@ -1006,9 +1006,9 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         expect(recv_dldata_resp.message.is_none()).equals(true)?;
         expect(recv_dldata.data_id.as_str())
             .equals(recv_dldata_resp.data_id.as_ref().unwrap().as_str())?;
-        let pub_time = match DateTime::parse_from_rfc3339(recv_dldata.publish.as_str()) {
+        let pub_time = match recv_dldata.publish.parse::<Timestamp>() {
             Err(e) => return Err(format!("{} downlink time error: {}", CASE, e)),
-            Ok(t) => t.timestamp_millis(),
+            Ok(t) => t.as_millisecond(),
         };
         expect(pub_time >= start_time).equals(true)?;
         expect(pub_time <= end_time).equals(true)?;
@@ -1170,7 +1170,7 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
     runtime.block_on(async move {
         const CASE: &'static str = "case no route";
         let mut data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "owner2".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -1212,7 +1212,7 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
         const CASE: &'static str = "case route";
 
         let mut data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "owner2".to_string(),
             data: "03".to_string(),
             extension: None,
@@ -1265,7 +1265,7 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
         const CASE: &'static str = "case delete route";
 
         let mut data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "owner2".to_string(),
             data: "05".to_string(),
             extension: None,
@@ -1340,7 +1340,7 @@ pub fn uplink_route_profile(context: &mut SpecContext<TestState>) -> Result<(), 
         const CASE: &'static str = "case route";
 
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: ADDR.to_string(),
             data: "05".to_string(),
             extension: None,
@@ -1384,7 +1384,7 @@ pub fn uplink_route_profile(context: &mut SpecContext<TestState>) -> Result<(), 
         time::sleep(Duration::from_secs(1)).await;
 
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: ADDR.to_string(),
             data: "06".to_string(),
             extension: None,
@@ -1459,7 +1459,7 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
         const CASE: &'static str = "case route";
 
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: ADDR.to_string(),
             data: "07".to_string(),
             extension: None,
@@ -1502,7 +1502,7 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
         time::sleep(Duration::from_secs(1)).await;
 
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: ADDR.to_string(),
             data: "08".to_string(),
             extension: None,
@@ -1528,7 +1528,7 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
         }
 
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: ADDR2.to_string(),
             data: "09".to_string(),
             extension: None,

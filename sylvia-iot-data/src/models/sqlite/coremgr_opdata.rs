@@ -1,7 +1,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -9,6 +8,7 @@ use sqlx::{AssertSqlSafe, SqlitePool};
 use super::super::coremgr_opdata::{
     CoremgrOpData, CoremgrOpDataModel, Cursor, ListOptions, ListQueryCond, QueryCond, SortKey,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -155,8 +155,8 @@ impl CoremgrOpDataModel for Model {
             let _ = cursor.as_mut().try_next().await?;
             list.push(CoremgrOpData {
                 data_id: row.data_id,
-                req_time: Utc.timestamp_nanos(row.req_time * 1000000),
-                res_time: Utc.timestamp_nanos(row.res_time * 1000000),
+                req_time: timestamp::from_millis(row.req_time),
+                res_time: timestamp::from_millis(row.res_time),
                 latency_ms: row.latency_ms,
                 status: row.status,
                 source_ip: row.source_ip,
@@ -215,8 +215,8 @@ impl CoremgrOpDataModel for Model {
         };
         let values = vec![
             quote(data.data_id.as_str()),
-            data.req_time.timestamp_millis().to_string(),
-            data.res_time.timestamp_millis().to_string(),
+            data.req_time.as_millisecond().to_string(),
+            data.res_time.as_millisecond().to_string(),
             data.latency_ms.to_string(),
             data.status.to_string(),
             quote(data.source_ip.as_str()),
@@ -275,10 +275,10 @@ fn build_where<'a>(builder: &'a mut SqlBuilder, cond: &QueryCond<'a>) -> &'a mut
         builder.and_where_eq("client_id", quote(value));
     }
     if let Some(value) = cond.req_gte {
-        builder.and_where_ge("req_time", value.timestamp_millis());
+        builder.and_where_ge("req_time", value.as_millisecond());
     }
     if let Some(value) = cond.req_lte {
-        builder.and_where_le("req_time", value.timestamp_millis());
+        builder.and_where_le("req_time", value.as_millisecond());
     }
     builder
 }
@@ -295,16 +295,16 @@ fn build_list_where<'a>(
         builder.and_where_eq("client_id", quote(value));
     }
     if let Some(value) = cond.req_gte {
-        builder.and_where_ge("req_time", value.timestamp_millis());
+        builder.and_where_ge("req_time", value.as_millisecond());
     }
     if let Some(value) = cond.req_lte {
-        builder.and_where_le("req_time", value.timestamp_millis());
+        builder.and_where_le("req_time", value.as_millisecond());
     }
     if let Some(value) = cond.res_gte {
-        builder.and_where_ge("res_time", value.timestamp_millis());
+        builder.and_where_ge("res_time", value.as_millisecond());
     }
     if let Some(value) = cond.res_lte {
-        builder.and_where_le("res_time", value.timestamp_millis());
+        builder.and_where_le("res_time", value.as_millisecond());
     }
     builder
 }

@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::super::network_route::{
     Cursor, ListOptions, ListQueryCond, NetworkRoute, NetworkRouteModel, QueryCond, SortKey,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -138,7 +139,7 @@ impl NetworkRouteModel for Model {
                 application_code: route.application_code,
                 network_id: route.network_id,
                 network_code: route.network_code,
-                created_at: route.created_at.into(),
+                created_at: from_bson_time(&route.created_at),
             }));
         }
         Ok(None)
@@ -153,7 +154,7 @@ impl NetworkRouteModel for Model {
             application_code: route.application_code.clone(),
             network_id: route.network_id.clone(),
             network_code: route.network_code.clone(),
-            created_at: route.created_at.into(),
+            created_at: to_bson_time(&route.created_at),
         };
         self.conn
             .collection::<Schema>(COL_NAME)
@@ -192,7 +193,7 @@ impl Cursor for DbCursor {
                 application_code: item.application_code,
                 network_id: item.network_id,
                 network_code: item.network_code,
-                created_at: item.created_at.into(),
+                created_at: from_bson_time(&item.created_at),
             }));
         }
         Ok(None)

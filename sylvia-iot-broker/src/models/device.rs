@@ -3,7 +3,7 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 /// The item content.
@@ -15,8 +15,8 @@ pub struct Device {
     pub network_id: String,
     pub network_code: String,
     pub network_addr: String,
-    pub created_at: DateTime<Utc>,
-    pub modified_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub modified_at: Timestamp,
     pub profile: String,
     pub name: String,
     pub info: Map<String, Value>,
@@ -128,7 +128,7 @@ pub struct Updates<'a> {
     /// The (network_id, network_code) tuple.
     pub network: Option<(&'a str, &'a str)>,
     pub network_addr: Option<&'a str>,
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<Timestamp>,
     pub profile: Option<&'a str>,
     pub name: Option<&'a str>,
     pub info: Option<&'a Map<String, Value>>,

@@ -1,4 +1,4 @@
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::expect;
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -7,10 +7,11 @@ use sylvia_iot_broker::models::network::{
     ListOptions, ListQueryCond, Network, NetworkModel, QueryCond, SortCond, SortKey,
     UpdateQueryCond, Updates,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let network = Network {
         network_id: "network_id_add_none".to_string(),
         code: "code_add_none".to_string(),
@@ -78,7 +79,7 @@ pub fn add(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
 
 /// Test `add()` with duplicate key.
 pub fn add_dup(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut network = Network {
         network_id: "network_id_add".to_string(),
         code: "code_add".to_string(),
@@ -127,7 +128,7 @@ pub fn add_dup(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String
 
 /// Test `del()` by specifying a network ID.
 pub fn del_by_network_id(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let network_id_del = "network_id_del";
     let network_id_not_del = "network_id_not_del";
     let mut network = Network {
@@ -173,7 +174,7 @@ pub fn del_by_network_id(runtime: &Runtime, model: &dyn NetworkModel) -> Result<
 
 /// Test `del()` twice.
 pub fn del_twice(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let network_id_del = "network_id_del";
     let network = Network {
         network_id: network_id_del.to_string(),
@@ -202,7 +203,7 @@ pub fn del_twice(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), Stri
 
 /// Test `del()` by specifying a unit ID.
 pub fn del_by_unit_id(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let network_id_del1 = "network_id_del1";
     let network_id_del2 = "network_id_del2";
     let network_id_not_del = "network_id_not_del";
@@ -306,7 +307,7 @@ pub fn del_by_unit_id(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(),
 
 /// Test `del()` by specifying a pair of unit ID and network ID.
 pub fn del_by_unit_network(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let network_id_del = "network_id_del";
     let network_id_not_del = "network_id_not_del";
     let mut network = Network {
@@ -353,7 +354,7 @@ pub fn del_by_unit_network(runtime: &Runtime, model: &dyn NetworkModel) -> Resul
 
 /// Test `update()`.
 pub fn update(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let network_id_update = "network_id_update";
     let unit_id_update = "unit_id_update";
     let network = Network {
@@ -381,7 +382,7 @@ pub fn update(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String>
     };
 
     // Update only one field.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let updates = Updates {
         modified_at: Some(now),
         ..Default::default()
@@ -407,7 +408,7 @@ pub fn update(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String>
     expect(get_network.info).to_equal(network.info.clone())?;
 
     // Update all fields.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let mut info = Map::<String, Value>::new();
     info.insert("key".to_string(), Value::String("value".to_string()));
     let updates = Updates {
@@ -437,7 +438,7 @@ pub fn update(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String>
     expect(get_network.info).to_equal(info)?;
 
     // Update all fields back to None.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let info = Map::<String, Value>::new();
     let updates = Updates {
         modified_at: Some(now),
@@ -472,7 +473,7 @@ pub fn update_not_exist(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(
         network_id: "network_id_not_exist",
     };
     let updates = Updates {
-        modified_at: Some(Utc::now()),
+        modified_at: Some(Timestamp::now()),
         ..Default::default()
     };
     if let Err(e) = runtime.block_on(async { model.update(&cond, &updates).await }) {
@@ -500,7 +501,7 @@ pub fn update_invalid(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(),
 
 /// Test `count()`.
 pub fn count(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut network = Network {
         network_id: "network_id_count1_1".to_string(),
         code: "code_count1_1".to_string(),
@@ -682,7 +683,7 @@ pub fn count(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> 
 
 /// Test `list()`.
 pub fn list(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut network = Network {
         network_id: "network_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
@@ -917,7 +918,7 @@ pub fn list(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
 
 /// Test `list()` with sorting.
 pub fn list_sort(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let mut now = Utc::now().trunc_subsecs(3);
+    let mut now = timestamp::now_ms();
     let mut network = Network {
         network_id: "network_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
@@ -931,21 +932,21 @@ pub fn list_sort(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), Stri
     };
     if let Err(e) = runtime.block_on(async {
         model.add(&network).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         network.network_id = "network_id_list1_2".to_string();
         network.code = "code_list1_2".to_string();
         network.created_at = now;
         network.modified_at = now;
         network.name = "name_list1_2".to_string();
         model.add(&network).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         network.network_id = "network_id_list2_1".to_string();
         network.code = "code_list2_1".to_string();
         network.created_at = now;
         network.modified_at = now;
         network.name = "name_list2_1".to_string();
         model.add(&network).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         network.network_id = "network_id_list3_1".to_string();
         network.code = "code_list3_1".to_string();
         network.created_at = now;
@@ -1138,7 +1139,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), Stri
 
 /// Test `list()` with offset/limit.
 pub fn list_offset_limit(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut network = Network {
         network_id: "network_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
@@ -1233,7 +1234,7 @@ pub fn list_offset_limit(runtime: &Runtime, model: &dyn NetworkModel) -> Result<
 
 /// Test `list()` with cursors.
 pub fn list_cursor(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut network = Network {
         network_id: "network_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),

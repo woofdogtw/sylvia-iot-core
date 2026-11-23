@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
 
@@ -41,8 +41,8 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
         network_id: "network_id".to_string(),
         network_code: "network_code".to_string(),
         network_addr: "network_addr".to_string(),
-        created_at: Utc::now(),
-        modified_at: Utc::now(),
+        created_at: Timestamp::now(),
+        modified_at: Timestamp::now(),
         profile: "".to_string(),
         name: "".to_string(),
         info: Map::<String, Value>::new(),
@@ -140,8 +140,8 @@ pub fn del(context: &mut SpecContext<TestState>) -> Result<(), String> {
         network_id: "network_id".to_string(),
         network_code: "network_code".to_string(),
         network_addr: "network_addr1".to_string(),
-        created_at: Utc::now(),
-        modified_at: Utc::now(),
+        created_at: Timestamp::now(),
+        modified_at: Timestamp::now(),
         profile: "".to_string(),
         name: "".to_string(),
         info: Map::<String, Value>::new(),

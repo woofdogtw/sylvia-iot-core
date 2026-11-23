@@ -1,7 +1,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -10,6 +9,7 @@ use super::super::application_dldata::{
     ApplicationDlData, ApplicationDlDataModel, Cursor, ListOptions, ListQueryCond, QueryCond,
     SortKey, UpdateQueryCond, Updates,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -152,10 +152,10 @@ impl ApplicationDlDataModel for Model {
             let _ = cursor.as_mut().try_next().await?;
             list.push(ApplicationDlData {
                 data_id: row.data_id,
-                proc: Utc.timestamp_nanos(row.proc * 1000000),
+                proc: timestamp::from_millis(row.proc),
                 resp: match row.resp {
                     None => None,
-                    Some(resp) => Some(Utc.timestamp_nanos(resp * 1000000)),
+                    Some(resp) => Some(timestamp::from_millis(resp)),
                 },
                 status: row.status,
                 unit_id: row.unit_id,
@@ -220,10 +220,10 @@ impl ApplicationDlDataModel for Model {
         };
         let values = vec![
             quote(data.data_id.as_str()),
-            data.proc.timestamp_millis().to_string(),
+            data.proc.as_millisecond().to_string(),
             match data.resp {
                 None => "NULL".to_string(),
-                Some(resp) => resp.timestamp_millis().to_string(),
+                Some(resp) => resp.as_millisecond().to_string(),
             },
             data.status.to_string(),
             quote(data.unit_id.as_str()),
@@ -303,10 +303,10 @@ fn build_where<'a>(builder: &'a mut SqlBuilder, cond: &QueryCond<'a>) -> &'a mut
         builder.and_where_eq("network_addr", quote(value));
     }
     if let Some(value) = cond.proc_gte {
-        builder.and_where_ge("proc", value.timestamp_millis());
+        builder.and_where_ge("proc", value.as_millisecond());
     }
     if let Some(value) = cond.proc_lte {
-        builder.and_where_le("proc", value.timestamp_millis());
+        builder.and_where_le("proc", value.as_millisecond());
     }
     builder
 }
@@ -332,16 +332,16 @@ fn build_list_where<'a>(
         builder.and_where_eq("profile", quote(value));
     }
     if let Some(value) = cond.proc_gte {
-        builder.and_where_ge("proc", value.timestamp_millis());
+        builder.and_where_ge("proc", value.as_millisecond());
     }
     if let Some(value) = cond.proc_lte {
-        builder.and_where_le("proc", value.timestamp_millis());
+        builder.and_where_le("proc", value.as_millisecond());
     }
     if let Some(value) = cond.resp_gte {
-        builder.and_where_ge("resp", value.timestamp_millis());
+        builder.and_where_ge("resp", value.as_millisecond());
     }
     if let Some(value) = cond.resp_lte {
-        builder.and_where_le("resp", value.timestamp_millis());
+        builder.and_where_le("resp", value.as_millisecond());
     }
     builder
 }
@@ -385,7 +385,7 @@ fn build_update_where<'a>(
     cond: &UpdateQueryCond<'a>,
     updates: &Updates,
 ) -> Option<&'a mut SqlBuilder> {
-    builder.set("resp", updates.resp.timestamp_millis());
+    builder.set("resp", updates.resp.as_millisecond());
     builder.set("status", updates.status);
     builder.and_where_eq("data_id", quote(cond.data_id));
     if updates.status >= 0 {

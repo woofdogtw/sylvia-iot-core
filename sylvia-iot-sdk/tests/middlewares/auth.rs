@@ -7,7 +7,7 @@ use axum::{
     routing,
 };
 use axum_test::TestServer;
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, Suite, describe, expect};
 use serde_json::{Map, Value};
 use tokio::{net::TcpListener, runtime::Runtime, time};
@@ -50,7 +50,7 @@ fn test_200(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let client = state.client.as_ref().unwrap();
 
     let result: Result<(), Box<dyn StdError>> = runtime.block_on(async move {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("user".to_string(), true);
         let user = create_user("user", now, roles);
@@ -286,7 +286,7 @@ fn stop_core_svc(state: &TestState) {
     remove_sqlite(path.to_str().unwrap());
 }
 
-fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>) -> User {
+fn create_user(name: &str, time: Timestamp, roles: HashMap<String, bool>) -> User {
     User {
         user_id: name.to_string(),
         account: name.to_string(),
@@ -304,7 +304,7 @@ fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>) ->
 }
 
 fn create_client(name: &str, user_id: &str, secret: Option<String>) -> Client {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Client {
         client_id: name.to_string(),
         created_at: now,
@@ -319,7 +319,7 @@ fn create_client(name: &str, user_id: &str, secret: Option<String>) -> Client {
 }
 
 fn create_token(token: &str, user_id: &str, client_id: &str) -> AccessToken {
-    let expires_at = Utc.timestamp_nanos((Utc::now().timestamp() + 3600) * 1000000000);
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(1);
     AccessToken {
         access_token: token.to_string(),
         refresh_token: None,

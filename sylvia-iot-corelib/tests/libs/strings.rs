@@ -1,4 +1,4 @@
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 use laboratory::{SpecContext, expect};
 
 use sylvia_iot_corelib::strings;
@@ -107,13 +107,13 @@ pub fn password_need_rehash(_context: &mut SpecContext<TestState>) -> Result<(),
 
 /// Test [`strings::random_id`].
 pub fn random_id(_context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     expect(strings::random_id(&now, 10)).to_not_equal(strings::random_id(&now, 10))
 }
 
 /// Test [`strings::random_id_sha`].
 pub fn random_id_sha(_context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     expect(strings::random_id_sha(&now, 10)).to_not_equal(strings::random_id_sha(&now, 10))
 }
 
@@ -124,7 +124,7 @@ pub fn randomstring(_context: &mut SpecContext<TestState>) -> Result<(), String>
 
 /// Test [`strings::time_str`].
 pub fn time_str(_context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let time = Utc.timestamp_nanos(1629469195228_000000);
+    let time = Timestamp::from_millisecond(1629469195228).unwrap();
     expect(strings::time_str(&time)).to_equal("2021-08-20T14:19:55.228Z".to_string())
 }
 

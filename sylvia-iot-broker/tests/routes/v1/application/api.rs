@@ -3,7 +3,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -23,6 +23,7 @@ use super::{
     },
     request, response,
 };
+use sylvia_iot_corelib::timestamp;
 
 pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
@@ -1307,7 +1308,7 @@ fn test_post(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let req = server
         .post("/broker/api/v1/application")
         .add_header(
@@ -1316,7 +1317,7 @@ fn test_post(
         )
         .json(param);
     let resp = runtime.block_on(async { req.await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let status = resp.status_code();
     if status != StatusCode::OK {
         let body: ApiError = resp.json();
@@ -1600,17 +1601,21 @@ fn test_get(
     expect(body.data.unit_id.as_str()).to_equal(application_info.unit_id.as_str())?;
     expect(body.data.unit_code.as_str()).to_equal(application_info.unit_id.as_str())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.created_at.as_str())
+        body.data
+            .created_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(application_info.created_at.timestamp_millis())?;
+    .to_equal(application_info.created_at.as_millisecond())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.modified_at.as_str())
+        body.data
+            .modified_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(application_info.modified_at.timestamp_millis())?;
+    .to_equal(application_info.modified_at.as_millisecond())?;
     expect(body.data.host_uri.as_str()).to_equal(application_info.host_uri.as_str())?;
     expect(body.data.name.as_str()).to_equal(application_info.name.as_str())?;
     expect(body.data.info).to_equal(application_info.info)
@@ -1649,7 +1654,7 @@ fn test_patch(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let mut info = Map::<String, Value>::new();
     info.insert(
         "key_update".to_string(),
@@ -1672,7 +1677,7 @@ fn test_patch(
     let resp = runtime.block_on(async { req.await });
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
 
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let application_info = get_application_model(runtime, state, application_id, true)?.unwrap();
     expect(application_info.modified_at.ge(&time_before)).to_equal(true)?;
     expect(application_info.modified_at.le(&time_after)).to_equal(true)?;
@@ -1766,7 +1771,7 @@ fn count_list_dataset(
     add_unit_model(runtime, state, "manager", vec!["member"], "manager")?;
     add_unit_model(runtime, state, "owner1", vec![], "owner")?;
     add_unit_model(runtime, state, "owner2", vec!["member"], "owner")?;
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let mut application = create_application("manager", "amqp://host", "manager");
     application.created_at = now;
@@ -1782,8 +1787,8 @@ fn count_list_dataset(
     })?;
 
     let mut application = create_application("owner1-1", "amqp://host", "owner1");
-    application.created_at = now + TimeDelta::try_milliseconds(1).unwrap();
-    application.modified_at = now + TimeDelta::try_milliseconds(5).unwrap();
+    application.created_at = now + SignedDuration::from_millis(1);
+    application.modified_at = now + SignedDuration::from_millis(5);
     runtime.block_on(async {
         if let Err(e) = state.model.application().add(&application).await {
             return Err(format!(
@@ -1795,8 +1800,8 @@ fn count_list_dataset(
     })?;
 
     let mut application = create_application("owner1-2", "amqp://host", "owner1");
-    application.created_at = now + TimeDelta::try_milliseconds(2).unwrap();
-    application.modified_at = now + TimeDelta::try_milliseconds(4).unwrap();
+    application.created_at = now + SignedDuration::from_millis(2);
+    application.modified_at = now + SignedDuration::from_millis(4);
     runtime.block_on(async {
         if let Err(e) = state.model.application().add(&application).await {
             return Err(format!(
@@ -1808,8 +1813,8 @@ fn count_list_dataset(
     })?;
 
     let mut application = create_application("owner1-3", "amqp://host", "owner1");
-    application.created_at = now + TimeDelta::try_milliseconds(3).unwrap();
-    application.modified_at = now + TimeDelta::try_milliseconds(3).unwrap();
+    application.created_at = now + SignedDuration::from_millis(3);
+    application.modified_at = now + SignedDuration::from_millis(3);
     runtime.block_on(async {
         if let Err(e) = state.model.application().add(&application).await {
             return Err(format!(
@@ -1821,8 +1826,8 @@ fn count_list_dataset(
     })?;
 
     let mut application = create_application("owner2-1", "amqp://host", "owner2");
-    application.created_at = now + TimeDelta::try_milliseconds(4).unwrap();
-    application.modified_at = now + TimeDelta::try_milliseconds(2).unwrap();
+    application.created_at = now + SignedDuration::from_millis(4);
+    application.modified_at = now + SignedDuration::from_millis(2);
     application.name = "owner2-2".to_string();
     runtime.block_on(async {
         if let Err(e) = state.model.application().add(&application).await {
@@ -1835,8 +1840,8 @@ fn count_list_dataset(
     })?;
 
     let mut application = create_application("owner2-2", "amqp://host", "owner2");
-    application.created_at = now + TimeDelta::try_milliseconds(5).unwrap();
-    application.modified_at = now + TimeDelta::try_milliseconds(1).unwrap();
+    application.created_at = now + SignedDuration::from_millis(5);
+    application.modified_at = now + SignedDuration::from_millis(1);
     application.name = "owner2-1".to_string();
     runtime.block_on(async {
         if let Err(e) = state.model.application().add(&application).await {

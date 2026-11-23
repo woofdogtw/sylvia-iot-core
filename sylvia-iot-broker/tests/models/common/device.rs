@@ -1,4 +1,4 @@
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::expect;
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -7,10 +7,11 @@ use sylvia_iot_broker::models::device::{
     Device, DeviceModel, ListOptions, ListQueryCond, QueryCond, SortCond, SortKey, UpdateQueryCond,
     Updates,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let device = Device {
         device_id: "device_id_get_none".to_string(),
         unit_id: "unit_id_get_none".to_string(),
@@ -82,7 +83,7 @@ pub fn add(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
 
 /// Test `add()` with duplicate key.
 pub fn add_dup(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut device = Device {
         device_id: "device_id_add".to_string(),
         unit_id: "unit_id_add".to_string(),
@@ -135,7 +136,7 @@ pub fn add_dup(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String>
 pub fn add_bulk(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
     let mut devices = vec![];
     for i in 0..100 {
-        let now = Utc::now().trunc_subsecs(3);
+        let now = timestamp::now_ms();
         let device = Device {
             device_id: format!("device_id{:#03}", i),
             unit_id: "unit_id_bulk".to_string(),
@@ -167,7 +168,7 @@ pub fn add_bulk(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String
         }
     }
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     devices.push(Device {
         device_id: "device_id100".to_string(),
         unit_id: "unit_id_bulk".to_string(),
@@ -221,7 +222,7 @@ pub fn add_bulk(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String
 
 /// Test `del()` by specifying a device ID.
 pub fn del_by_device_id(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let device_id_del = "device_id_del";
     let device_id_not_del = "device_id_not_del";
     let mut device = Device {
@@ -269,7 +270,7 @@ pub fn del_by_device_id(runtime: &Runtime, model: &dyn DeviceModel) -> Result<()
 
 /// Test `del()` twice.
 pub fn del_twice(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let device_id_del = "device_id_del";
     let device = Device {
         device_id: device_id_del.to_string(),
@@ -300,7 +301,7 @@ pub fn del_twice(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), Strin
 
 /// Test `del()` by specifying a unit ID.
 pub fn del_by_unit_id(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let device_id_del1 = "device_id_del1";
     let device_id_del2 = "device_id_del2";
     let device_id_not_del = "device_id_not_del";
@@ -377,7 +378,7 @@ pub fn del_by_unit_id(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), 
 
 /// Test `del()` by specifying a pair of unit ID and device ID.
 pub fn del_by_unit_device(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let device_id_del = "device_id_del";
     let device_id_not_del = "device_id_not_del";
     let mut device = Device {
@@ -426,7 +427,7 @@ pub fn del_by_unit_device(runtime: &Runtime, model: &dyn DeviceModel) -> Result<
 
 /// Test `del()` by specifying a network ID.
 pub fn del_by_network_id(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let device_id_del1 = "device_id_del1";
     let device_id_del2 = "device_id_del2";
     let device_id_not_del = "device_id_not_del";
@@ -505,7 +506,7 @@ pub fn del_by_network_id(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(
 pub fn del_by_network_addrs(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
     let mut devices = vec![];
     for i in 0..100 {
-        let now = Utc::now().trunc_subsecs(3);
+        let now = timestamp::now_ms();
         let device = Device {
             device_id: format!("device_id{:#03}", i),
             unit_id: "unit_id_bulk".to_string(),
@@ -589,7 +590,7 @@ pub fn del_by_network_addrs(runtime: &Runtime, model: &dyn DeviceModel) -> Resul
 
 /// Test `update()`.
 pub fn update(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let device_id_update = "device_id_update";
     let unit_id_update = "unit_id_update";
     let device = Device {
@@ -619,7 +620,7 @@ pub fn update(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> 
     };
 
     // Update only one field.
-    let now = now + TimeDelta::try_seconds(1).unwrap();
+    let now = now + SignedDuration::from_secs(1);
     let updates = Updates {
         modified_at: Some(now),
         ..Default::default()
@@ -647,7 +648,7 @@ pub fn update(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> 
     expect(get_device.info).to_equal(device.info.clone())?;
 
     // Update all fields.
-    let now = now + TimeDelta::try_seconds(1).unwrap();
+    let now = now + SignedDuration::from_secs(1);
     let mut info = Map::<String, Value>::new();
     info.insert("key".to_string(), Value::String("value".to_string()));
     let updates = Updates {
@@ -681,7 +682,7 @@ pub fn update(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> 
     expect(get_device.info).to_equal(info)?;
 
     // Update all fields back to None.
-    let now = now + TimeDelta::try_seconds(1).unwrap();
+    let now = now + SignedDuration::from_secs(1);
     let info = Map::<String, Value>::new();
     let updates = Updates {
         network: Some((device.network_id.as_str(), device.network_code.as_str())),
@@ -720,7 +721,7 @@ pub fn update_not_exist(runtime: &Runtime, model: &dyn DeviceModel) -> Result<()
         device_id: "device_id_not_exist",
     };
     let updates = Updates {
-        modified_at: Some(Utc::now()),
+        modified_at: Some(Timestamp::now()),
         ..Default::default()
     };
     if let Err(e) = runtime.block_on(async { model.update(&cond, &updates).await }) {
@@ -750,7 +751,7 @@ pub fn update_invalid(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), 
 
 /// Test `count()`.
 pub fn count(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut device = Device {
         device_id: "device_id_count1_1".to_string(),
         unit_id: "unit_id_count".to_string(),
@@ -975,7 +976,7 @@ pub fn count(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
 
 /// Test `list()`.
 pub fn list(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut device = Device {
         device_id: "device_id_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),
@@ -1246,7 +1247,7 @@ pub fn list(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
 
 /// Test `list()` with sorting.
 pub fn list_sort(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let mut now = Utc::now().trunc_subsecs(3);
+    let mut now = timestamp::now_ms();
     let mut device = Device {
         device_id: "device_id_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),
@@ -1262,7 +1263,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), Strin
     };
     if let Err(e) = runtime.block_on(async {
         model.add(&device).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         device.device_id = "device_id_list1_2".to_string();
         device.network_addr = "network_addr_list1_2".to_string();
         device.created_at = now;
@@ -1270,7 +1271,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), Strin
         device.profile = "profile_list1_2".to_string();
         device.name = "name_list1_2".to_string();
         model.add(&device).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         device.device_id = "device_id_list2_1".to_string();
         device.network_id = "network_id_list2".to_string();
         device.network_code = "network_code_list2".to_string();
@@ -1280,7 +1281,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), Strin
         device.profile = "profile_list2_1".to_string();
         device.name = "name_list2_1".to_string();
         model.add(&device).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         device.device_id = "device_id_list3_1".to_string();
         device.unit_id = "unit_id_list3".to_string();
         device.network_id = "network_id_list3".to_string();
@@ -1561,7 +1562,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), Strin
 
 /// Test `list()` with offset/limit.
 pub fn list_offset_limit(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut device = Device {
         device_id: "device_id_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),
@@ -1658,7 +1659,7 @@ pub fn list_offset_limit(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(
 
 /// Test `list()` with cursors.
 pub fn list_cursor(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut device = Device {
         device_id: "device_id_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),

@@ -3,13 +3,13 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// The item content.
 #[derive(Debug, PartialEq)]
 pub struct LoginSession {
     pub session_id: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub user_id: String,
     /// The client that the user logs in for.
     pub client_id: String,

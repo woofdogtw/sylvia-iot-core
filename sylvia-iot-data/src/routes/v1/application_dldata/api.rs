@@ -7,7 +7,6 @@ use axum::{
     http::header,
     response::IntoResponse,
 };
-use chrono::{TimeZone, Utc};
 use csv::WriterBuilder;
 use log::error;
 use serde_json;
@@ -29,6 +28,7 @@ use super::{
 use crate::models::application_dldata::{
     ApplicationDlData, ListOptions, ListQueryCond, SortCond, SortKey,
 };
+use sylvia_iot_corelib::timestamp;
 
 const LIST_LIMIT_DEFAULT: u64 = 100;
 const LIST_CURSOR_MAX: u64 = 100;
@@ -250,8 +250,8 @@ async fn get_list_cond<'a>(
         match query.tfield.as_ref() {
             None => return Err(ErrResp::ErrParam(Some("missing `tfield`".to_string()))),
             Some(tfield) => match tfield.as_str() {
-                "proc" => cond.proc_gte = Some(Utc.timestamp_nanos(*start * 1000000)),
-                "resp" => cond.resp_gte = Some(Utc.timestamp_nanos(*start * 1000000)),
+                "proc" => cond.proc_gte = Some(timestamp::from_millis(*start)),
+                "resp" => cond.resp_gte = Some(timestamp::from_millis(*start)),
                 _ => return Err(ErrResp::ErrParam(Some("invalid `tfield`".to_string()))),
             },
         }
@@ -260,8 +260,8 @@ async fn get_list_cond<'a>(
         match query.tfield.as_ref() {
             None => return Err(ErrResp::ErrParam(Some("missing `tfield`".to_string()))),
             Some(tfield) => match tfield.as_str() {
-                "proc" => cond.proc_lte = Some(Utc.timestamp_nanos(*end * 1000000)),
-                "resp" => cond.resp_lte = Some(Utc.timestamp_nanos(*end * 1000000)),
+                "proc" => cond.proc_lte = Some(timestamp::from_millis(*end)),
+                "resp" => cond.resp_lte = Some(timestamp::from_millis(*end)),
                 _ => return Err(ErrResp::ErrParam(Some("invalid `tfield`".to_string()))),
             },
         }

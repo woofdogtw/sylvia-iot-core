@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::{DateTime, Document, doc};
 use serde::{Deserialize, Serialize};
@@ -12,6 +11,7 @@ use sylvia_iot_broker::models::{
 };
 
 use super::{super::common::device as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 /// MongoDB schema.
 #[derive(Debug, Deserialize, Serialize)]
@@ -69,7 +69,7 @@ pub fn get_by_device_id(context: &mut SpecContext<TestState>) -> Result<(), Stri
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().device();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         device_id: "device_id_get_none".to_string(),
         unit_id: "unit_id_get".to_string(),
@@ -77,8 +77,8 @@ pub fn get_by_device_id(context: &mut SpecContext<TestState>) -> Result<(), Stri
         network_id: "network_id_get_none".to_string(),
         network_code: "network_code_get_none".to_string(),
         network_addr: "network_addr_get_none".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         profile: "".to_string(),
         name: "".to_string(),
         info: Document::new(),
@@ -131,8 +131,8 @@ pub fn get_by_device_id(context: &mut SpecContext<TestState>) -> Result<(), Stri
         network_id: "network_id_get_some".to_string(),
         network_code: "network_code_get_some".to_string(),
         network_addr: "network_addr_get_some".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         profile: "profile_get".to_string(),
         name: "name_get".to_string(),
         info: doc! {
@@ -227,7 +227,7 @@ pub fn get_by_unit_device(context: &mut SpecContext<TestState>) -> Result<(), St
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().device();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let device_id_get = "device_id_get";
     let device_id_not_get = "device_id_not_get";
     let device_id_get_other = "device_id_get_other";
@@ -238,8 +238,8 @@ pub fn get_by_unit_device(context: &mut SpecContext<TestState>) -> Result<(), St
         network_id: "network_id_get".to_string(),
         network_code: "network_code_get".to_string(),
         network_addr: "network_addr_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         profile: "profile_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -256,8 +256,8 @@ pub fn get_by_unit_device(context: &mut SpecContext<TestState>) -> Result<(), St
         network_id: "network_id_get".to_string(),
         network_code: "network_code_not_get".to_string(),
         network_addr: "network_addr_not_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         profile: "profile_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -274,8 +274,8 @@ pub fn get_by_unit_device(context: &mut SpecContext<TestState>) -> Result<(), St
         network_id: "network_id_get".to_string(),
         network_code: "network_code_get_other".to_string(),
         network_addr: "network_addr_get_other".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         profile: "profile_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -325,7 +325,7 @@ pub fn get_by_network_device(context: &mut SpecContext<TestState>) -> Result<(),
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().device();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let device_id_get = "device_id_get";
     let device_id_not_get = "device_id_not_get";
     let device_id_get_other = "device_id_get_other";
@@ -336,8 +336,8 @@ pub fn get_by_network_device(context: &mut SpecContext<TestState>) -> Result<(),
         network_id: "network_id_get".to_string(),
         network_code: "network_code_get".to_string(),
         network_addr: "network_addr_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         profile: "profile_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -354,8 +354,8 @@ pub fn get_by_network_device(context: &mut SpecContext<TestState>) -> Result<(),
         network_id: "network_id_get".to_string(),
         network_code: "network_code_not_get".to_string(),
         network_addr: "network_addr_not_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         profile: "profile_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -372,8 +372,8 @@ pub fn get_by_network_device(context: &mut SpecContext<TestState>) -> Result<(),
         network_id: "network_id_get_other".to_string(),
         network_code: "network_code_get_other".to_string(),
         network_addr: "network_addr_get_other".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         profile: "profile_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -423,7 +423,7 @@ pub fn get_by_unit_network(context: &mut SpecContext<TestState>) -> Result<(), S
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().device();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let device_id_get_none = "device_id_get_none";
     let device_id_get_some = "device_id_get_some";
     let item = Schema {
@@ -433,8 +433,8 @@ pub fn get_by_unit_network(context: &mut SpecContext<TestState>) -> Result<(), S
         network_id: "network_id_get_none".to_string(),
         network_code: "network_code_get_none".to_string(),
         network_addr: "network_addr_get_none".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         profile: "profile_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -451,8 +451,8 @@ pub fn get_by_unit_network(context: &mut SpecContext<TestState>) -> Result<(), S
         network_id: "network_id_get_some".to_string(),
         network_code: "network_code_get_some".to_string(),
         network_addr: "network_addr_get_some".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         profile: "profile_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),

@@ -1,17 +1,16 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::TimeDelta;
 use futures::TryStreamExt;
+use jiff::SignedDuration;
 use mongodb::{
     Database,
     bson::{DateTime, Document, doc},
 };
 use serde::{Deserialize, Serialize};
 
-use sylvia_iot_corelib::err::E_UNKNOWN;
-
 use super::super::login_session::{EXPIRES, LoginSession, LoginSessionModel, QueryCond};
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -74,7 +73,7 @@ impl LoginSessionModel for Model {
         if let Some(item) = cursor.try_next().await? {
             return Ok(Some(LoginSession {
                 session_id: item.session_id,
-                expires_at: item.expires_at.into(),
+                expires_at: from_bson_time(&item.expires_at),
                 user_id: item.user_id,
                 client_id: item.client_id,
                 redirect_uri: item.redirect_uri,
@@ -86,14 +85,11 @@ impl LoginSessionModel for Model {
     async fn add(&self, session: &LoginSession) -> Result<(), Box<dyn StdError>> {
         let item = Schema {
             session_id: session.session_id.clone(),
-            expires_at: session.expires_at.into(),
+            expires_at: to_bson_time(&session.expires_at),
             user_id: session.user_id.clone(),
             client_id: session.client_id.clone(),
             redirect_uri: session.redirect_uri.clone(),
-            created_at: match TimeDelta::try_seconds(EXPIRES) {
-                None => panic!("{}", E_UNKNOWN),
-                Some(t) => (session.expires_at - t).into(),
-            },
+            created_at: to_bson_time(&(session.expires_at - SignedDuration::from_secs(EXPIRES))),
         };
         self.conn
             .collection::<Schema>(COL_NAME)

@@ -3,8 +3,8 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use base64::{Engine, engine::general_purpose};
-use chrono::{DateTime, SubsecRound, Utc};
 use hex;
+use jiff::Timestamp;
 use laboratory::{SpecContext, expect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -18,7 +18,7 @@ use general_mq::{
 };
 use sylvia_iot_broker::libs::mq::MAX_DATA_MSG_SIZE;
 use sylvia_iot_broker::models::{Model, device, network};
-use sylvia_iot_corelib::{constants::ContentType, err};
+use sylvia_iot_corelib::{constants::ContentType, err, timestamp};
 use sylvia_iot_coremgr::{
     libs::{
         config::MqHost,
@@ -1597,9 +1597,9 @@ fn test_get(
     state: &routes::State,
     param: &PostApplication,
 ) -> Result<(), String> {
-    let start = Utc::now().trunc_subsecs(3);
+    let start = timestamp::now_ms();
     let info = create_application(runtime, state, &param)?;
-    let end = Utc::now().trunc_subsecs(3);
+    let end = timestamp::now_ms();
 
     let server = new_test_server(state)?;
 
@@ -1623,7 +1623,7 @@ fn test_get(
         Err(e) => return Err(format!("unexpected response format: {}, body: {}", e, body)),
         Ok(body) => body.data,
     };
-    match DateTime::parse_from_rfc3339(body.created_at.as_str()) {
+    match body.created_at.parse::<Timestamp>() {
         Err(e) => return Err(format!("invalid createdAt {}: {}", body.created_at, e)),
         Ok(created_at) => match expect(start.le(&created_at)).to_equal(true) {
             Err(_) => {
@@ -1633,7 +1633,7 @@ fn test_get(
             Ok(_) => (),
         },
     }
-    match DateTime::parse_from_rfc3339(body.created_at.as_str()) {
+    match body.created_at.parse::<Timestamp>() {
         Err(e) => return Err(format!("invalid createdAt {}: {}", body.created_at, e)),
         Ok(created_at) => match expect(end.ge(&created_at)).to_equal(true) {
             Err(_) => {
@@ -1643,7 +1643,7 @@ fn test_get(
             Ok(_) => (),
         },
     }
-    match DateTime::parse_from_rfc3339(body.modified_at.as_str()) {
+    match body.modified_at.parse::<Timestamp>() {
         Err(e) => return Err(format!("invalid modifiedAt {}: {}", body.modified_at, e)),
         Ok(modified_at) => match expect(start.le(&modified_at)).to_equal(true) {
             Err(_) => {
@@ -1653,7 +1653,7 @@ fn test_get(
             Ok(_) => (),
         },
     }
-    match DateTime::parse_from_rfc3339(body.modified_at.as_str()) {
+    match body.modified_at.parse::<Timestamp>() {
         Err(e) => return Err(format!("invalid modifiedAt {}: {}", body.modified_at, e)),
         Ok(modified_at) => match expect(end.ge(&modified_at)).to_equal(true) {
             Err(_) => {

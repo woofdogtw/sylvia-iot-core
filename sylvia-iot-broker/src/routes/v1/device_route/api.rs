@@ -15,7 +15,7 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json;
@@ -298,7 +298,7 @@ pub async fn post_device_route(
         },
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let route_id = strings::random_id(&now, ID_RAND_LEN);
     let route = DeviceRoute {
         route_id: route_id.clone(),
@@ -432,7 +432,7 @@ pub async fn post_device_route_bulk(
 
     let mut routes = vec![];
     for device in devices.iter() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let route = DeviceRoute {
             route_id: strings::random_id(&now, ID_RAND_LEN),
             unit_id: application.unit_id.clone(),
@@ -683,7 +683,7 @@ pub async fn post_device_route_range(
 
     let mut routes = vec![];
     for device in devices.iter() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let route = DeviceRoute {
             route_id: strings::random_id(&now, ID_RAND_LEN),
             unit_id: application.unit_id.clone(),

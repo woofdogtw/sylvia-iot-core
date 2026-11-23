@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::expect;
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -8,10 +8,11 @@ use tokio::runtime::Runtime;
 use sylvia_iot_auth::models::user::{
     ListOptions, ListQueryCond, QueryCond, SortCond, SortKey, Updates, User, UserModel,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let user = User {
         user_id: "user_id_add_none".to_string(),
         account: "account_add_none".to_string(),
@@ -88,7 +89,7 @@ pub fn add(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
 
 /// Test `add()` with duplicate key.
 pub fn add_dup(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut user = User {
         user_id: "user_id_add".to_string(),
         account: "account_add".to_string(),
@@ -120,7 +121,7 @@ pub fn add_dup(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
 
 /// Test `del()`.
 pub fn del(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let user_id_del = "user_id_del";
     let user_id_not_del = "user_id_not_del";
     let mut user = User {
@@ -169,7 +170,7 @@ pub fn del(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
 
 /// Test `del()` twice.
 pub fn del_twice(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let user_id_del = "user_id_del";
     let user = User {
         user_id: user_id_del.to_string(),
@@ -197,7 +198,7 @@ pub fn del_twice(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String>
 
 /// Test `update()`.
 pub fn update(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let user_id_update = "user_id_update";
     let user = User {
         user_id: user_id_update.to_string(),
@@ -223,7 +224,7 @@ pub fn update(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
     };
 
     // Update only one field.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let updates = Updates {
         modified_at: Some(now),
         ..Default::default()
@@ -251,7 +252,7 @@ pub fn update(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
     expect(get_user.info).to_equal(user.info.clone())?;
 
     // Update all fields.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let mut roles = HashMap::<String, bool>::new();
     roles.insert("role".to_string(), true);
     let mut info = Map::<String, Value>::new();
@@ -290,7 +291,7 @@ pub fn update(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
     expect(get_user.info).to_equal(info)?;
 
     // Update all fields back to None.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let roles = HashMap::<String, bool>::new();
     let info = Map::<String, Value>::new();
     let updates = Updates {
@@ -330,7 +331,7 @@ pub fn update(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
 /// Test `update()` with a non-exist condition.
 pub fn update_not_exist(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
     let updates = Updates {
-        modified_at: Some(Utc::now()),
+        modified_at: Some(Timestamp::now()),
         ..Default::default()
     };
     if let Err(e) = runtime.block_on(async { model.update("user_id_not_exist", &updates).await }) {
@@ -360,7 +361,7 @@ pub fn update_invalid(runtime: &Runtime, model: &dyn UserModel) -> Result<(), St
 
 /// Test `count()`.
 pub fn count(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut user = User {
         user_id: "user_id_count1_1".to_string(),
         account: "account_count1_1".to_string(),
@@ -491,7 +492,7 @@ pub fn count(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
 
 /// Test `list()`.
 pub fn list(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut user = User {
         user_id: "user_id_list1_1".to_string(),
         account: "account_list1_1".to_string(),
@@ -670,7 +671,7 @@ pub fn list(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
 
 /// Test `list()` with sorting.
 pub fn list_sort(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
-    let mut now = Utc::now().trunc_subsecs(3);
+    let mut now = timestamp::now_ms();
     let mut user = User {
         user_id: "user_id_list1_1".to_string(),
         account: "account_list1_1".to_string(),
@@ -687,7 +688,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String>
     };
     if let Err(e) = runtime.block_on(async {
         model.add(&user).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         user.user_id = "user_id_list1_2".to_string();
         user.account = "account_list1_2".to_string();
         user.created_at = now;
@@ -697,7 +698,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String>
         user.disabled_at = Some(now);
         user.name = "name_list1_2".to_string();
         model.add(&user).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         user.user_id = "user_id_list2_1".to_string();
         user.account = "account_list2_1".to_string();
         user.created_at = now;
@@ -707,7 +708,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String>
         user.disabled_at = None;
         user.name = "name_list2_1".to_string();
         model.add(&user).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         user.user_id = "user_id_list3_1".to_string();
         user.account = "account_list3_1".to_string();
         user.created_at = now;
@@ -993,7 +994,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String>
 
 /// Test `list()` with offset/limit.
 pub fn list_offset_limit(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut user = User {
         user_id: "user_id_list1_1".to_string(),
         account: "account_list1_1".to_string(),
@@ -1091,7 +1092,7 @@ pub fn list_offset_limit(runtime: &Runtime, model: &dyn UserModel) -> Result<(),
 
 /// Test `list()` with cursors.
 pub fn list_cursor(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut user = User {
         user_id: "user_id_list1_1".to_string(),
         account: "account_list1_1".to_string(),

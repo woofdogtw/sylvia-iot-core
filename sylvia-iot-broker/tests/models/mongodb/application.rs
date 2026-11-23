@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::{DateTime, Document, doc};
 use serde::{Deserialize, Serialize};
@@ -9,6 +8,7 @@ use serde_json::{Map, Value};
 use sylvia_iot_broker::models::{Model, application::QueryCond};
 
 use super::{super::common::application as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 /// MongoDB schema.
 #[derive(Debug, Deserialize, Serialize)]
@@ -62,14 +62,14 @@ pub fn get_by_application_id(context: &mut SpecContext<TestState>) -> Result<(),
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().application();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         application_id: "application_id_get_none".to_string(),
         code: "code_get_none".to_string(),
         unit_id: "unit_id_get".to_string(),
         unit_code: "unit_code_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "".to_string(),
         info: Document::new(),
@@ -118,8 +118,8 @@ pub fn get_by_application_id(context: &mut SpecContext<TestState>) -> Result<(),
         code: "code_get_some".to_string(),
         unit_id: "unit_id_get".to_string(),
         unit_code: "unit_code_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: doc! {
@@ -212,14 +212,14 @@ pub fn get_by_code(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().application();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         application_id: "application_id_get".to_string(),
         code: "code_get".to_string(),
         unit_id: "unit_id_get".to_string(),
         unit_code: "unit_code_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -272,7 +272,7 @@ pub fn get_by_unit_application(context: &mut SpecContext<TestState>) -> Result<(
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().application();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let application_id_get = "application_id_get";
     let application_id_not_get = "application_id_not_get";
     let application_id_get_other = "application_id_get_other";
@@ -281,8 +281,8 @@ pub fn get_by_unit_application(context: &mut SpecContext<TestState>) -> Result<(
         code: "code_get".to_string(),
         unit_id: "unit_id_get".to_string(),
         unit_code: "unit_code_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -297,8 +297,8 @@ pub fn get_by_unit_application(context: &mut SpecContext<TestState>) -> Result<(
         code: "code_not_get".to_string(),
         unit_id: "unit_id_get".to_string(),
         unit_code: "unit_code_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -313,8 +313,8 @@ pub fn get_by_unit_application(context: &mut SpecContext<TestState>) -> Result<(
         code: "code_get".to_string(),
         unit_id: "unit_id_get_other".to_string(),
         unit_code: "unit_code_get_other".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),

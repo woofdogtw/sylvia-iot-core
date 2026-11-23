@@ -1,11 +1,12 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
 
 use super::super::login_session::{LoginSession, LoginSessionModel, QueryCond};
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -79,7 +80,7 @@ impl LoginSessionModel for Model {
         };
         Ok(Some(LoginSession {
             session_id: row.session_id,
-            expires_at: Utc.timestamp_nanos(row.expires_at * 1000000),
+            expires_at: timestamp::from_millis(row.expires_at),
             user_id: row.user_id,
             client_id: row.client_id,
             redirect_uri: row.redirect_uri,
@@ -89,7 +90,7 @@ impl LoginSessionModel for Model {
     async fn add(&self, session: &LoginSession) -> Result<(), Box<dyn StdError>> {
         // SQLite has no TTL, so remove expired sessions here.
         let sql = SqlBuilder::delete_from(TABLE_NAME)
-            .and_where_lt("expires_at", Utc::now().timestamp_millis())
+            .and_where_lt("expires_at", Timestamp::now().as_millisecond())
             .sql()?;
         let _ = sqlx::query(AssertSqlSafe(sql))
             .execute(self.conn.as_ref())
@@ -97,7 +98,7 @@ impl LoginSessionModel for Model {
 
         let values = vec![
             quote(session.session_id.as_str()),
-            session.expires_at.timestamp_millis().to_string(),
+            session.expires_at.as_millisecond().to_string(),
             quote(session.user_id.as_str()),
             quote(session.client_id.as_str()),
             quote(session.redirect_uri.as_str()),

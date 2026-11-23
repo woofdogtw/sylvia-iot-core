@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::SignedDuration;
 use laboratory::{SpecContext, expect};
 use sql_builder::{SqlBuilder, quote};
 use sqlx::AssertSqlSafe;
@@ -8,6 +8,7 @@ use sqlx::AssertSqlSafe;
 use sylvia_iot_auth::models::{Model, login_session::LoginSession};
 
 use super::{super::common::login_session as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 const TABLE_NAME: &'static str = "login_session";
 const FIELDS: &'static [&'static str] = &[
@@ -45,12 +46,12 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().login_session();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let sql = match SqlBuilder::insert_into(TABLE_NAME)
         .fields(FIELDS)
         .values(&vec![
             quote("session_id_get_none"),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
             quote("user_id_get"),
             quote("client_id_get"),
             quote("http://localhost/redirect"),
@@ -90,7 +91,7 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
         .fields(FIELDS)
         .values(&vec![
             quote("session_id_get_some"),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
             quote("user_id_get"),
             quote("client_id_get"),
             quote("http://localhost/redirect"),
@@ -178,7 +179,7 @@ pub fn add_remove_expired(context: &mut SpecContext<TestState>) -> Result<(), St
 
     let mut session = LoginSession {
         session_id: "session_id_expired".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3) - TimeDelta::try_hours(1).unwrap(),
+        expires_at: timestamp::now_ms() - SignedDuration::from_hours(1),
         user_id: "user_id".to_string(),
         client_id: "client_id".to_string(),
         redirect_uri: "http://localhost/redirect".to_string(),
@@ -186,7 +187,7 @@ pub fn add_remove_expired(context: &mut SpecContext<TestState>) -> Result<(), St
     if let Err(e) = runtime.block_on(async {
         model.add(&session).await?;
         session.session_id = "session_id_valid".to_string();
-        session.expires_at = Utc::now().trunc_subsecs(3) + TimeDelta::try_hours(1).unwrap();
+        session.expires_at = timestamp::now_ms() + SignedDuration::from_hours(1);
         model.add(&session).await
     }) {
         return Err(format!("model.add() error: {}", e));

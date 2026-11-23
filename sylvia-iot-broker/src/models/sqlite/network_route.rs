@@ -1,7 +1,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -9,6 +8,7 @@ use sqlx::{AssertSqlSafe, SqlitePool};
 use super::super::network_route::{
     Cursor, ListOptions, ListQueryCond, NetworkRoute, NetworkRouteModel, QueryCond, SortKey,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -144,7 +144,7 @@ impl NetworkRouteModel for Model {
                 application_code: row.application_code,
                 network_id: row.network_id,
                 network_code: row.network_code,
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
             });
             if let Some(limit) = opts_limit {
                 if limit > 0 && cursor.offset() >= limit {
@@ -192,7 +192,7 @@ impl NetworkRouteModel for Model {
             application_code: row.application_code,
             network_id: row.network_id,
             network_code: row.network_code,
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
         }))
     }
 
@@ -205,7 +205,7 @@ impl NetworkRouteModel for Model {
             quote(route.application_code.as_str()),
             quote(route.network_id.as_str()),
             quote(route.network_code.as_str()),
-            route.created_at.timestamp_millis().to_string(),
+            route.created_at.as_millisecond().to_string(),
         ];
         let sql = SqlBuilder::insert_into(TABLE_NAME)
             .fields(FIELDS)

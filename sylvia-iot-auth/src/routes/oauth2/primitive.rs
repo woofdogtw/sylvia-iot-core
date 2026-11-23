@@ -1,7 +1,7 @@
 use std::{borrow::Cow, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use log::error;
 use oxide_auth::primitives::{
     grant::{Extensions, Grant},
@@ -11,7 +11,7 @@ use oxide_auth::primitives::{
 };
 use oxide_auth_async::primitives::{Authorizer, Issuer, Registrar};
 
-use sylvia_iot_corelib::{err::E_UNKNOWN, strings};
+use sylvia_iot_corelib::{strings, timestamp};
 
 use crate::models::{
     Model,
@@ -46,10 +46,7 @@ impl Authorizer for Primitive {
         let scope = grant.scope.to_string();
         let code = AuthorizationCode {
             code: strings::randomstring(SECRET_LEN),
-            expires_at: match TimeDelta::try_seconds(authorization_code::EXPIRES) {
-                None => panic!("{}", E_UNKNOWN),
-                Some(t) => Utc::now() + t,
-            },
+            expires_at: Timestamp::now() + SignedDuration::from_secs(authorization_code::EXPIRES),
             redirect_uri: grant.redirect_uri.to_string(),
             scope: match scope.len() {
                 0 => None,
@@ -88,7 +85,7 @@ impl Authorizer for Primitive {
                 return Err(());
             }
         }
-        if auth_code.expires_at < Utc::now() {
+        if auth_code.expires_at < Timestamp::now() {
             return Ok(None);
         }
 
@@ -115,7 +112,7 @@ impl Authorizer for Primitive {
                 }
                 Ok(uri) => uri,
             },
-            until: auth_code.expires_at,
+            until: to_chrono(&auth_code.expires_at),
             extensions: Extensions::new(),
         }))
     }
@@ -126,15 +123,12 @@ impl Issuer for Primitive {
     async fn issue(&mut self, grant: Grant) -> Result<IssuedToken, ()> {
         const FN_NAME: &'static str = "issue";
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let refresh_token = strings::randomstring(SECRET_LEN);
         let access = AccessToken {
             access_token: strings::randomstring(SECRET_LEN),
             refresh_token: Some(refresh_token.clone()),
-            expires_at: match TimeDelta::try_seconds(access_token::EXPIRES) {
-                None => panic!("{}", E_UNKNOWN),
-                Some(t) => now + t,
-            },
+            expires_at: now + SignedDuration::from_secs(access_token::EXPIRES),
             scope: Some(grant.scope.to_string()),
             client_id: grant.client_id.clone(),
             redirect_uri: grant.redirect_uri.to_string(),
@@ -142,10 +136,7 @@ impl Issuer for Primitive {
         };
         let refresh = RefreshToken {
             refresh_token,
-            expires_at: match TimeDelta::try_seconds(refresh_token::EXPIRES) {
-                None => panic!("{}", E_UNKNOWN),
-                Some(t) => now + t,
-            },
+            expires_at: now + SignedDuration::from_secs(refresh_token::EXPIRES),
             scope: Some(grant.scope.to_string()),
             client_id: grant.client_id,
             redirect_uri: grant.redirect_uri.to_string(),
@@ -163,7 +154,7 @@ impl Issuer for Primitive {
         Ok(IssuedToken {
             token: access.access_token,
             refresh: Some(refresh.refresh_token),
-            until: access.expires_at,
+            until: to_chrono(&access.expires_at),
             token_type: TokenType::Bearer,
         })
     }
@@ -212,7 +203,7 @@ impl Issuer for Primitive {
                 Some(token) => token,
             },
         };
-        if access.expires_at < Utc::now() {
+        if access.expires_at < Timestamp::now() {
             return Ok(None);
         }
 
@@ -236,7 +227,7 @@ impl Issuer for Primitive {
                 }
                 Ok(uri) => uri,
             },
-            until: access.expires_at,
+            until: to_chrono(&access.expires_at),
             extensions: Extensions::new(),
         }))
     }
@@ -254,7 +245,7 @@ impl Issuer for Primitive {
                 Some(token) => token,
             },
         };
-        if refresh.expires_at < Utc::now() {
+        if refresh.expires_at < Timestamp::now() {
             return Ok(None);
         }
         // Disabled or expired users cannot refresh tokens.
@@ -273,7 +264,7 @@ impl Issuer for Primitive {
                     if user.disabled_at.is_some()
                         || user
                             .expired_at
-                            .is_some_and(|expired_at| Utc::now() >= expired_at)
+                            .is_some_and(|expired_at| Timestamp::now() >= expired_at)
                     {
                         return Ok(None);
                     }
@@ -301,7 +292,7 @@ impl Issuer for Primitive {
                 }
                 Ok(uri) => uri,
             },
-            until: refresh.expires_at,
+            until: to_chrono(&refresh.expires_at),
             extensions: Extensions::new(),
         }))
     }
@@ -442,4 +433,14 @@ impl Registrar for Primitive {
             _ => Err(RegistrarError::Unspecified),
         }
     }
+}
+
+/// To convert the time to chrono's time for oxide-auth, which uses chrono in its interfaces.
+pub(crate) fn to_chrono(time: &Timestamp) -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::from_timestamp_millis(time.as_millisecond()).unwrap_or_default()
+}
+
+/// To convert chrono's time from oxide-auth to the time.
+pub(crate) fn from_chrono(time: &chrono::DateTime<chrono::Utc>) -> Timestamp {
+    timestamp::from_millis(time.timestamp_millis())
 }

@@ -6,7 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::time;
@@ -60,7 +60,7 @@ struct UlDataHandler {
 #[async_trait]
 impl MessageHandler for UlDataHandler {
     async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let _ = msg.ack().await;
         let received;
         {
@@ -74,12 +74,12 @@ impl MessageHandler for UlDataHandler {
                 println!("not AppUlData: {}", e);
                 0
             }
-            Ok(data) => match DateTime::parse_from_rfc3339(data.time.as_str()) {
+            Ok(data) => match data.time.parse::<Timestamp>() {
                 Err(_) => {
                     println!("`time` error: {}", data.time.as_str());
                     0
                 }
-                Ok(time) => now.timestamp_millis() - time.timestamp_millis(),
+                Ok(time) => now.as_millisecond() - time.as_millisecond(),
             },
         };
 
@@ -95,7 +95,7 @@ impl MessageHandler for UlDataHandler {
             mutex.push(latency as u32);
         }
 
-        let elapse_sec = (now.timestamp_micros() - self.start_us) / 1000000;
+        let elapse_sec = (now.as_microsecond() - self.start_us) / 1000000;
         let mut should_print = false;
         {
             let mut mutex = self.last_print_sec.lock().unwrap();
@@ -306,7 +306,7 @@ async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)
     };
 
     let handler = Arc::new(UlDataHandler {
-        start_us: Utc::now().timestamp_micros(),
+        start_us: Timestamp::now().as_microsecond(),
         count: config.count,
         received: Arc::new(Mutex::new(0)),
         total_latency_ms: Arc::new(Mutex::new(0)),
@@ -334,7 +334,7 @@ async fn run(config: &Config, queue: Queue, start_us: i64) -> Result<()> {
     let dbg_exceed = std::env::var("DEBUG_EXCEED").is_ok();
     for i in 0..config.count {
         let payload = serde_json::to_vec(&NetUlData {
-            time: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            time: format!("{:.3}", Timestamp::now()),
             network_addr: config.addr.as_str(),
             data: format!("{:016x}", i & 0xffff_ffff_ffff_ffff),
             extension: Map::new(),
@@ -342,7 +342,7 @@ async fn run(config: &Config, queue: Queue, start_us: i64) -> Result<()> {
         if let Err(e) = queue.send_msg(payload).await {
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
-        let diff = (Utc::now().timestamp_micros() - start_us) as u64;
+        let diff = (Timestamp::now().as_microsecond() - start_us) as u64;
         let next_time = config.interval_us * (i as u64 + 1);
         if diff > next_time {
             if dbg_exceed {

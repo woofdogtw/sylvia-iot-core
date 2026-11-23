@@ -7,8 +7,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use hex;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::task;
@@ -30,7 +30,7 @@ use super::{
 
 /// Uplink data from network to broker.
 pub struct UlData {
-    pub time: DateTime<Utc>,
+    pub time: Timestamp,
     pub network_addr: String,
     pub data: Vec<u8>,
     pub extension: Option<Map<String, Value>>,
@@ -39,7 +39,7 @@ pub struct UlData {
 /// Downlink data from broker to network.
 pub struct DlData {
     pub data_id: String,
-    pub publish: DateTime<Utc>,
+    pub publish: Timestamp,
     pub expires_in: i64,
     pub network_addr: String,
     pub data: Vec<u8>,
@@ -61,33 +61,27 @@ pub struct DlDataResult {
 #[serde(tag = "operation")]
 pub enum NetworkCtrlMsg {
     #[serde(rename = "add-device")]
-    AddDevice {
-        time: DateTime<Utc>,
-        new: CtrlAddDevice,
-    },
+    AddDevice { time: Timestamp, new: CtrlAddDevice },
     #[serde(rename = "add-device-bulk")]
     AddDeviceBulk {
-        time: DateTime<Utc>,
+        time: Timestamp,
         new: CtrlAddDeviceBulk,
     },
     #[serde(rename = "add-device-range")]
     AddDeviceRange {
-        time: DateTime<Utc>,
+        time: Timestamp,
         new: CtrlAddDeviceRange,
     },
     #[serde(rename = "del-device")]
-    DelDevice {
-        time: DateTime<Utc>,
-        new: CtrlDelDevice,
-    },
+    DelDevice { time: Timestamp, new: CtrlDelDevice },
     #[serde(rename = "del-device-bulk")]
     DelDeviceBulk {
-        time: DateTime<Utc>,
+        time: Timestamp,
         new: CtrlDelDeviceBulk,
     },
     #[serde(rename = "del-device-range")]
     DelDeviceRange {
-        time: DateTime<Utc>,
+        time: Timestamp,
         new: CtrlDelDeviceRange,
     },
 }
@@ -416,12 +410,12 @@ impl MessageHandler for MgrMqEventHandler {
                             Ok(data) => data,
                         },
                     };
-                    let publish = match DateTime::parse_from_rfc3339(data.publish.as_str()) {
+                    let publish = match data.publish.parse::<Timestamp>() {
                         Err(_) => {
                             let _ = msg.ack().await;
                             return;
                         }
-                        Ok(publish) => publish.into(),
+                        Ok(publish) => publish,
                     };
                     DlData {
                         data_id: data.data_id,

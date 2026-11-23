@@ -1,14 +1,15 @@
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::SignedDuration;
 use laboratory::expect;
 use tokio::runtime::Runtime;
 
 use sylvia_iot_auth::models::login_session::{LoginSession, LoginSessionModel, QueryCond};
+use sylvia_iot_corelib::timestamp;
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn LoginSessionModel) -> Result<(), String> {
     let session = LoginSession {
         session_id: "session_id_add_none".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3) + TimeDelta::try_hours(1).unwrap(),
+        expires_at: timestamp::now_ms() + SignedDuration::from_hours(1),
         user_id: "user_id_add".to_string(),
         client_id: "client_id".to_string(),
         redirect_uri: "http://localhost/redirect".to_string(),
@@ -28,7 +29,7 @@ pub fn add(runtime: &Runtime, model: &dyn LoginSessionModel) -> Result<(), Strin
 
     let session = LoginSession {
         session_id: "session_id_add_some".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3) + TimeDelta::try_hours(1).unwrap(),
+        expires_at: timestamp::now_ms() + SignedDuration::from_hours(1),
         user_id: "user_id_add".to_string(),
         client_id: "client_id".to_string(),
         redirect_uri: "http://localhost/redirect".to_string(),
@@ -51,7 +52,7 @@ pub fn add(runtime: &Runtime, model: &dyn LoginSessionModel) -> Result<(), Strin
 pub fn add_dup(runtime: &Runtime, model: &dyn LoginSessionModel) -> Result<(), String> {
     let session = LoginSession {
         session_id: "session_id_add".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3) + TimeDelta::try_hours(1).unwrap(),
+        expires_at: timestamp::now_ms() + SignedDuration::from_hours(1),
         user_id: "user_id_add".to_string(),
         client_id: "client_id".to_string(),
         redirect_uri: "http://localhost/redirect".to_string(),
@@ -71,7 +72,7 @@ pub fn del_by_session(runtime: &Runtime, model: &dyn LoginSessionModel) -> Resul
     let session_id_not_del = "session_id_not_del";
     let mut session = LoginSession {
         session_id: session_id_del.to_string(),
-        expires_at: Utc::now().trunc_subsecs(3) + TimeDelta::try_hours(1).unwrap(),
+        expires_at: timestamp::now_ms() + SignedDuration::from_hours(1),
         user_id: "user_id_del".to_string(),
         client_id: "client_id".to_string(),
         redirect_uri: "http://localhost/redirect".to_string(),
@@ -109,7 +110,7 @@ pub fn del_twice(runtime: &Runtime, model: &dyn LoginSessionModel) -> Result<(),
     let session_id_del = "session_id_del";
     let session = LoginSession {
         session_id: session_id_del.to_string(),
-        expires_at: Utc::now().trunc_subsecs(3) + TimeDelta::try_hours(1).unwrap(),
+        expires_at: timestamp::now_ms() + SignedDuration::from_hours(1),
         user_id: "user_id_del".to_string(),
         client_id: "client_id".to_string(),
         redirect_uri: "http://localhost/redirect".to_string(),
@@ -135,7 +136,7 @@ pub fn del_by_user_id(runtime: &Runtime, model: &dyn LoginSessionModel) -> Resul
     let session_id_not_del = "session_id_not_del";
     let mut session = LoginSession {
         session_id: session_id_del1.to_string(),
-        expires_at: Utc::now().trunc_subsecs(3) + TimeDelta::try_hours(1).unwrap(),
+        expires_at: timestamp::now_ms() + SignedDuration::from_hours(1),
         user_id: "user_id_del".to_string(),
         client_id: "client_id".to_string(),
         redirect_uri: "http://localhost/redirect".to_string(),

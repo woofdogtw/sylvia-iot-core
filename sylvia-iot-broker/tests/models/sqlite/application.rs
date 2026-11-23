@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
 use sql_builder::{SqlBuilder, quote};
@@ -9,6 +8,7 @@ use sqlx::AssertSqlSafe;
 use sylvia_iot_broker::models::{Model, application::QueryCond};
 
 use super::{super::common::application as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 const TABLE_NAME: &'static str = "application";
 const FIELDS: &'static [&'static str] = &[
@@ -50,7 +50,7 @@ pub fn get_by_application_id(context: &mut SpecContext<TestState>) -> Result<(),
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().application();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let sql = match SqlBuilder::insert_into(TABLE_NAME)
         .fields(FIELDS)
         .values(&vec![
@@ -58,8 +58,8 @@ pub fn get_by_application_id(context: &mut SpecContext<TestState>) -> Result<(),
             quote("code_get_none"),
             quote("unit_id_get"),
             quote("unit_code_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("host_uri_get"),
             quote(""),
             quote("{}"),
@@ -114,8 +114,8 @@ pub fn get_by_application_id(context: &mut SpecContext<TestState>) -> Result<(),
             quote("code_get_some"),
             quote("unit_id_get"),
             quote("unit_code_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("host_uri_get"),
             quote("name_get"),
             quote("{\"boolean\":false,\"string\":\"string\",\"number\":1,\"object\":{\"array\":[\"array\"]}}"),
@@ -205,7 +205,7 @@ pub fn get_by_code(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().application();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let sql = match SqlBuilder::insert_into(TABLE_NAME)
         .fields(FIELDS)
         .values(&vec![
@@ -213,8 +213,8 @@ pub fn get_by_code(context: &mut SpecContext<TestState>) -> Result<(), String> {
             quote("code_get"),
             quote("unit_id_get"),
             quote("unit_code_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("host_uri_get"),
             quote("name_get"),
             quote("{}"),
@@ -271,7 +271,7 @@ pub fn get_by_unit_application(context: &mut SpecContext<TestState>) -> Result<(
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().application();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let application_id_get = "application_id_get";
     let application_id_not_get = "application_id_not_get";
     let application_id_get_other = "application_id_get_other";
@@ -282,8 +282,8 @@ pub fn get_by_unit_application(context: &mut SpecContext<TestState>) -> Result<(
             quote("code_get"),
             quote("unit_id_get"),
             quote("unit_code_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("host_uri_get"),
             quote("name_get"),
             quote("{}"),
@@ -304,8 +304,8 @@ pub fn get_by_unit_application(context: &mut SpecContext<TestState>) -> Result<(
             quote("code_not_get"),
             quote("unit_id_get"),
             quote("unit_code_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("host_uri_get"),
             quote("name_get"),
             quote("{}"),
@@ -326,8 +326,8 @@ pub fn get_by_unit_application(context: &mut SpecContext<TestState>) -> Result<(
             quote("code_get"),
             quote("unit_id_get_other"),
             quote("unit_code_get_other"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("host_uri_get"),
             quote("name_get"),
             quote("{}"),

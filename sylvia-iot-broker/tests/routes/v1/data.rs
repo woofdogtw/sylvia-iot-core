@@ -6,8 +6,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::Utc;
 use hex;
+use jiff::Timestamp;
 use laboratory::SpecContext;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -557,7 +557,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
 
     // Test routed private device data.
-    let now = Utc::now();
+    let now = Timestamp::now();
     let payload_hex = hex::encode(NET_ADDR_PRV);
     let data = QueueNetUlData {
         time: time_str(&now),
@@ -613,7 +613,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     })?;
 
     // Test routed public device data.
-    let now = Utc::now();
+    let now = Timestamp::now();
     let payload_hex = hex::encode(NET_ADDR_PUB);
     let data = QueueNetUlData {
         time: time_str(&now),
@@ -669,7 +669,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     })?;
 
     // Test not-routed private device data.
-    let now = Utc::now();
+    let now = Timestamp::now();
     let payload_hex = hex::encode(NET_ADDR_PRV_NOT_ROUTE);
     let data = QueueNetUlData {
         time: time_str(&now),
@@ -723,7 +723,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     })?;
 
     // Test routed public device data.
-    let now = Utc::now();
+    let now = Timestamp::now();
     let payload_hex = hex::encode(NET_ADDR_PUB_NOT_ROUTE);
     let data = QueueNetUlData {
         time: time_str(&now),

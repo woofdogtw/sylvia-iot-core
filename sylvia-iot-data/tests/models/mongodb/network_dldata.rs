@@ -11,6 +11,8 @@ use serde::Deserialize;
 
 use sylvia_iot_data::models::{Model, network_dldata::NetworkDlData};
 
+use sylvia_iot_corelib::timestamp;
+
 use super::{super::common::network_dldata as common_test, STATE, TestState};
 
 struct Db<'a> {
@@ -234,11 +236,11 @@ impl<'a> common_test::Db for Db<'a> {
         if let Some(item) = cursor.try_next().await? {
             return Ok(Some(NetworkDlData {
                 data_id: item.data_id,
-                proc: item.proc.into(),
-                publish: item.publish.into(),
+                proc: timestamp::from_millis(item.proc.timestamp_millis()),
+                publish: timestamp::from_millis(item.publish.timestamp_millis()),
                 resp: match item.resp {
                     None => None,
-                    Some(resp) => Some(resp.into()),
+                    Some(resp) => Some(timestamp::from_millis(resp.timestamp_millis())),
                 },
                 status: item.status,
                 unit_id: item.unit_id,

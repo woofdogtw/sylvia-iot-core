@@ -1,7 +1,7 @@
 use std::{collections::HashMap, error::Error as StdError, net::SocketAddr, time::Duration};
 
 use axum::Router;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use laboratory::{Suite, describe};
 use serde_json::{Map, Value};
 use tokio::{net::TcpListener, runtime::Runtime, time};
@@ -146,7 +146,7 @@ fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     };
 
     let result: Result<(), Box<dyn StdError>> = runtime.block_on(async {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let auth_db = auth_db.as_ref().unwrap();
         let user = create_user(USER_ID, now, HashMap::<String, bool>::new());
         auth_db.user().add(&user).await?;
@@ -203,7 +203,7 @@ fn stop_core_svc(state: &TestState) {
     remove_sqlite(path.to_str().unwrap());
 }
 
-fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>) -> User {
+fn create_user(name: &str, time: Timestamp, roles: HashMap<String, bool>) -> User {
     User {
         user_id: name.to_string(),
         account: name.to_string(),
@@ -221,7 +221,7 @@ fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>) ->
 }
 
 fn create_client(name: &str, user_id: &str, secret: Option<String>) -> Client {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Client {
         client_id: name.to_string(),
         created_at: now,

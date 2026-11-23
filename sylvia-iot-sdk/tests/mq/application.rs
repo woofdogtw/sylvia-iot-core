@@ -6,8 +6,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use hex;
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde::{self, Deserialize, Serialize};
 use serde_json::{self, Map, Value};
@@ -450,15 +450,11 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             return Err("manager not ready".to_string());
         }
 
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data1 = AppUlData {
             data_id: "1".to_string(),
             time: strings::time_str(&now),
-            publish: strings::time_str(&Utc.timestamp_nanos(ts_nanos + 1000000)),
+            publish: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
             device_id: "device_id1".to_string(),
             network_id: "network_id1".to_string(),
             network_code: "network_code1".to_string(),
@@ -478,8 +474,8 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         ext.insert("key".to_string(), Value::String("value".to_string()));
         let data2 = AppUlData {
             data_id: "2".to_string(),
-            time: strings::time_str(&Utc.timestamp_nanos(ts_nanos + 1000000)),
-            publish: strings::time_str(&Utc.timestamp_nanos(ts_nanos + 2000000)),
+            time: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
+            publish: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
             device_id: "device_id2".to_string(),
             network_id: "network_id2".to_string(),
             network_code: "network_code2".to_string(),
@@ -497,8 +493,8 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
         let data3 = AppUlData {
             data_id: "3".to_string(),
-            time: strings::time_str(&Utc.timestamp_nanos(ts_nanos + 2000000)),
-            publish: strings::time_str(&Utc.timestamp_nanos(ts_nanos + 3000000)),
+            time: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
+            publish: strings::time_str(&(now + SignedDuration::from_nanos(3000000))),
             device_id: "device_id3".to_string(),
             network_id: "network_id3".to_string(),
             network_code: "network_code3".to_string(),
@@ -539,8 +535,8 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             let data_id = data.data_id.as_str();
             if data_id == "1" {
                 expect(mq_engine).equals(MqEngine::RABBITMQ)?;
-                expect(data.time.timestamp_millis()).equals(now.timestamp_millis())?;
-                expect(data.publish.timestamp_millis()).equals(now.timestamp_millis() + 1)?;
+                expect(data.time.as_millisecond()).equals(now.as_millisecond())?;
+                expect(data.publish.as_millisecond()).equals(now.as_millisecond() + 1)?;
                 expect(data.device_id.as_str()).equals(data1.device_id.as_str())?;
                 expect(data.network_id.as_str()).equals(data1.network_id.as_str())?;
                 expect(data.network_code.as_str()).equals(data1.network_code.as_str())?;
@@ -549,8 +545,8 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 expect(hex::encode(data.data).as_str()).equals(data1.data.as_str())?;
                 expect(data.extension.as_ref()).equals(data1.extension.as_ref())?;
             } else if data_id == "2" {
-                expect(data.time.timestamp_millis()).equals(now.timestamp_millis() + 1)?;
-                expect(data.publish.timestamp_millis()).equals(now.timestamp_millis() + 2)?;
+                expect(data.time.as_millisecond()).equals(now.as_millisecond() + 1)?;
+                expect(data.publish.as_millisecond()).equals(now.as_millisecond() + 2)?;
                 expect(data.device_id.as_str()).equals(data2.device_id.as_str())?;
                 expect(data.network_id.as_str()).equals(data2.network_id.as_str())?;
                 expect(data.network_code.as_str()).equals(data2.network_code.as_str())?;
@@ -559,8 +555,8 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 expect(hex::encode(data.data).as_str()).equals(data2.data.as_str())?;
                 expect(data.extension.as_ref()).equals(data2.extension.as_ref())?;
             } else if data_id == "3" {
-                expect(data.time.timestamp_millis()).equals(now.timestamp_millis() + 2)?;
-                expect(data.publish.timestamp_millis()).equals(now.timestamp_millis() + 3)?;
+                expect(data.time.as_millisecond()).equals(now.as_millisecond() + 2)?;
+                expect(data.publish.as_millisecond()).equals(now.as_millisecond() + 3)?;
                 expect(data.device_id.as_str()).equals(data3.device_id.as_str())?;
                 expect(data.network_id.as_str()).equals(data3.network_id.as_str())?;
                 expect(data.network_code.as_str()).equals(data3.network_code.as_str())?;
@@ -665,7 +661,7 @@ pub fn uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             return Err(format!("send empty error: {}", e));
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut data = AppUlData {
             data_id: "id".to_string(),
             time: "2022-20-29T11:45:00.000Z".to_string(),

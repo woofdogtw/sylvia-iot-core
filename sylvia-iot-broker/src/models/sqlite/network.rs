@@ -1,7 +1,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -13,6 +12,7 @@ use super::{
     },
     build_where_like,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -157,8 +157,8 @@ impl NetworkModel for Model {
                     0 => None,
                     _ => Some(row.unit_code),
                 },
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-                modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
+                modified_at: timestamp::from_millis(row.modified_at),
                 host_uri: row.host_uri,
                 name: row.name,
                 info: serde_json::from_str(row.info.as_str())?,
@@ -209,8 +209,8 @@ impl NetworkModel for Model {
                 0 => None,
                 _ => Some(row.unit_code),
             },
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-            modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
+            modified_at: timestamp::from_millis(row.modified_at),
             host_uri: row.host_uri,
             name: row.name,
             info: serde_json::from_str(row.info.as_str())?,
@@ -235,8 +235,8 @@ impl NetworkModel for Model {
             quote(network.code.as_str()),
             unit_id,
             unit_code,
-            network.created_at.timestamp_millis().to_string(),
-            network.modified_at.timestamp_millis().to_string(),
+            network.created_at.as_millisecond().to_string(),
+            network.modified_at.as_millisecond().to_string(),
             quote(network.host_uri.as_str()),
             quote(network.name.as_str()),
             info,
@@ -387,7 +387,7 @@ fn build_update_where<'a>(
 ) -> Option<&'a mut SqlBuilder> {
     let mut count = 0;
     if let Some(value) = updates.modified_at.as_ref() {
-        builder.set("modified_at", value.timestamp_millis());
+        builder.set("modified_at", value.as_millisecond());
         count += 1;
     }
     if let Some(value) = updates.host_uri.as_ref() {

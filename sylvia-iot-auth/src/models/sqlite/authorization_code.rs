@@ -1,11 +1,11 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
 
 use super::super::authorization_code::{AuthorizationCode, AuthorizationCodeModel, QueryCond};
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -82,7 +82,7 @@ impl AuthorizationCodeModel for Model {
         };
         Ok(Some(AuthorizationCode {
             code: row.code,
-            expires_at: Utc.timestamp_nanos(row.expires_at * 1000000),
+            expires_at: timestamp::from_millis(row.expires_at),
             redirect_uri: row.redirect_uri,
             scope: row.scope,
             client_id: row.client_id,
@@ -97,7 +97,7 @@ impl AuthorizationCodeModel for Model {
         };
         let values = vec![
             quote(code.code.as_str()),
-            code.expires_at.timestamp_millis().to_string(),
+            code.expires_at.as_millisecond().to_string(),
             quote(code.redirect_uri.as_str()),
             scope,
             quote(code.client_id.as_str()),

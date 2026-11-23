@@ -15,7 +15,7 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::{self, Map};
@@ -287,7 +287,7 @@ pub async fn post_unit(
         },
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let unit = Unit {
         unit_id: strings::random_id(&now, ID_RAND_LEN),
         code,
@@ -755,7 +755,7 @@ async fn get_updates<'a>(
             "at least one parameter".to_string(),
         )));
     }
-    updates.modified_at = Some(Utc::now());
+    updates.modified_at = Some(Timestamp::now());
     Ok(updates)
 }
 

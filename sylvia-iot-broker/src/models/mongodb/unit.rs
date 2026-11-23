@@ -15,6 +15,7 @@ use super::super::unit::{
     Cursor, ListOptions, ListQueryCond, QueryCond, SortKey, Unit, UnitModel, UpdateQueryCond,
     Updates,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -130,8 +131,8 @@ impl UnitModel for Model {
             return Ok(Some(Unit {
                 unit_id: item.unit_id,
                 code: item.code,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 owner_id: item.owner_id,
                 member_ids: item.member_ids,
                 name: item.name,
@@ -145,8 +146,8 @@ impl UnitModel for Model {
         let item = Schema {
             unit_id: unit.unit_id.clone(),
             code: unit.code.clone(),
-            created_at: unit.created_at.into(),
-            modified_at: unit.modified_at.into(),
+            created_at: to_bson_time(&unit.created_at),
+            modified_at: to_bson_time(&unit.modified_at),
             owner_id: unit.owner_id.clone(),
             member_ids: unit.member_ids.clone(),
             name: unit.name.clone(),
@@ -199,8 +200,8 @@ impl Cursor for DbCursor {
             return Ok(Some(Unit {
                 unit_id: item.unit_id,
                 code: item.code,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 owner_id: item.owner_id,
                 member_ids: item.member_ids,
                 name: item.name,
@@ -309,10 +310,7 @@ fn get_update_doc(updates: &Updates) -> Option<Document> {
     let mut count = 0;
     let mut document = Document::new();
     if let Some(value) = updates.modified_at.as_ref() {
-        document.insert(
-            "modifiedAt",
-            DateTime::from_millis(value.timestamp_millis()),
-        );
+        document.insert("modifiedAt", to_bson_time(value));
         count += 1;
     }
     if let Some(value) = updates.owner_id {

@@ -1,7 +1,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -9,6 +8,7 @@ use sqlx::{AssertSqlSafe, SqlitePool};
 use super::super::network_uldata::{
     Cursor, ListOptions, ListQueryCond, NetworkUlData, NetworkUlDataModel, QueryCond, SortKey,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -151,7 +151,7 @@ impl NetworkUlDataModel for Model {
             let _ = cursor.as_mut().try_next().await?;
             list.push(NetworkUlData {
                 data_id: row.data_id,
-                proc: Utc.timestamp_nanos(row.proc * 1000000),
+                proc: timestamp::from_millis(row.proc),
                 unit_code: match row.unit_code.len() {
                     0 => None,
                     _ => Some(row.unit_code),
@@ -166,7 +166,7 @@ impl NetworkUlDataModel for Model {
                     0 => None,
                     _ => Some(row.device_id),
                 },
-                time: Utc.timestamp_nanos(row.time * 1000000),
+                time: timestamp::from_millis(row.time),
                 profile: row.profile,
                 data: row.data,
                 extension: match row.extension.len() {
@@ -216,13 +216,13 @@ impl NetworkUlDataModel for Model {
         };
         let values = vec![
             quote(data.data_id.as_str()),
-            data.proc.timestamp_millis().to_string(),
+            data.proc.as_millisecond().to_string(),
             unit_code,
             quote(data.network_code.as_str()),
             quote(data.network_addr.as_str()),
             unit_id,
             device_id,
-            data.time.timestamp_millis().to_string(),
+            data.time.as_millisecond().to_string(),
             quote(data.profile.as_str()),
             quote(data.data.as_str()),
             extension,
@@ -274,10 +274,10 @@ fn build_where<'a>(builder: &'a mut SqlBuilder, cond: &QueryCond<'a>) -> &'a mut
         builder.and_where_eq("device_id", quote(value));
     }
     if let Some(value) = cond.proc_gte {
-        builder.and_where_ge("proc", value.timestamp_millis());
+        builder.and_where_ge("proc", value.as_millisecond());
     }
     if let Some(value) = cond.proc_lte {
-        builder.and_where_le("proc", value.timestamp_millis());
+        builder.and_where_le("proc", value.as_millisecond());
     }
     builder
 }
@@ -303,16 +303,16 @@ fn build_list_where<'a>(
         builder.and_where_eq("profile", quote(value));
     }
     if let Some(value) = cond.proc_gte {
-        builder.and_where_ge("proc", value.timestamp_millis());
+        builder.and_where_ge("proc", value.as_millisecond());
     }
     if let Some(value) = cond.proc_lte {
-        builder.and_where_le("proc", value.timestamp_millis());
+        builder.and_where_le("proc", value.as_millisecond());
     }
     if let Some(value) = cond.time_gte {
-        builder.and_where_ge("time", value.timestamp_millis());
+        builder.and_where_ge("time", value.as_millisecond());
     }
     if let Some(value) = cond.time_lte {
-        builder.and_where_le("time", value.timestamp_millis());
+        builder.and_where_le("time", value.as_millisecond());
     }
     builder
 }

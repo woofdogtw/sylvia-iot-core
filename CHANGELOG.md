@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 - TBD
+
+### Added
+
+- **sylvia-iot-corelib**: Add the `timestamp` module with `now_ms()` (the current time with milliseconds precision) and `from_millis()` (milliseconds to `jiff::Timestamp`).
+
+### Changed
+
+- Replace `chrono` with `jiff` 1.0. **sylvia-iot-auth** keeps `chrono` only for the interfaces of `oxide-auth`.
+
 ## 0.4.8 - 2026-11-22
 
 ### Changed

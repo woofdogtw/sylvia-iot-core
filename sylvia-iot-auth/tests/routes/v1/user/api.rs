@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{DateTime, SecondsFormat, SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::Document;
 use serde_json::{Map, Value};
@@ -33,6 +33,7 @@ use super::{
     },
     request, response,
 };
+use sylvia_iot_corelib::timestamp;
 
 pub fn before_each_fn(state: &mut HashMap<&'static str, TestState>) {
     let state = state.get(STATE).unwrap();
@@ -40,7 +41,7 @@ pub fn before_each_fn(state: &mut HashMap<&'static str, TestState>) {
     let model = state.routes_state.as_ref().unwrap().model.as_ref();
 
     runtime.block_on(async {
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         let mut roles = HashMap::<String, bool>::new();
         roles.insert(Role::DEV.to_string(), true);
@@ -209,7 +210,7 @@ pub fn post_admin(context: &mut SpecContext<TestState>) -> Result<(), String> {
             name: None,
             info: None,
         },
-        expired_at: Some(Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true)),
+        expired_at: Some(time_str(&Timestamp::now())),
     };
     test_post_admin(runtime, &routes_state, token.as_str(), &param, "")
 }
@@ -1485,7 +1486,7 @@ fn test_post_admin(
     let app = Router::new().merge(routes::new_service(&state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now();
+    let time_before = Timestamp::now();
     let req = server
         .post("/auth/api/v1/user")
         .add_header(
@@ -1494,7 +1495,7 @@ fn test_post_admin(
         )
         .json(param);
     let resp = runtime.block_on(async { req.await });
-    let time_after = Utc::now();
+    let time_after = Timestamp::now();
     let status = resp.status_code();
     if status != StatusCode::OK {
         let body: ApiError = resp.json();
@@ -1543,11 +1544,8 @@ fn test_post_admin(
         Some(expired_at) => {
             expect(user_info.verified_at.is_none()).to_equal(true)?;
             expect(user_info.expired_at.is_some()).to_equal(true)?;
-            expect(user_info.expired_at.unwrap().timestamp_millis()).to_equal(
-                DateTime::parse_from_rfc3339(expired_at.as_str())
-                    .unwrap()
-                    .timestamp_millis(),
-            )?;
+            expect(user_info.expired_at.unwrap().as_millisecond())
+                .to_equal(expired_at.parse::<Timestamp>().unwrap().as_millisecond())?;
         }
     }
     expect(user_info.disabled_at.is_none()).to_equal(true)?;
@@ -1825,27 +1823,27 @@ fn test_get_admin(
     expect(body.data.user_id.as_str()).to_equal(user_info.user_id.as_str())?;
     expect(body.data.account.as_str()).to_equal(user_info.account.as_str())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.created_at.as_str())
+        body.data
+            .created_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(user_info.created_at.timestamp_millis())?;
+    .to_equal(user_info.created_at.as_millisecond())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.modified_at.as_str())
+        body.data
+            .modified_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(user_info.modified_at.timestamp_millis())?;
+    .to_equal(user_info.modified_at.as_millisecond())?;
     match body.data.verified_at.as_ref() {
         None => expect(user_info.verified_at.is_none()).to_equal(true)?,
         Some(verified_at) => {
             expect(user_info.verified_at.is_some()).to_equal(true)?;
-            expect(
-                DateTime::parse_from_rfc3339(verified_at.as_str())
-                    .unwrap()
-                    .timestamp_millis(),
-            )
-            .to_equal(user_info.verified_at.as_ref().unwrap().timestamp_millis())?;
+            expect(verified_at.parse::<Timestamp>().unwrap().as_millisecond())
+                .to_equal(user_info.verified_at.as_ref().unwrap().as_millisecond())?;
         }
     }
     expect(body.data.expired_at.is_none()).to_equal(true)?;
@@ -1861,9 +1859,9 @@ fn test_patch_admin_admin(
     patch_password: bool,
 ) -> Result<(), String> {
     let user_id = "user_patch_admin";
-    let mut user = create_user(user_id, Utc::now(), HashMap::<String, bool>::new());
+    let mut user = create_user(user_id, Timestamp::now(), HashMap::<String, bool>::new());
     user.verified_at = None;
-    user.expired_at = Some(Utc::now() + TimeDelta::try_seconds(120).unwrap());
+    user.expired_at = Some(Timestamp::now() + SignedDuration::from_secs(120));
     if let Err(e) = runtime.block_on(async { state.model.user().add(&user).await }) {
         return Err(format!("add user {} error: {}", user_id, e));
     }
@@ -1873,7 +1871,7 @@ fn test_patch_admin_admin(
     let app = Router::new().merge(routes::new_service(&state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let mut info = Map::<String, Value>::new();
     info.insert(
         "key_update".to_string(),
@@ -1886,7 +1884,7 @@ fn test_patch_admin_admin(
     roles.insert(Role::SERVICE.to_string(), true);
     let body = request::PatchAdminUser {
         data: Some(request::PatchAdminUserData {
-            verified_at: Some(time_before.to_rfc3339_opts(SecondsFormat::Millis, true)),
+            verified_at: Some(time_str(&time_before)),
             roles: Some(roles),
             password: match patch_password {
                 false => None,
@@ -1907,13 +1905,13 @@ fn test_patch_admin_admin(
     let resp = runtime.block_on(async { req.await });
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
 
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let user_info = get_user_model(runtime, state, user_id)?;
     expect(user_info.modified_at.ge(&time_before)).to_equal(true)?;
     expect(user_info.modified_at.le(&time_after)).to_equal(true)?;
     expect(user_info.verified_at.is_some()).to_equal(true)?;
-    expect(user_info.verified_at.as_ref().unwrap().timestamp_millis())
-        .to_equal(time_before.timestamp_millis())?;
+    expect(user_info.verified_at.as_ref().unwrap().as_millisecond())
+        .to_equal(time_before.as_millisecond())?;
     expect(user_info.expired_at.is_none()).to_equal(true)?;
     expect(user_info.disabled_at.is_some()).to_equal(true)?;
     expect(user_info.disabled_at.as_ref().unwrap().ge(&time_before)).to_equal(true)?;
@@ -1978,7 +1976,7 @@ fn test_patch_admin_manager(
     let app = Router::new().merge(routes::new_service(&state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let mut roles = HashMap::<String, bool>::new();
     roles.insert(Role::DEV.to_string(), true);
     roles.insert(Role::MANAGER.to_string(), true);
@@ -1999,7 +1997,7 @@ fn test_patch_admin_manager(
     let resp = runtime.block_on(async { req.await });
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
 
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let user_info = get_user_model(runtime, state, user_id)?;
     expect(user_info.modified_at.ge(&time_before)).to_equal(true)?;
     expect(user_info.modified_at.le(&time_after)).to_equal(true)?;
@@ -2236,7 +2234,7 @@ fn add_user_model(runtime: &Runtime, state: &routes::State, user_id: &str) -> Re
         if user_id == "admin" || user_id == "manager" || user_id == "dev" {
             roles.insert(user_id.to_string(), true);
         }
-        let mut user = create_user(user_id, Utc::now(), roles);
+        let mut user = create_user(user_id, Timestamp::now(), roles);
         user.info
             .insert("name".to_string(), Value::String(user_id.to_string()));
         state.model.user().add(&user).await
@@ -2251,11 +2249,13 @@ fn count_list_dataset(
     runtime: &Runtime,
     state: &routes::State,
 ) -> Result<(usize, usize, usize), String> {
-    let now = Utc::now();
+    // Users in `before_each_fn` are created just before this, so make the times later than them in
+    // the milliseconds precision of databases to keep the sort order.
+    let now = timestamp::now_ms() + SignedDuration::from_millis(1);
 
     let mut user = create_user("account1@example.com", now, HashMap::<String, bool>::new());
     user.created_at = now;
-    user.modified_at = now + TimeDelta::try_milliseconds(4).unwrap();
+    user.modified_at = now + SignedDuration::from_millis(4);
     user.verified_at = Some(now);
     user.expired_at = None;
     user.name = "name1@user.com".to_string();
@@ -2268,8 +2268,8 @@ fn count_list_dataset(
 
     user.user_id = "account2@example.com".to_string();
     user.account = user.user_id.clone();
-    user.created_at = now + TimeDelta::try_milliseconds(1).unwrap();
-    user.modified_at = now + TimeDelta::try_milliseconds(3).unwrap();
+    user.created_at = now + SignedDuration::from_millis(1);
+    user.modified_at = now + SignedDuration::from_millis(3);
     user.verified_at = None;
     user.expired_at = Some(now);
     user.name = "name4@user.com".to_string();
@@ -2282,9 +2282,9 @@ fn count_list_dataset(
 
     user.user_id = "account3@example.com".to_string();
     user.account = user.user_id.clone();
-    user.created_at = now + TimeDelta::try_milliseconds(2).unwrap();
-    user.modified_at = now + TimeDelta::try_milliseconds(2).unwrap();
-    user.verified_at = Some(now + TimeDelta::try_milliseconds(2).unwrap());
+    user.created_at = now + SignedDuration::from_millis(2);
+    user.modified_at = now + SignedDuration::from_millis(2);
+    user.verified_at = Some(now + SignedDuration::from_millis(2));
     user.expired_at = None;
     user.name = "name3@user.com".to_string();
     runtime.block_on(async {
@@ -2296,8 +2296,8 @@ fn count_list_dataset(
 
     user.user_id = "account4@example.com".to_string();
     user.account = user.user_id.clone();
-    user.created_at = now + TimeDelta::try_milliseconds(3).unwrap();
-    user.modified_at = now + TimeDelta::try_milliseconds(1).unwrap();
+    user.created_at = now + SignedDuration::from_millis(3);
+    user.modified_at = now + SignedDuration::from_millis(1);
     user.verified_at = None;
     user.expired_at = Some(now);
     user.disabled_at = Some(now);

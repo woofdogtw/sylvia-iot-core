@@ -7,7 +7,7 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use log::{error, warn};
 use serde_json::{self, Map, Value};
 
@@ -127,7 +127,7 @@ pub async fn post_admin_user(
         },
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let user_id = strings::random_id(&now, ID_RAND_LEN);
     let salt = strings::randomstring(password::SALT_LEN);
     let password = hash_password(body.data.password.as_str(), salt.as_str()).await?;
@@ -445,7 +445,7 @@ async fn get_updates(body: &'_ request::PatchUserData) -> Result<Updates<'_>, Er
             "at least one parameter".to_string(),
         )));
     }
-    updates.modified_at = Some(Utc::now());
+    updates.modified_at = Some(Timestamp::now());
     Ok(updates)
 }
 
@@ -537,14 +537,14 @@ async fn get_admin_updates<'a>(
     if let Some(data) = body.data.as_ref() {
         if let Some(verified_at) = data.verified_at.as_ref() {
             if is_admin {
-                updates.verified_at = match DateTime::parse_from_rfc3339(verified_at.as_str()) {
+                updates.verified_at = match verified_at.parse::<Timestamp>() {
                     Err(e) => {
                         return Err(ErrResp::ErrParam(Some(format!(
                             "wrong `verified_at`: {}",
                             e
                         ))));
                     }
-                    Ok(time) => Some(time.into()),
+                    Ok(time) => Some(time),
                 };
                 updates.expired_at = Some(None);
                 count += 1;
@@ -603,7 +603,7 @@ async fn get_admin_updates<'a>(
         }
         updates.disabled_at = match disable {
             false => Some(None),
-            true => Some(Some(Utc::now())),
+            true => Some(Some(Timestamp::now())),
         };
         count += 1;
     }
@@ -612,7 +612,7 @@ async fn get_admin_updates<'a>(
             "at least one parameter".to_string(),
         )));
     }
-    updates.modified_at = Some(Utc::now());
+    updates.modified_at = Some(Timestamp::now());
     Ok(updates)
 }
 

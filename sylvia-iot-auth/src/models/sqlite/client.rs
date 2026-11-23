@@ -1,7 +1,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -13,6 +12,7 @@ use super::{
     },
     build_where_like,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -170,8 +170,8 @@ impl ClientModel for Model {
                 .collect();
             list.push(Client {
                 client_id: row.client_id,
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-                modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
+                modified_at: timestamp::from_millis(row.modified_at),
                 client_secret: row.client_secret,
                 redirect_uris,
                 scopes,
@@ -238,8 +238,8 @@ impl ClientModel for Model {
             .collect();
         Ok(Some(Client {
             client_id: row.client_id,
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-            modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
+            modified_at: timestamp::from_millis(row.modified_at),
             client_secret: row.client_secret,
             redirect_uris,
             scopes,
@@ -260,8 +260,8 @@ impl ClientModel for Model {
         };
         let values = vec![
             quote(client.client_id.as_str()),
-            client.created_at.timestamp_millis().to_string(),
-            client.modified_at.timestamp_millis().to_string(),
+            client.created_at.as_millisecond().to_string(),
+            client.modified_at.as_millisecond().to_string(),
             client_secret,
             quote(client.redirect_uris.join(" ")),
             quote(client.scopes.join(" ")),
@@ -391,7 +391,7 @@ fn build_update_where<'a>(
 ) -> Option<&'a mut SqlBuilder> {
     let mut count = 0;
     if let Some(value) = updates.modified_at.as_ref() {
-        builder.set("modified_at", value.timestamp_millis());
+        builder.set("modified_at", value.as_millisecond());
         count += 1;
     }
     if let Some(value) = updates.client_secret.as_ref() {

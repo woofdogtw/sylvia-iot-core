@@ -3,7 +3,7 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// The item content.
 #[derive(Debug, PartialEq)]
@@ -16,8 +16,8 @@ pub struct DlDataBuffer {
     pub network_id: String,
     pub network_addr: String,
     pub device_id: String,
-    pub created_at: DateTime<Utc>,
-    pub expired_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub expired_at: Timestamp,
 }
 
 /// The sort keys for the list operation.

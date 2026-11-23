@@ -1,7 +1,6 @@
 use std::{collections::HashMap, error::Error as StdError};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use laboratory::{SpecContext, expect};
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -9,6 +8,7 @@ use sqlx::{AssertSqlSafe, SqlitePool};
 use sylvia_iot_data::models::{Model, coremgr_opdata::CoremgrOpData};
 
 use super::{super::common::coremgr_opdata as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 struct Db<'a> {
     conn: &'a SqlitePool,
@@ -209,8 +209,8 @@ impl<'a> common_test::Db for Db<'a> {
 
         Ok(Some(CoremgrOpData {
             data_id: row.data_id,
-            req_time: Utc.timestamp_nanos(row.req_time * 1000000),
-            res_time: Utc.timestamp_nanos(row.res_time * 1000000),
+            req_time: timestamp::from_millis(row.req_time),
+            res_time: timestamp::from_millis(row.res_time),
             latency_ms: row.latency_ms,
             status: row.status,
             source_ip: row.source_ip,

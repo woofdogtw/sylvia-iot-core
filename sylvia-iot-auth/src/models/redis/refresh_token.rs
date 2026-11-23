@@ -1,6 +1,5 @@
 use std::error::Error as StdError;
 
-use chrono::{TimeZone, Utc};
 use redis::{AsyncCommands, aio::MultiplexedConnection};
 use serde::{Deserialize, Serialize};
 use serde_json;
@@ -9,6 +8,7 @@ use super::{
     super::refresh_token::{EXPIRES, QueryCond, RefreshToken},
     conn::{self, Options},
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -61,7 +61,7 @@ pub async fn get(
     let token: RefreshTokenSchema = serde_json::from_str(token_str.as_str())?;
     Ok(Some(RefreshToken {
         refresh_token: token.refresh_token,
-        expires_at: Utc.timestamp_nanos(token.expires_at * 1000000),
+        expires_at: timestamp::from_millis(token.expires_at),
         scope: token.scope,
         client_id: token.client_id,
         redirect_uri: token.redirect_uri,
@@ -75,7 +75,7 @@ pub async fn add(
 ) -> Result<(), Box<dyn StdError>> {
     let token = RefreshTokenSchema {
         refresh_token: token.refresh_token.to_string(),
-        expires_at: token.expires_at.timestamp_millis(),
+        expires_at: token.expires_at.as_millisecond(),
         scope: match token.scope.as_deref() {
             None => None,
             Some(scope) => Some(scope.to_string()),

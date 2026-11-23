@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{Suite, describe};
 use tokio::runtime::Runtime;
 
@@ -54,28 +54,28 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
 
 fn before_all_dataset(runtime: &Runtime, model: &dyn Model) {
     runtime.block_on(async {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("admin".to_string(), true);
         if let Err(e) = model.user().add(&create_user("admin", now, roles)).await {
             println!("add user admin error: {}", e);
         }
 
-        let now = now + TimeDelta::try_seconds(1).unwrap();
+        let now = now + SignedDuration::from_secs(1);
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("dev".to_string(), true);
         if let Err(e) = model.user().add(&create_user("dev", now, roles)).await {
             println!("add user dev error: {}", e);
         }
 
-        let now = now + TimeDelta::try_seconds(1).unwrap();
+        let now = now + SignedDuration::from_secs(1);
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("manager".to_string(), true);
         if let Err(e) = model.user().add(&create_user("manager", now, roles)).await {
             println!("add user manager error: {}", e);
         }
 
-        let now = now + TimeDelta::try_seconds(1).unwrap();
+        let now = now + SignedDuration::from_secs(1);
         let roles = HashMap::<String, bool>::new();
         if let Err(e) = model.user().add(&create_user("user", now, roles)).await {
             println!("add user user error: {}", e);

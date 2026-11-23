@@ -14,7 +14,7 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::{self, Map, Value};
@@ -429,7 +429,7 @@ pub async fn post_application(
         ));
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let application = Application {
         application_id: strings::random_id(&now, ID_RAND_LEN),
         code,
@@ -892,7 +892,7 @@ async fn get_updates<'a>(
             "at least one parameter".to_string(),
         )));
     }
-    updates.modified_at = Some(Utc::now());
+    updates.modified_at = Some(Timestamp::now());
     Ok(updates)
 }
 
@@ -1299,7 +1299,7 @@ impl MgrHandler {
 
     async fn send_application_dldata_msg(
         &self,
-        proc: &DateTime<Utc>,
+        proc: &Timestamp,
         data_id: &str,
         unit_id: &str,
         profile: &str,
@@ -1340,7 +1340,7 @@ impl MgrHandler {
 
     async fn send_network_dldata_msg(
         &self,
-        proc: &DateTime<Utc>,
+        proc: &Timestamp,
         netmgr_code: &str,
         dldata_buff: &dldata_buffer::DlDataBuffer,
         profile: &str,
@@ -1447,7 +1447,7 @@ impl EventHandler for MgrHandler {
             Ok(route) => route,
         };
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let data_id = strings::random_id(&now, DATA_ID_RAND_LEN);
 
         self.send_application_dldata_msg(
@@ -1478,19 +1478,7 @@ impl EventHandler for MgrHandler {
             }
         };
 
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => {
-                error!("[{}] cannot generate valid nanoseconds", FN_NAME);
-                return Ok(Box::new(DlDataResp {
-                    correlation_id: data.correlation_id.clone(),
-                    error: Some(err::E_RSC.to_string()),
-                    message: Some(format!("cannot generate valid nanoseconds")),
-                    ..Default::default()
-                }));
-            }
-            Some(ts) => ts,
-        };
-        let expired_at = Utc.timestamp_nanos(ts_nanos + DATA_EXPIRES_IN * 1_000_000_000);
+        let expired_at = now + SignedDuration::from_secs(DATA_EXPIRES_IN);
         let dldata = dldata_buffer::DlDataBuffer {
             data_id: data_id.clone(),
             unit_id: mgr.unit_id().to_string(),

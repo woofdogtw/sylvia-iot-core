@@ -20,7 +20,6 @@ aws-lc-rs = { version = "1.19.0", default-features = false, features = [
 ] }
 axum = "0.8.9"
 bytes = "1.12.2"
-chrono = { version = "0.4.45", default-features = false, features = ["serde"] }
 clap = { version = "4.6.10", default-features = false, features = [
     "std",
     "help",
@@ -29,6 +28,7 @@ clap = { version = "4.6.10", default-features = false, features = [
 ] }
 futures = "0.3.34"
 hex = "0.4.3"
+jiff = { version = "1.0.2", default-features = false, features = ["std"] }
 log = "0.4.35"
 log4rs = "1.4.0"
 rand = "0.10.4"

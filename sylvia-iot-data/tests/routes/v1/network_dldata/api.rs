@@ -3,7 +3,7 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{DateTime, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -25,7 +25,7 @@ pub fn get_count(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
     let routes_state = state.routes_state.as_ref().unwrap();
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     count_list_dataset(runtime, routes_state, now)?;
 
     test_get_count(runtime, routes_state, TOKEN_MANAGER, None, 5)?;
@@ -73,11 +73,11 @@ pub fn get_count(context: &mut SpecContext<TestState>) -> Result<(), String> {
     test_get_count(runtime, routes_state, TOKEN_MANAGER, Some(&param), 4)?;
     test_get_count(runtime, routes_state, TOKEN_OWNER, Some(&param), 4)?;
     test_get_count(runtime, routes_state, TOKEN_MEMBER, Some(&param), 4)?;
-    param.tstart = Some(now.timestamp_millis() + 1);
+    param.tstart = Some(now.as_millisecond() + 1);
     test_get_count(runtime, routes_state, TOKEN_MANAGER, Some(&param), 3)?;
     test_get_count(runtime, routes_state, TOKEN_OWNER, Some(&param), 3)?;
     test_get_count(runtime, routes_state, TOKEN_MEMBER, Some(&param), 3)?;
-    param.tend = Some(now.timestamp_millis() + 2);
+    param.tend = Some(now.as_millisecond() + 2);
     test_get_count(runtime, routes_state, TOKEN_MANAGER, Some(&param), 2)?;
     test_get_count(runtime, routes_state, TOKEN_OWNER, Some(&param), 2)?;
     test_get_count(runtime, routes_state, TOKEN_MEMBER, Some(&param), 2)?;
@@ -85,13 +85,13 @@ pub fn get_count(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut param = request::GetCount {
         unit: Some(UNIT_OWNER.to_string()),
         tfield: Some("pub".to_string()),
-        tstart: Some(now.timestamp_millis() + 5),
+        tstart: Some(now.as_millisecond() + 5),
         ..Default::default()
     };
     test_get_count(runtime, routes_state, TOKEN_MANAGER, Some(&param), 4)?;
     test_get_count(runtime, routes_state, TOKEN_OWNER, Some(&param), 4)?;
     test_get_count(runtime, routes_state, TOKEN_MEMBER, Some(&param), 4)?;
-    param.tend = Some(now.timestamp_millis() + 8);
+    param.tend = Some(now.as_millisecond() + 8);
     test_get_count(runtime, routes_state, TOKEN_MANAGER, Some(&param), 3)?;
     test_get_count(runtime, routes_state, TOKEN_OWNER, Some(&param), 3)?;
     test_get_count(runtime, routes_state, TOKEN_MEMBER, Some(&param), 3)?;
@@ -99,13 +99,13 @@ pub fn get_count(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut param = request::GetCount {
         unit: Some(UNIT_OWNER.to_string()),
         tfield: Some("resp".to_string()),
-        tstart: Some(now.timestamp_millis()),
+        tstart: Some(now.as_millisecond()),
         ..Default::default()
     };
     test_get_count(runtime, routes_state, TOKEN_MANAGER, Some(&param), 3)?;
     test_get_count(runtime, routes_state, TOKEN_OWNER, Some(&param), 3)?;
     test_get_count(runtime, routes_state, TOKEN_MEMBER, Some(&param), 3)?;
-    param.tend = Some(now.timestamp_millis() + 1);
+    param.tend = Some(now.as_millisecond() + 1);
     test_get_count(runtime, routes_state, TOKEN_MANAGER, Some(&param), 0)?;
     test_get_count(runtime, routes_state, TOKEN_OWNER, Some(&param), 0)?;
     test_get_count(runtime, routes_state, TOKEN_MEMBER, Some(&param), 0)
@@ -205,9 +205,9 @@ pub fn get_list(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
     let routes_state = state.routes_state.as_ref().unwrap();
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     count_list_dataset(runtime, routes_state, now)?;
-    let max_proc = now.timestamp_millis() + 4;
+    let max_proc = now.as_millisecond() + 4;
 
     test_get_list(runtime, routes_state, TOKEN_MANAGER, None, 5, max_proc)?;
 
@@ -366,7 +366,7 @@ pub fn get_list(context: &mut SpecContext<TestState>) -> Result<(), String> {
         4,
         max_proc,
     )?;
-    param.tstart = Some(now.timestamp_millis() + 1);
+    param.tstart = Some(now.as_millisecond() + 1);
     test_get_list(
         runtime,
         routes_state,
@@ -391,7 +391,7 @@ pub fn get_list(context: &mut SpecContext<TestState>) -> Result<(), String> {
         3,
         max_proc,
     )?;
-    param.tend = Some(now.timestamp_millis() + 2);
+    param.tend = Some(now.as_millisecond() + 2);
     test_get_list(
         runtime,
         routes_state,
@@ -420,7 +420,7 @@ pub fn get_list(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut param = request::GetList {
         unit: Some(UNIT_OWNER.to_string()),
         tfield: Some("pub".to_string()),
-        tstart: Some(now.timestamp_millis() + 5),
+        tstart: Some(now.as_millisecond() + 5),
         ..Default::default()
     };
     test_get_list(
@@ -447,7 +447,7 @@ pub fn get_list(context: &mut SpecContext<TestState>) -> Result<(), String> {
         4,
         max_proc,
     )?;
-    param.tend = Some(now.timestamp_millis() + 8);
+    param.tend = Some(now.as_millisecond() + 8);
     test_get_list(
         runtime,
         routes_state,
@@ -476,7 +476,7 @@ pub fn get_list(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut param = request::GetList {
         unit: Some(UNIT_OWNER.to_string()),
         tfield: Some("resp".to_string()),
-        tstart: Some(now.timestamp_millis()),
+        tstart: Some(now.as_millisecond()),
         ..Default::default()
     };
     test_get_list(
@@ -503,7 +503,7 @@ pub fn get_list(context: &mut SpecContext<TestState>) -> Result<(), String> {
         3,
         max_proc,
     )?;
-    param.tend = Some(now.timestamp_millis());
+    param.tend = Some(now.as_millisecond());
     test_get_list(
         runtime,
         routes_state,
@@ -536,7 +536,7 @@ pub fn get_list_sort(context: &mut SpecContext<TestState>) -> Result<(), String>
     let runtime = state.runtime.as_ref().unwrap();
     let routes_state = state.routes_state.as_ref().unwrap();
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     count_list_dataset(runtime, &routes_state, now)?;
 
     let mut param = request::GetList {
@@ -641,14 +641,14 @@ pub fn get_list_offset_limit(context: &mut SpecContext<TestState>) -> Result<(),
     let runtime = state.runtime.as_ref().unwrap();
     let routes_state = state.routes_state.as_ref().unwrap();
 
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     for i in 100..201 {
         add_offset_limit_data(
             runtime,
             &routes_state,
             format!("data_id{}", i).as_str(),
-            now + TimeDelta::try_milliseconds(i).unwrap(),
+            now + SignedDuration::from_millis(i),
             false,
         )?;
     }
@@ -657,14 +657,14 @@ pub fn get_list_offset_limit(context: &mut SpecContext<TestState>) -> Result<(),
             runtime,
             &routes_state,
             format!("data_id{}", i).as_str(),
-            now + TimeDelta::try_milliseconds(i).unwrap(),
+            now + SignedDuration::from_millis(i),
             true,
         )?;
     }
 
     let mut param = request::GetList {
         tfield: Some("proc".to_string()),
-        tstart: Some(now.timestamp_millis()),
+        tstart: Some(now.as_millisecond()),
         sort: Some("proc:asc".to_string()),
         ..Default::default()
     };
@@ -742,14 +742,14 @@ pub fn get_list_format_array_csv(context: &mut SpecContext<TestState>) -> Result
     let runtime = state.runtime.as_ref().unwrap();
     let routes_state = state.routes_state.as_ref().unwrap();
 
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     for i in 100..201 {
         add_offset_limit_data(
             runtime,
             &routes_state,
             format!("data_id{}", i).as_str(),
-            now + TimeDelta::try_milliseconds(i).unwrap(),
+            now + SignedDuration::from_millis(i),
             false,
         )?;
     }
@@ -758,14 +758,14 @@ pub fn get_list_format_array_csv(context: &mut SpecContext<TestState>) -> Result
             runtime,
             &routes_state,
             format!("data_id{}", i).as_str(),
-            now + TimeDelta::try_milliseconds(i).unwrap(),
+            now + SignedDuration::from_millis(i),
             true,
         )?;
     }
 
     let mut param = request::GetList {
         tfield: Some("proc".to_string()),
-        tstart: Some(now.timestamp_millis()),
+        tstart: Some(now.as_millisecond()),
         sort: Some("proc:asc".to_string()),
         limit: Some(5),
         ..Default::default()
@@ -962,12 +962,12 @@ fn test_get_list(
 
     let mut prev_proc = max_proc;
     for info in body.data.iter() {
-        let proc = match DateTime::parse_from_rfc3339(info.proc.as_str()) {
+        let proc = match info.proc.parse::<Timestamp>() {
             Err(_) => return Err(format!("proc {} format error", info.proc.as_str())),
-            Ok(proc) => proc.timestamp_millis(),
+            Ok(proc) => proc.as_millisecond(),
         };
         if let Some(resp) = info.resp.as_ref() {
-            if let Err(_) = DateTime::parse_from_rfc3339(resp.as_str()) {
+            if let Err(_) = resp.parse::<Timestamp>() {
                 return Err(format!("resp {} format error", resp.as_str()));
             }
         }
@@ -1145,12 +1145,12 @@ fn test_get_list_format_csv(
 fn count_list_dataset(
     runtime: &Runtime,
     state: &routes::State,
-    now: DateTime<Utc>,
+    now: Timestamp,
 ) -> Result<(), String> {
     let mut data = NetworkDlData {
         data_id: "data_id1".to_string(),
         proc: now,
-        publish: now + TimeDelta::try_milliseconds(6).unwrap(),
+        publish: now + SignedDuration::from_millis(6),
         resp: None,
         status: -3,
         unit_id: UNIT_OWNER.to_string(),
@@ -1164,21 +1164,21 @@ fn count_list_dataset(
     if let Err(e) = runtime.block_on(async {
         state.model.network_dldata().add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.resp = Some(now + TimeDelta::try_milliseconds(4).unwrap());
+        data.proc = now + SignedDuration::from_millis(1);
+        data.publish = now + SignedDuration::from_millis(7);
+        data.resp = Some(now + SignedDuration::from_millis(4));
         state.model.network_dldata().add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.resp = Some(now + TimeDelta::try_milliseconds(3).unwrap());
+        data.proc = now + SignedDuration::from_millis(2);
+        data.publish = now + SignedDuration::from_millis(8);
+        data.resp = Some(now + SignedDuration::from_millis(3));
         data.device_id = "device_id1_2".to_string();
         data.network_addr = "network_addr1_2".to_string();
         state.model.network_dldata().add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.resp = Some(now + TimeDelta::try_milliseconds(2).unwrap());
+        data.proc = now + SignedDuration::from_millis(3);
+        data.publish = now + SignedDuration::from_millis(9);
+        data.resp = Some(now + SignedDuration::from_millis(2));
         data.device_id = "device_id2".to_string();
         data.network_code = "network_code2".to_string();
         data.network_addr = "network_addr2".to_string();
@@ -1186,9 +1186,9 @@ fn count_list_dataset(
         state.model.network_dldata().add(&data).await?;
         data.data_id = "data_id5".to_string();
         data.unit_id = "unit_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(10).unwrap();
-        data.resp = Some(now + TimeDelta::try_milliseconds(1).unwrap());
+        data.proc = now + SignedDuration::from_millis(4);
+        data.publish = now + SignedDuration::from_millis(10);
+        data.resp = Some(now + SignedDuration::from_millis(1));
         data.device_id = "device_id3".to_string();
         data.network_code = "network_code3".to_string();
         data.network_addr = "network_addr3".to_string();
@@ -1206,7 +1206,7 @@ fn add_offset_limit_data(
     runtime: &Runtime,
     state: &routes::State,
     data_id: &str,
-    proc: DateTime<Utc>,
+    proc: Timestamp,
     use_some: bool,
 ) -> Result<(), String> {
     match runtime.block_on(async {

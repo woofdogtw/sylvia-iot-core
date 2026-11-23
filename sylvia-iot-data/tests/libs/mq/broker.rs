@@ -1,6 +1,6 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use chrono::{TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::SpecContext;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -429,23 +429,19 @@ pub fn application_uldata(context: &mut SpecContext<TestState>) -> Result<(), St
     let model = state.sqlite.as_ref().unwrap();
 
     runtime.block_on(async {
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data = SendDataMsg::AppUlData {
             kind: "application-uldata".to_string(),
             data: AppUlData {
                 data_id: "data_id1".to_string(),
                 proc: strings::time_str(&now),
-                publish: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                publish: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 unit_code: None,
                 network_code: "network_code1".to_string(),
                 network_addr: "network_addr1".to_string(),
                 unit_id: "unit_id1".to_string(),
                 device_id: "device_id1".to_string(),
-                time: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 2000000))),
+                time: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
                 profile: "profile1".to_string(),
                 data: "01".to_string(),
                 extension: None,
@@ -464,13 +460,13 @@ pub fn application_uldata(context: &mut SpecContext<TestState>) -> Result<(), St
             data: AppUlData {
                 data_id: "data_id2".to_string(),
                 proc: strings::time_str(&now),
-                publish: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                publish: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 unit_code: Some("unit_code2".to_string()),
                 network_code: "network_code2".to_string(),
                 network_addr: "network_addr2".to_string(),
                 unit_id: "unit_id2".to_string(),
                 device_id: "device_id2".to_string(),
-                time: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 2000000))),
+                time: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
                 profile: "profile2".to_string(),
                 data: "02".to_string(),
                 extension: Some(Map::new()),
@@ -524,7 +520,7 @@ pub fn application_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             return Err(format!("send kind error: {}", e));
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut content = AppUlData {
             data_id: "data_id".to_string(),
             proc: "2022-20-28T00:00:00Z".to_string(),
@@ -594,11 +590,7 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
     let model = state.sqlite.as_ref().unwrap();
 
     runtime.block_on(async {
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data = SendDataMsg::AppDlData {
             kind: "application-dldata".to_string(),
             data: AppDlData {
@@ -625,7 +617,7 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
             kind: "application-dldata-result".to_string(),
             data: AppDlDataResult {
                 data_id: "data_id1".to_string(),
-                resp: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                resp: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: 0,
             },
         };
@@ -663,7 +655,7 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
             kind: "application-dldata-result".to_string(),
             data: AppDlDataResult {
                 data_id: "data_id2".to_string(),
-                resp: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                resp: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: -1,
             },
         };
@@ -769,11 +761,7 @@ pub fn network_uldata(context: &mut SpecContext<TestState>) -> Result<(), String
     let model = state.sqlite.as_ref().unwrap();
 
     runtime.block_on(async {
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data = SendDataMsg::NetUlData {
             kind: "network-uldata".to_string(),
             data: NetUlData {
@@ -784,7 +772,7 @@ pub fn network_uldata(context: &mut SpecContext<TestState>) -> Result<(), String
                 network_addr: "network_addr1".to_string(),
                 unit_id: None,
                 device_id: None,
-                time: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 2000000))),
+                time: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
                 profile: "profile1".to_string(),
                 data: "01".to_string(),
                 extension: None,
@@ -808,7 +796,7 @@ pub fn network_uldata(context: &mut SpecContext<TestState>) -> Result<(), String
                 network_addr: "network_addr2".to_string(),
                 unit_id: Some("unit_id2".to_string()),
                 device_id: Some("device_id2".to_string()),
-                time: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 2000000))),
+                time: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
                 profile: "profile2".to_string(),
                 data: "02".to_string(),
                 extension: Some(Map::new()),
@@ -862,7 +850,7 @@ pub fn network_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             return Err(format!("send kind error: {}", e));
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut content = NetUlData {
             data_id: "data_id".to_string(),
             proc: "2022-20-28T00:00:00Z".to_string(),
@@ -917,17 +905,13 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
     let model = state.sqlite.as_ref().unwrap();
 
     runtime.block_on(async {
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data = SendDataMsg::NetDlData {
             kind: "network-dldata".to_string(),
             data: NetDlData {
                 data_id: "data_id1".to_string(),
                 proc: strings::time_str(&now),
-                publish: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                publish: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: -1,
                 unit_id: "unit_id1".to_string(),
                 device_id: "device_id1".to_string(),
@@ -949,7 +933,7 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             kind: "network-dldata-result".to_string(),
             data: NetDlDataResult {
                 data_id: "data_id1".to_string(),
-                resp: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                resp: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: 0,
             },
         };
@@ -966,7 +950,7 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             data: NetDlData {
                 data_id: "data_id2".to_string(),
                 proc: strings::time_str(&now),
-                publish: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                publish: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: -2,
                 unit_id: "unit_id2".to_string(),
                 device_id: "device_id2".to_string(),
@@ -988,7 +972,7 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             kind: "network-dldata-result".to_string(),
             data: NetDlDataResult {
                 data_id: "data_id2".to_string(),
-                resp: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                resp: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: 0,
             },
         };
@@ -1040,7 +1024,7 @@ pub fn network_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             return Err(format!("send kind error: {}", e));
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut content = NetDlData {
             data_id: "data_id".to_string(),
             proc: "2022-20-28T00:00:00Z".to_string(),

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use laboratory::{SpecContext, expect};
 
 use sylvia_iot_broker::models::network_route::{NetworkRoute, QueryCond};
@@ -39,7 +39,7 @@ pub fn get_uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         application_code: "application_code1".to_string(),
         network_id: "network_id".to_string(),
         network_code: "network_code".to_string(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     };
     if let Err(e) = runtime.block_on(async { model.add(&route).await }) {
         return Err(format!("create network_route 1 error: {}", e));
@@ -112,7 +112,7 @@ pub fn del_uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         application_code: "application_code1".to_string(),
         network_id: "network_id".to_string(),
         network_code: "network_code".to_string(),
-        created_at: Utc::now(),
+        created_at: Timestamp::now(),
     };
     if let Err(e) = runtime.block_on(async { model.add(&route).await }) {
         return Err(format!("create network_route 1 error: {}", e));

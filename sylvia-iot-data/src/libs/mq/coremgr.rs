@@ -7,7 +7,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::DateTime;
+use jiff::Timestamp;
 use log::{error, info, warn};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -117,7 +117,7 @@ impl MessageHandler for DataHandler {
             RecvDataMsg::Operation { data } => {
                 let data = CoremgrOpData {
                     data_id: data.data_id,
-                    req_time: match DateTime::parse_from_rfc3339(data.req_time.as_str()) {
+                    req_time: match data.req_time.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse coremgr_opdata req_time \"{}\" error: {}",
@@ -128,9 +128,9 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(req_time) => req_time.into(),
+                        Ok(req_time) => req_time,
                     },
-                    res_time: match DateTime::parse_from_rfc3339(data.res_time.as_str()) {
+                    res_time: match data.res_time.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse coremgr_opdata res_time \"{}\" error: {}",
@@ -141,7 +141,7 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(res_time) => res_time.into(),
+                        Ok(res_time) => res_time,
                     },
                     latency_ms: data.latency_ms,
                     status: data.status,

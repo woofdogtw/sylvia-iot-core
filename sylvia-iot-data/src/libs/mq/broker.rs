@@ -7,7 +7,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::DateTime;
+use jiff::Timestamp;
 use log::{error, info, warn};
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -211,7 +211,7 @@ impl MessageHandler for DataHandler {
             RecvDataMsg::AppDlData { data } => {
                 let data = ApplicationDlData {
                     data_id: data.data_id,
-                    proc: match DateTime::parse_from_rfc3339(data.proc.as_str()) {
+                    proc: match data.proc.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse application_dldata proc \"{}\" error: {}",
@@ -222,7 +222,7 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(proc) => proc.into(),
+                        Ok(proc) => proc,
                     },
                     resp: None,
                     status: data.status,
@@ -258,7 +258,7 @@ impl MessageHandler for DataHandler {
                     data_id: data.data_id.as_str(),
                 };
                 let updates = ApplicationDlDataUpdate {
-                    resp: match DateTime::parse_from_rfc3339(data.resp.as_str()) {
+                    resp: match data.resp.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse application_dldata resp \"{}\" error: {}",
@@ -269,7 +269,7 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(resp) => resp.into(),
+                        Ok(resp) => resp,
                     },
                     status: data.status,
                 };
@@ -297,7 +297,7 @@ impl MessageHandler for DataHandler {
             RecvDataMsg::AppUlData { data } => {
                 let data = ApplicationUlData {
                     data_id: data.data_id,
-                    proc: match DateTime::parse_from_rfc3339(data.proc.as_str()) {
+                    proc: match data.proc.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse application_uldata proc \"{}\" error: {}",
@@ -308,9 +308,9 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(proc) => proc.into(),
+                        Ok(proc) => proc,
                     },
-                    publish: match DateTime::parse_from_rfc3339(data.publish.as_str()) {
+                    publish: match data.publish.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse application_uldata publish \"{}\" error: {}",
@@ -321,14 +321,14 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(publish) => publish.into(),
+                        Ok(publish) => publish,
                     },
                     unit_code: data.unit_code,
                     network_code: data.network_code,
                     network_addr: data.network_addr,
                     unit_id: data.unit_id,
                     device_id: data.device_id,
-                    time: match DateTime::parse_from_rfc3339(data.time.as_str()) {
+                    time: match data.time.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse application_uldata time \"{}\" error: {}",
@@ -339,7 +339,7 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(time) => time.into(),
+                        Ok(time) => time,
                     },
                     profile: data.profile,
                     data: data.data,
@@ -364,7 +364,7 @@ impl MessageHandler for DataHandler {
             RecvDataMsg::NetDlData { data } => {
                 let data = NetworkDlData {
                     data_id: data.data_id,
-                    proc: match DateTime::parse_from_rfc3339(data.proc.as_str()) {
+                    proc: match data.proc.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse network_dldata proc \"{}\" error: {}",
@@ -375,9 +375,9 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(proc) => proc.into(),
+                        Ok(proc) => proc,
                     },
-                    publish: match DateTime::parse_from_rfc3339(data.publish.as_str()) {
+                    publish: match data.publish.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse network_dldata publish \"{}\" error: {}",
@@ -388,7 +388,7 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(publish) => publish.into(),
+                        Ok(publish) => publish,
                     },
                     resp: None,
                     status: data.status,
@@ -424,7 +424,7 @@ impl MessageHandler for DataHandler {
                     data_id: data.data_id.as_str(),
                 };
                 let updates = NetworkDlDataUpdate {
-                    resp: match DateTime::parse_from_rfc3339(data.resp.as_str()) {
+                    resp: match data.resp.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse network_dldata resp \"{}\" error: {}",
@@ -435,7 +435,7 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(resp) => resp.into(),
+                        Ok(resp) => resp,
                     },
                     status: data.status,
                 };
@@ -458,7 +458,7 @@ impl MessageHandler for DataHandler {
             RecvDataMsg::NetUlData { data } => {
                 let data = NetworkUlData {
                     data_id: data.data_id,
-                    proc: match DateTime::parse_from_rfc3339(data.proc.as_str()) {
+                    proc: match data.proc.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse network_uldata proc \"{}\" error: {}",
@@ -469,14 +469,14 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(proc) => proc.into(),
+                        Ok(proc) => proc,
                     },
                     unit_code: data.unit_code,
                     network_code: data.network_code,
                     network_addr: data.network_addr,
                     unit_id: data.unit_id,
                     device_id: data.device_id,
-                    time: match DateTime::parse_from_rfc3339(data.time.as_str()) {
+                    time: match data.time.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] {} parse network_uldata time \"{}\" error: {}",
@@ -487,7 +487,7 @@ impl MessageHandler for DataHandler {
                             }
                             return;
                         }
-                        Ok(time) => time.into(),
+                        Ok(time) => time,
                     },
                     profile: data.profile,
                     data: data.data,

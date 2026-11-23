@@ -7,8 +7,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use hex;
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{self, Map, Value};
 use tokio::task;
@@ -29,8 +29,8 @@ use super::{
 /// Uplink data from broker to application.
 pub struct UlData {
     pub data_id: String,
-    pub time: DateTime<Utc>,
-    pub publish: DateTime<Utc>,
+    pub time: Timestamp,
+    pub publish: Timestamp,
     pub device_id: String,
     pub network_id: String,
     pub network_code: String,
@@ -373,19 +373,19 @@ impl MessageHandler for MgrMqEventHandler {
                             Ok(data) => data,
                         },
                     };
-                    let time = match DateTime::parse_from_rfc3339(data.time.as_str()) {
+                    let time = match data.time.parse::<Timestamp>() {
                         Err(_) => {
                             let _ = msg.ack().await;
                             return;
                         }
-                        Ok(time) => time.into(),
+                        Ok(time) => time,
                     };
-                    let publish = match DateTime::parse_from_rfc3339(data.publish.as_str()) {
+                    let publish = match data.publish.parse::<Timestamp>() {
                         Err(_) => {
                             let _ = msg.ack().await;
                             return;
                         }
-                        Ok(publish) => publish.into(),
+                        Ok(publish) => publish,
                     };
                     UlData {
                         data_id: data.data_id,

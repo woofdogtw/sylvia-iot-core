@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use laboratory::{Suite, describe};
 use reqwest::{Client, Method, StatusCode};
 use serde::Deserialize;
@@ -285,7 +285,7 @@ fn create_list_rsc(state: &mut HashMap<&'static str, TestState>) -> () {
     let auth_db = state.auth_db.as_ref().unwrap();
     let broker_db = state.broker_db.as_ref().unwrap();
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let role = HashMap::<String, bool>::new();
     let user_id = "manager";
 

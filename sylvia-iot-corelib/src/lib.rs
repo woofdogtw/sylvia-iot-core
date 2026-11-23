@@ -7,4 +7,5 @@ pub mod logger;
 pub mod role;
 pub mod server_config;
 pub mod strings;
+pub mod timestamp;
 pub mod version;

@@ -3,14 +3,14 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// The item content.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Client {
     pub client_id: String,
-    pub created_at: DateTime<Utc>,
-    pub modified_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub modified_at: Timestamp,
     pub client_secret: Option<String>,
     pub redirect_uris: Vec<String>,
     pub scopes: Vec<String>,
@@ -78,7 +78,7 @@ pub struct UpdateQueryCond<'a> {
 /// The update fields by using [`Some`]s.
 #[derive(Default)]
 pub struct Updates<'a> {
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<Timestamp>,
     pub client_secret: Option<Option<String>>,
     pub redirect_uris: Option<&'a Vec<String>>,
     pub scopes: Option<&'a Vec<String>>,

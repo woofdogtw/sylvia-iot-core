@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use sql_builder::{SqlBuilder, quote};
 use sqlx::AssertSqlSafe;
@@ -8,6 +7,7 @@ use sqlx::AssertSqlSafe;
 use sylvia_iot_auth::models::Model;
 
 use super::{super::common::access_token as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 const TABLE_NAME: &'static str = "access_token";
 const FIELDS: &'static [&'static str] = &[
@@ -47,13 +47,13 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().access_token();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let sql = match SqlBuilder::insert_into(TABLE_NAME)
         .fields(FIELDS)
         .values(&vec![
             quote("token_get_none"),
             "NULL".to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
             "NULL".to_string(),
             quote("client_id_get"),
             quote("redirect_uri_get"),
@@ -97,7 +97,7 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
         .values(&vec![
             quote("token_get_some"),
             quote("token_get"),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
             quote("scope_get"),
             quote("client_id_get"),
             quote("redirect_uri_get"),

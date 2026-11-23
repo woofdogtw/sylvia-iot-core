@@ -15,7 +15,7 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json;
@@ -291,7 +291,7 @@ pub async fn post_network_route(
         },
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let route_id = strings::random_id(&now, ID_RAND_LEN);
     let route = NetworkRoute {
         route_id: route_id.clone(),

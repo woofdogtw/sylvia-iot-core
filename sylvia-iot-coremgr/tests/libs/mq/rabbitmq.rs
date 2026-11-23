@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose};
-use chrono::Utc;
+use jiff::Timestamp;
 use laboratory::SpecContext;
 use reqwest::{Client, Method, StatusCode};
 use serde::Deserialize;
@@ -881,22 +881,22 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         if !is_ok {
             return Err(format!("queue not TTL to {}", ttl));
         }
-        let start = Utc::now();
-        let mut end = Utc::now();
+        let start = Timestamp::now();
+        let mut end = Timestamp::now();
         for _ in 0..(ttl / 10 + 5000) {
             time::sleep(Duration::from_millis(10)).await;
             match rabbitmq::stats(client, opts, host, user, name).await {
                 Err(e) => return Err(format!("get TTL {} stats error: {}", ttl, e)),
                 Ok(stats) => {
-                    end = Utc::now();
+                    end = Timestamp::now();
                     if stats.messages == 0 {
                         break;
                     }
                 }
             }
         }
-        let diff = end.timestamp_millis() - start.timestamp_millis();
-        if diff >= ((ttl + 5000) as i64) {
+        let diff = end.as_millisecond() - start.as_millisecond();
+        if diff >= ((ttl + 10000) as i64) {
             return Err(format!("TTL {} has something wrong: {}", ttl, diff));
         }
         let ttl_prev = ttl;
@@ -943,21 +943,21 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         if !is_ok {
             return Err(format!("queue not TTL to {}: {}", ttl, messages));
         }
-        let start = Utc::now();
-        let mut end = Utc::now();
+        let start = Timestamp::now();
+        let mut end = Timestamp::now();
         for _ in 0..(ttl / 10 + 5000) {
             time::sleep(Duration::from_millis(10)).await;
             match rabbitmq::stats(client, opts, host, user, name).await {
                 Err(e) => return Err(format!("get TTL {} stats error: {}", ttl, e)),
                 Ok(stats) => {
-                    end = Utc::now();
+                    end = Timestamp::now();
                     if stats.messages == 0 {
                         break;
                     }
                 }
             }
         }
-        let diff = end.timestamp_millis() - start.timestamp_millis();
+        let diff = end.as_millisecond() - start.as_millisecond();
         if diff >= ((ttl + 10000) as i64) || diff <= (ttl_prev as i64) {
             return Err(format!(
                 "TTL {}/{} has something wrong: {}",

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use sql_builder::{SqlBuilder, quote};
 use sqlx::AssertSqlSafe;
@@ -8,6 +7,7 @@ use sqlx::AssertSqlSafe;
 use sylvia_iot_auth::models::Model;
 
 use super::{super::common::authorization_code as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 const TABLE_NAME: &'static str = "authorization_code";
 const FIELDS: &'static [&'static str] = &[
@@ -46,12 +46,12 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().authorization_code();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let sql = match SqlBuilder::insert_into(TABLE_NAME)
         .fields(FIELDS)
         .values(&vec![
             quote("code_get_none"),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
             quote("redirect_uri_get"),
             "NULL".to_string(),
             quote("client_id_get"),
@@ -93,7 +93,7 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
         .fields(FIELDS)
         .values(&vec![
             quote("code_get_some"),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
             quote("redirect_uri_get"),
             quote("scope_get"),
             quote("client_id_get"),

@@ -11,8 +11,8 @@ use std::{
     process::Command,
 };
 
-use chrono::NaiveDateTime;
 use ipnet::Ipv4Net;
+use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use sylvia_iot_sdk::util::strings;
 
@@ -422,8 +422,8 @@ pub fn get_dhcp_leases() -> Result<Vec<DhcpLease>, IoError> {
                 None => continue,
                 Some(v) => dt_str.push_str(v),
             }
-            if let Ok(dt) = NaiveDateTime::parse_from_str(dt_str.as_str(), DHCPD_LEASES_FMT) {
-                new_lease.starts = Some(strings::time_str(&dt.and_utc()));
+            if let Ok(dt) = parse_lease_time(dt_str.as_str()) {
+                new_lease.starts = Some(strings::time_str(&dt));
             }
         } else if line.starts_with("  ends ") && line.ends_with(";") {
             let content = line.strip_prefix("  ends ").unwrap();
@@ -442,8 +442,8 @@ pub fn get_dhcp_leases() -> Result<Vec<DhcpLease>, IoError> {
                 None => continue,
                 Some(v) => dt_str.push_str(v),
             }
-            if let Ok(dt) = NaiveDateTime::parse_from_str(dt_str.as_str(), DHCPD_LEASES_FMT) {
-                new_lease.ends = Some(strings::time_str(&dt.and_utc()));
+            if let Ok(dt) = parse_lease_time(dt_str.as_str()) {
+                new_lease.ends = Some(strings::time_str(&dt));
             }
         } else if line.starts_with("  hardware ethernet ") && line.ends_with(";") {
             let content = line.strip_prefix("  hardware ethernet ").unwrap();
@@ -902,4 +902,9 @@ fn read_wifi_ap_password(ifname: &str) -> Result<Option<String>, IoError> {
         }
     }
     return Ok(Some("".to_string()));
+}
+
+/// To parse the UTC time in the dhcpd leases file.
+fn parse_lease_time(time: &str) -> Result<Timestamp, jiff::Error> {
+    TimeZone::UTC.to_timestamp(DateTime::strptime(DHCPD_LEASES_FMT, time)?)
 }

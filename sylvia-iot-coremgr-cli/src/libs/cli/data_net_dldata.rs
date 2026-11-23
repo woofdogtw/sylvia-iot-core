@@ -1,7 +1,7 @@
 use std::{error::Error as StdError, fs};
 
-use chrono::DateTime;
 use clap::{Arg, ArgMatches, Command, builder::RangedU64ValueParser};
+use jiff::Timestamp;
 use reqwest::{Client, Method, StatusCode, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -285,16 +285,16 @@ async fn count(config: &Config, args: &ArgMatches) -> Result<GetCountResData, Er
         },
         tstart: match args.get_one::<String>("tstart") {
             None => None,
-            Some(v) => match DateTime::parse_from_rfc3339(v.as_str()) {
+            Some(v) => match v.parse::<Timestamp>() {
                 Err(_) => None,
-                Ok(v) => Some(v.timestamp_millis()),
+                Ok(v) => Some(v.as_millisecond()),
             },
         },
         tend: match args.get_one::<String>("tend") {
             None => None,
-            Some(v) => match DateTime::parse_from_rfc3339(v.as_str()) {
+            Some(v) => match v.parse::<Timestamp>() {
                 Err(_) => None,
-                Ok(v) => Some(v.timestamp_millis()),
+                Ok(v) => Some(v.as_millisecond()),
             },
         },
     };
@@ -406,16 +406,16 @@ async fn list(config: &Config, args: &ArgMatches) -> Result<Vec<GetResData>, Err
         },
         tstart: match args.get_one::<String>("tstart") {
             None => None,
-            Some(v) => match DateTime::parse_from_rfc3339(v.as_str()) {
+            Some(v) => match v.parse::<Timestamp>() {
                 Err(_) => None,
-                Ok(v) => Some(v.timestamp_millis()),
+                Ok(v) => Some(v.as_millisecond()),
             },
         },
         tend: match args.get_one::<String>("tend") {
             None => None,
-            Some(v) => match DateTime::parse_from_rfc3339(v.as_str()) {
+            Some(v) => match v.parse::<Timestamp>() {
                 Err(_) => None,
-                Ok(v) => Some(v.timestamp_millis()),
+                Ok(v) => Some(v.as_millisecond()),
             },
         },
     };

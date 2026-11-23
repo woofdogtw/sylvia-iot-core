@@ -7,7 +7,7 @@ use axum::{
     routing,
 };
 use axum_test::TestServer;
-use chrono::Utc;
+use jiff::Timestamp;
 use laboratory::{SpecContext, Suite, describe, expect};
 
 use sylvia_iot_auth::models::Model;
@@ -72,7 +72,7 @@ fn test_200(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let client = state.client.as_ref().unwrap();
 
     let result: Result<(), Box<dyn StdError>> = runtime.block_on(async move {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut user = create_user("user", now, HashMap::<String, bool>::new());
         user.roles.insert(Role::MANAGER.to_string(), true);
         auth_db.user().add(&user).await?;

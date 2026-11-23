@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
 use sql_builder::{SqlBuilder, quote};
@@ -9,6 +8,7 @@ use sqlx::AssertSqlSafe;
 use sylvia_iot_broker::models::{Model, unit::QueryCond};
 
 use super::{super::common::unit as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 const TABLE_NAME: &'static str = "unit";
 const FIELDS: &'static [&'static str] = &[
@@ -49,14 +49,14 @@ pub fn get_by_unit_id(context: &mut SpecContext<TestState>) -> Result<(), String
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().unit();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let sql = match SqlBuilder::insert_into(TABLE_NAME)
         .fields(FIELDS)
         .values(&vec![
             quote("unit_id_get_none"),
             quote("code_get_none"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("owner_id_get_none".to_string()),
             quote(""),
             quote("name_get"),
@@ -109,8 +109,8 @@ pub fn get_by_unit_id(context: &mut SpecContext<TestState>) -> Result<(), String
         .values(&vec![
             quote("unit_id_get_some"),
             quote("code_get_some"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("owner_id_get_some".to_string()),
             quote("member_id1 member_id2"),
             quote("name_get"),
@@ -200,14 +200,14 @@ pub fn get_by_code(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().unit();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let sql = match SqlBuilder::insert_into(TABLE_NAME)
         .fields(FIELDS)
         .values(&vec![
             quote("unit_id_get"),
             quote("code_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("owner_id_get"),
             quote(""),
             quote("name_get"),
@@ -264,7 +264,7 @@ pub fn get_by_owner_unit(context: &mut SpecContext<TestState>) -> Result<(), Str
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().unit();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let unit_id_get = "unit_id_get";
     let unit_id_not_get = "unit_id_not_get";
     let unit_id_get_other = "unit_id_get_other";
@@ -273,8 +273,8 @@ pub fn get_by_owner_unit(context: &mut SpecContext<TestState>) -> Result<(), Str
         .values(&vec![
             quote(unit_id_get),
             quote("code_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("owner_id_get"),
             quote(""),
             quote("name_get"),
@@ -294,8 +294,8 @@ pub fn get_by_owner_unit(context: &mut SpecContext<TestState>) -> Result<(), Str
         .values(&vec![
             quote(unit_id_not_get),
             quote("code_not_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("owner_id_get"),
             quote(""),
             quote("name_get"),
@@ -315,8 +315,8 @@ pub fn get_by_owner_unit(context: &mut SpecContext<TestState>) -> Result<(), Str
         .values(&vec![
             quote(unit_id_get_other),
             quote("code_get_other"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("owner_id_get_other".to_string()),
             quote(""),
             quote("name_get"),
@@ -371,7 +371,7 @@ pub fn get_by_member_unit(context: &mut SpecContext<TestState>) -> Result<(), St
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().unit();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let unit_id_get = "unit_id_get";
     let unit_id_not_get = "unit_id_not_get";
     let unit_id_get_other = "unit_id_get_other";
@@ -380,8 +380,8 @@ pub fn get_by_member_unit(context: &mut SpecContext<TestState>) -> Result<(), St
         .values(&vec![
             quote(unit_id_get),
             quote("code_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("owner_id_get"),
             quote("member_id_get"),
             quote("name_get"),
@@ -401,8 +401,8 @@ pub fn get_by_member_unit(context: &mut SpecContext<TestState>) -> Result<(), St
         .values(&vec![
             quote(unit_id_not_get),
             quote("code_not_get"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("owner_id_get"),
             quote("member_id_get"),
             quote("name_get"),
@@ -422,8 +422,8 @@ pub fn get_by_member_unit(context: &mut SpecContext<TestState>) -> Result<(), St
         .values(&vec![
             quote(unit_id_get_other),
             quote("code_get_other"),
-            now.timestamp_millis().to_string(),
-            now.timestamp_millis().to_string(),
+            now.as_millisecond().to_string(),
+            now.as_millisecond().to_string(),
             quote("owner_id_get_other".to_string()),
             quote("member_id__get_other"),
             quote("name_get"),

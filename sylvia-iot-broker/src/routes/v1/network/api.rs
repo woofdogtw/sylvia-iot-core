@@ -14,7 +14,7 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::{self, Map, Value};
@@ -471,7 +471,7 @@ pub async fn post_network(
         ));
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let network = Network {
         network_id: strings::random_id(&now, ID_RAND_LEN),
         code: code.clone(),
@@ -946,7 +946,7 @@ async fn get_updates<'a>(body: &'a mut request::PatchNetworkData) -> Result<Upda
             "at least one parameter".to_string(),
         )));
     }
-    updates.modified_at = Some(Utc::now());
+    updates.modified_at = Some(Timestamp::now());
     Ok(updates)
 }
 
@@ -1325,7 +1325,7 @@ impl MgrHandler {
                         Some(mgr) => mgr.clone(),
                     }
                 };
-                let now = Utc::now();
+                let now = Timestamp::now();
                 app_data.data_id = strings::random_id(&now, DATA_ID_RAND_LEN);
                 if let Err(e) = mgr.send_uldata(&app_data) {
                     // TODO: retry internally because one or more routes may sent successfully.
@@ -1376,7 +1376,7 @@ impl MgrHandler {
                         Some(mgr) => mgr.clone(),
                     }
                 };
-                let now = Utc::now();
+                let now = Timestamp::now();
                 app_data.data_id = strings::random_id(&now, DATA_ID_RAND_LEN);
                 if let Err(e) = mgr.send_uldata(&app_data) {
                     // TODO: retry internally because one or more routes may sent successfully.
@@ -1434,7 +1434,7 @@ impl MgrHandler {
                         Some(mgr) => mgr.clone(),
                     }
                 };
-                let now = Utc::now();
+                let now = Timestamp::now();
                 app_data.data_id = strings::random_id(&now, DATA_ID_RAND_LEN);
                 if let Err(e) = mgr.send_uldata(&app_data) {
                     // TODO: retry internally because one or more routes may sent successfully.
@@ -1485,7 +1485,7 @@ impl MgrHandler {
                         Some(mgr) => mgr.clone(),
                     }
                 };
-                let now = Utc::now();
+                let now = Timestamp::now();
                 app_data.data_id = strings::random_id(&now, DATA_ID_RAND_LEN);
                 if let Err(e) = mgr.send_uldata(&app_data) {
                     // TODO: retry internally because one or more routes may sent successfully.
@@ -1511,7 +1511,7 @@ impl MgrHandler {
 
     async fn send_application_uldata_msg(
         &self,
-        proc: &DateTime<Utc>,
+        proc: &Timestamp,
         netmgr_unit_code: Option<String>,
         app_unit_id: String,
         app_data: &ApplicationUlData,
@@ -1553,7 +1553,7 @@ impl MgrHandler {
 
     async fn send_application_dldata_result_msg(
         &self,
-        proc: &DateTime<Utc>,
+        proc: &Timestamp,
         data: &Box<DlDataResult>,
     ) -> Result<(), ()> {
         const FN_NAME: &'static str = "send_application_dldata_result_msg";
@@ -1585,7 +1585,7 @@ impl MgrHandler {
     async fn send_network_uldata_msg(
         &self,
         mgr: &NetworkMgr,
-        proc: &DateTime<Utc>,
+        proc: &Timestamp,
         data: &Box<UlData>,
         device: Option<&DeviceCacheItem>,
     ) -> Result<(), ()> {
@@ -1637,7 +1637,7 @@ impl MgrHandler {
 
     async fn send_network_dldata_result_msg(
         &self,
-        proc: &DateTime<Utc>,
+        proc: &Timestamp,
         data: &Box<DlDataResult>,
     ) -> Result<(), ()> {
         const FN_NAME: &'static str = "send_network_dldata_result_msg";
@@ -1722,7 +1722,7 @@ impl EventHandler for MgrHandler {
     // - lookup network route to send the data.
     // The manager does not send duplicate data to one application if the data matches both routes.
     async fn on_uldata(&self, mgr: &NetworkMgr, data: Box<UlData>) -> Result<(), ()> {
-        let proc = Utc::now();
+        let proc = Timestamp::now();
         // To validate the device and get the device ID for generating data for applications.
         let device = match self.validate_device(mgr, &data).await {
             Err(_) => return Err(()),
@@ -1736,7 +1736,7 @@ impl EventHandler for MgrHandler {
         };
 
         let mut app_data = {
-            let now = Utc::now();
+            let now = Timestamp::now();
             ApplicationUlData {
                 data_id: strings::random_id(&proc, DATA_ID_RAND_LEN),
                 time: data.time,
@@ -1782,7 +1782,7 @@ impl EventHandler for MgrHandler {
     ) -> Result<(), ()> {
         const FN_NAME: &'static str = "on_dldata_result";
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         self.send_network_dldata_result_msg(&now, &data).await?;
 
         let dldata = match self.model.dldata_buffer().get(data.data_id.as_str()).await {

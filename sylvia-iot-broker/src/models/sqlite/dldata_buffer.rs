@@ -1,7 +1,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -9,6 +8,7 @@ use sqlx::{AssertSqlSafe, SqlitePool};
 use super::super::dldata_buffer::{
     Cursor, DlDataBuffer, DlDataBufferModel, ListOptions, ListQueryCond, QueryCond, SortKey,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -151,8 +151,8 @@ impl DlDataBufferModel for Model {
                 network_id: row.network_id,
                 network_addr: row.network_addr,
                 device_id: row.device_id,
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-                expired_at: Utc.timestamp_nanos(row.expired_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
+                expired_at: timestamp::from_millis(row.expired_at),
             });
             if let Some(limit) = opts_limit {
                 if limit > 0 && cursor.offset() >= limit {
@@ -201,8 +201,8 @@ impl DlDataBufferModel for Model {
             network_id: row.network_id,
             network_addr: row.network_addr,
             device_id: row.device_id,
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-            expired_at: Utc.timestamp_nanos(row.expired_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
+            expired_at: timestamp::from_millis(row.expired_at),
         }))
     }
 
@@ -216,8 +216,8 @@ impl DlDataBufferModel for Model {
             quote(dldata.network_id.as_str()),
             quote(dldata.network_addr.as_str()),
             quote(dldata.device_id.as_str()),
-            dldata.created_at.timestamp_millis().to_string(),
-            dldata.expired_at.timestamp_millis().to_string(),
+            dldata.created_at.as_millisecond().to_string(),
+            dldata.expired_at.as_millisecond().to_string(),
         ];
         let sql = SqlBuilder::insert_into(TABLE_NAME)
             .fields(FIELDS)

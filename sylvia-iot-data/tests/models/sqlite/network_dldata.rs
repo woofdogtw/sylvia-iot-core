@@ -1,7 +1,6 @@
 use std::{collections::HashMap, error::Error as StdError};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use laboratory::{SpecContext, expect};
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -9,6 +8,7 @@ use sqlx::{AssertSqlSafe, SqlitePool};
 use sylvia_iot_data::models::{Model, network_dldata::NetworkDlData};
 
 use super::{super::common::network_dldata as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 struct Db<'a> {
     conn: &'a SqlitePool,
@@ -252,11 +252,11 @@ impl<'a> common_test::Db for Db<'a> {
 
         Ok(Some(NetworkDlData {
             data_id: row.data_id,
-            proc: Utc.timestamp_nanos(row.proc * 1000000),
-            publish: Utc.timestamp_nanos(row.publish * 1000000),
+            proc: timestamp::from_millis(row.proc),
+            publish: timestamp::from_millis(row.publish),
             resp: match row.resp {
                 None => None,
-                Some(resp) => Some(Utc.timestamp_nanos(resp * 1000000)),
+                Some(resp) => Some(timestamp::from_millis(resp)),
             },
             status: row.status,
             unit_id: row.unit_id,

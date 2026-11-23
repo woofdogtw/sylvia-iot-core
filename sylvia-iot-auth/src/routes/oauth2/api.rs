@@ -6,7 +6,7 @@ use axum::{
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use log::{error, warn};
 use oxide_auth::{
     code_grant::{
@@ -24,12 +24,12 @@ use serde_urlencoded;
 use tera::{Context, Tera};
 use url::Url;
 
-use sylvia_iot_corelib::{constants::ContentType, err::E_UNKNOWN, http::Json, strings};
+use sylvia_iot_corelib::{constants::ContentType, http::Json, strings};
 
 use super::{
     super::State as AppState,
     endpoint::Endpoint,
-    primitive::SECRET_LEN,
+    primitive::{SECRET_LEN, from_chrono, to_chrono},
     request::{
         self, AccessTokenRequest, AuthorizationRequest, GetAuthRequest, GetLoginRequest,
         PostLoginRequest, RefreshTokenRequest,
@@ -173,7 +173,7 @@ pub async fn post_login(State(state): State<AppState>, req: PostLoginRequest) ->
     if user.disabled_at.is_some() {
         return resp_invalid_auth(None);
     } else if let Some(expired_at) = user.expired_at
-        && Utc::now() >= expired_at
+        && Timestamp::now() >= expired_at
     {
         return resp_invalid_auth(None);
     }
@@ -197,10 +197,7 @@ pub async fn post_login(State(state): State<AppState>, req: PostLoginRequest) ->
 
     let session = LoginSession {
         session_id: strings::randomstring(SECRET_LEN),
-        expires_at: match TimeDelta::try_seconds(login_session::EXPIRES) {
-            None => panic!("{}", E_UNKNOWN),
-            Some(t) => Utc::now() + t,
-        },
+        expires_at: Timestamp::now() + SignedDuration::from_secs(login_session::EXPIRES),
         user_id: user.user_id,
         client_id: inner_req.client_id,
         redirect_uri: inner_req.redirect_uri,
@@ -291,7 +288,7 @@ pub async fn authorize(
                     return resp_temporary_unavailable(None);
                 }
                 // The session must be valid and created for this client.
-                if session.expires_at < Utc::now() {
+                if session.expires_at < Timestamp::now() {
                     warn!("[{}] authorize() with expired session ID", FN_NAME);
                     return resp_invalid_auth(None);
                 } else if req.client_id().as_deref() != Some(session.client_id.as_str())
@@ -490,10 +487,7 @@ async fn client_credentials_token(
                 Ok(uri) => uri,
             },
         },
-        until: match TimeDelta::try_minutes(10) {
-            None => panic!("{}", E_UNKNOWN),
-            Some(t) => Utc::now() + t,
-        },
+        until: to_chrono(&(Timestamp::now() + SignedDuration::from_mins(10))),
         extensions: Extensions::new(),
     };
     let token = match endpoint.issuer().issue(grant).await {
@@ -505,7 +499,11 @@ async fn client_credentials_token(
         access_token: Some(token.token),
         refresh_token: token.refresh,
         token_type: Some("bearer".to_string()),
-        expires_in: Some(token.until.signed_duration_since(Utc::now()).num_seconds()),
+        expires_in: Some(
+            from_chrono(&token.until)
+                .duration_since(Timestamp::now())
+                .as_secs(),
+        ),
         scope: Some(client.scopes.as_slice().join(" ")),
         error: None,
     })

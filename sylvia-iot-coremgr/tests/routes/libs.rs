@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::{TestRequest, TestServer};
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::expect;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -71,7 +71,7 @@ pub const TOKEN_MANAGER: &'static str = "TOKEN_MANAGER";
 pub const TOKEN_OWNER: &'static str = "TOKEN_OWNER";
 pub const TOKEN_MEMBER: &'static str = "TOKEN_MEMBER";
 
-pub fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>) -> User {
+pub fn create_user(name: &str, time: Timestamp, roles: HashMap<String, bool>) -> User {
     User {
         user_id: name.to_string(),
         account: name.to_string(),
@@ -89,7 +89,7 @@ pub fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>
 }
 
 pub fn create_client(name: &str, user_id: &str, secret: Option<String>) -> Client {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Client {
         client_id: name.to_string(),
         created_at: now,
@@ -104,7 +104,7 @@ pub fn create_client(name: &str, user_id: &str, secret: Option<String>) -> Clien
 }
 
 pub fn create_token(token: &str, user_id: &str, client_id: &str) -> AccessToken {
-    let expires_at = Utc.timestamp_nanos((Utc::now().timestamp() + 3600) * 1_000_000_000);
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(1);
     AccessToken {
         access_token: token.to_string(),
         refresh_token: None,
@@ -117,7 +117,7 @@ pub fn create_token(token: &str, user_id: &str, client_id: &str) -> AccessToken 
 }
 
 pub fn create_unit(name: &str, owner_id: &str) -> Unit {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Unit {
         unit_id: name.to_string(),
         code: name.to_string(),
@@ -131,7 +131,7 @@ pub fn create_unit(name: &str, owner_id: &str) -> Unit {
 }
 
 pub fn create_application(name: &str, host: &str, unit_id: &str) -> Application {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Application {
         application_id: name.to_string(),
         code: name.to_string(),
@@ -147,7 +147,7 @@ pub fn create_application(name: &str, host: &str, unit_id: &str) -> Application 
 
 /// Empty unit_id means public network.
 pub fn create_network(name: &str, host: &str, unit_id: &str) -> Network {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Network {
         network_id: name.to_string(),
         code: name.to_string(),
@@ -168,7 +168,7 @@ pub fn create_network(name: &str, host: &str, unit_id: &str) -> Network {
 }
 
 pub fn create_device(unit: &str, network: &str, addr: &str, is_public: bool) -> Device {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Device {
         device_id: addr.to_string(),
         unit_id: unit.to_string(),
@@ -194,7 +194,7 @@ pub fn create_device_route(
     network: &str,
     addr: &str,
 ) -> DeviceRoute {
-    let now = Utc::now();
+    let now = Timestamp::now();
     DeviceRoute {
         route_id: id.to_string(),
         unit_id: unit.to_string(),
@@ -217,7 +217,7 @@ pub fn create_network_route(
     application: &str,
     network: &str,
 ) -> NetworkRoute {
-    let now = Utc::now();
+    let now = Timestamp::now();
     NetworkRoute {
         route_id: id.to_string(),
         unit_id: unit.to_string(),
@@ -237,11 +237,7 @@ pub fn create_dldata_buffer(
     network: &str,
     addr: &str,
 ) -> DlDataBuffer {
-    let now = Utc::now();
-    let ts_nanos = match now.timestamp_nanos_opt() {
-        None => i64::MAX,
-        Some(ts) => ts,
-    };
+    let now = Timestamp::now();
     DlDataBuffer {
         data_id: id.to_string(),
         unit_id: unit.to_string(),
@@ -252,7 +248,7 @@ pub fn create_dldata_buffer(
         network_addr: addr.to_string(),
         device_id: addr.to_string(),
         created_at: now,
-        expired_at: Utc.timestamp_nanos(ts_nanos + 3_600_000_000_000),
+        expired_at: (now + SignedDuration::from_nanos(3_600_000_000_000)),
     }
 }
 
@@ -260,7 +256,7 @@ pub fn create_users_tokens(state: &TestState) -> () {
     let runtime = state.runtime.as_ref().unwrap();
     let auth_db = state.auth_db.as_ref().unwrap();
 
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let mut roles = HashMap::<String, bool>::new();
     roles.insert(Role::ADMIN.to_string(), true); // for client APIs

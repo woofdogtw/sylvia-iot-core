@@ -1,4 +1,4 @@
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::expect;
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -7,10 +7,11 @@ use sylvia_iot_broker::models::unit::{
     ListOptions, ListQueryCond, QueryCond, SortCond, SortKey, Unit, UnitModel, UpdateQueryCond,
     Updates,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let unit = Unit {
         unit_id: "unit_id_add_none".to_string(),
         code: "code_add_none".to_string(),
@@ -76,7 +77,7 @@ pub fn add(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
 
 /// Test `add()` with duplicate key.
 pub fn add_dup(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut unit = Unit {
         unit_id: "unit_id_add".to_string(),
         code: "code_add".to_string(),
@@ -104,7 +105,7 @@ pub fn add_dup(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
 
 /// Test `del()` by specifying a unit ID.
 pub fn del_by_unit_id(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let unit_id_del = "unit_id_del";
     let unit_id_not_del = "unit_id_not_del";
     let mut unit = Unit {
@@ -149,7 +150,7 @@ pub fn del_by_unit_id(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), St
 
 /// Test `del()` twice.
 pub fn del_twice(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let unit_id_del = "unit_id_del";
     let unit = Unit {
         unit_id: unit_id_del.to_string(),
@@ -177,7 +178,7 @@ pub fn del_twice(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String>
 
 /// Test `del()` by specifying a owner ID.
 pub fn del_by_owner_id(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let unit_id_del1 = "unit_id_del1";
     let unit_id_del2 = "unit_id_del2";
     let unit_id_not_del = "unit_id_not_del";
@@ -239,7 +240,7 @@ pub fn del_by_owner_id(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), S
 
 /// Test `del()` by specifying a pair of owner ID and unit ID.
 pub fn del_by_owner_unit(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let unit_id_del = "unit_id_del";
     let unit_id_not_del = "unit_id_not_del";
     let mut unit = Unit {
@@ -285,7 +286,7 @@ pub fn del_by_owner_unit(runtime: &Runtime, model: &dyn UnitModel) -> Result<(),
 
 /// Test `update()`.
 pub fn update(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let unit_id_update = "unit_id_update";
     let owner_id_update = "owner_id_update";
     let unit = Unit {
@@ -312,7 +313,7 @@ pub fn update(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
     };
 
     // Update only one field.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let updates = Updates {
         modified_at: Some(now),
         ..Default::default()
@@ -337,7 +338,7 @@ pub fn update(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
     expect(get_unit.info).to_equal(unit.info.clone())?;
 
     // Update all fields.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let member_ids = vec!["member_id_all1".to_string(), "member_id_all2".to_string()];
     let mut info = Map::<String, Value>::new();
     info.insert("key".to_string(), Value::String("value".to_string()));
@@ -369,7 +370,7 @@ pub fn update(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
     expect(get_unit.info).to_equal(info)?;
 
     // Update all fields back to None.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let member_ids = vec![];
     let info = Map::<String, Value>::new();
     get_cond.owner_id = Some(owner_id_update);
@@ -406,7 +407,7 @@ pub fn update_not_exist(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), 
         unit_id: "unit_id_not_exist",
     };
     let updates = Updates {
-        modified_at: Some(Utc::now()),
+        modified_at: Some(Timestamp::now()),
         ..Default::default()
     };
     if let Err(e) = runtime.block_on(async { model.update(&cond, &updates).await }) {
@@ -433,7 +434,7 @@ pub fn update_invalid(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), St
 
 /// Test `count()`.
 pub fn count(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut unit = Unit {
         unit_id: "unit_id_count1_1".to_string(),
         code: "code_count1_1".to_string(),
@@ -603,7 +604,7 @@ pub fn count(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
 
 /// Test `list()`.
 pub fn list(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut unit = Unit {
         unit_id: "unit_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
@@ -825,7 +826,7 @@ pub fn list(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
 
 /// Test `list()` with sorting.
 pub fn list_sort(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let mut now = Utc::now().trunc_subsecs(3);
+    let mut now = timestamp::now_ms();
     let mut unit = Unit {
         unit_id: "unit_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
@@ -838,21 +839,21 @@ pub fn list_sort(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String>
     };
     if let Err(e) = runtime.block_on(async {
         model.add(&unit).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         unit.unit_id = "unit_id_list1_2".to_string();
         unit.code = "code_list1_2".to_string();
         unit.created_at = now;
         unit.modified_at = now;
         unit.name = "name_list1_2".to_string();
         model.add(&unit).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         unit.unit_id = "unit_id_list2_1".to_string();
         unit.code = "code_list2_1".to_string();
         unit.created_at = now;
         unit.modified_at = now;
         unit.name = "name_list2_1".to_string();
         model.add(&unit).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         unit.unit_id = "unit_id_list3_1".to_string();
         unit.code = "code_list3_1".to_string();
         unit.created_at = now;
@@ -1045,7 +1046,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String>
 
 /// Test `list()` with offset/limit.
 pub fn list_offset_limit(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut unit = Unit {
         unit_id: "unit_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
@@ -1139,7 +1140,7 @@ pub fn list_offset_limit(runtime: &Runtime, model: &dyn UnitModel) -> Result<(),
 
 /// Test `list()` with cursors.
 pub fn list_cursor(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut unit = Unit {
         unit_id: "unit_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),

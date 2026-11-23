@@ -6,8 +6,8 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::DateTime;
 use hex;
+use jiff::Timestamp;
 use log::{error, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -273,7 +273,7 @@ impl MessageHandler for MgrMqEventHandler {
                     return;
                 }
                 Ok(mut data) => {
-                    let time = match DateTime::parse_from_rfc3339(data.time.as_str()) {
+                    let time = match data.time.parse::<Timestamp>() {
                         Err(e) => {
                             warn!(
                                 "[{}] invalid time format from {}: {}",
@@ -284,7 +284,7 @@ impl MessageHandler for MgrMqEventHandler {
                             }
                             return;
                         }
-                        Ok(time) => time.into(),
+                        Ok(time) => time,
                     };
                     data.time = strings::time_str(&time);
                     if data.network_addr.len() == 0 {

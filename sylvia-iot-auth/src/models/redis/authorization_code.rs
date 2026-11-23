@@ -1,6 +1,5 @@
 use std::error::Error as StdError;
 
-use chrono::{TimeZone, Utc};
 use redis::{AsyncCommands, aio::MultiplexedConnection};
 use serde::{Deserialize, Serialize};
 use serde_json;
@@ -9,6 +8,7 @@ use super::{
     super::authorization_code::{AuthorizationCode, EXPIRES, QueryCond},
     conn::{self, Options},
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -61,7 +61,7 @@ pub async fn get(
     let code: Schema = serde_json::from_str(code_str.as_str())?;
     Ok(Some(AuthorizationCode {
         code: code.code,
-        expires_at: Utc.timestamp_nanos(code.expires_at * 1000000),
+        expires_at: timestamp::from_millis(code.expires_at),
         redirect_uri: code.redirect_uri.clone(),
         scope: code.scope,
         client_id: code.client_id,
@@ -75,7 +75,7 @@ pub async fn add(
 ) -> Result<(), Box<dyn StdError>> {
     let code = Schema {
         code: code.code.to_string(),
-        expires_at: code.expires_at.timestamp_millis(),
+        expires_at: code.expires_at.as_millisecond(),
         redirect_uri: code.redirect_uri.clone(),
         scope: code.scope.clone(),
         client_id: code.client_id.to_string(),

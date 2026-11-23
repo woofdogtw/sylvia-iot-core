@@ -16,6 +16,7 @@ use super::super::device::{
     Cursor, Device, DeviceModel, ListOptions, ListQueryCond, QueryCond, SortKey, UpdateQueryCond,
     Updates,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -149,8 +150,8 @@ impl DeviceModel for Model {
                 network_id: item.network_id,
                 network_code: item.network_code,
                 network_addr: item.network_addr,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 profile: item.profile,
                 name: item.name,
                 info: bson::deserialize_from_document(item.info)?,
@@ -167,8 +168,8 @@ impl DeviceModel for Model {
             network_id: device.network_id.clone(),
             network_code: device.network_code.clone(),
             network_addr: device.network_addr.clone(),
-            created_at: device.created_at.into(),
-            modified_at: device.modified_at.into(),
+            created_at: to_bson_time(&device.created_at),
+            modified_at: to_bson_time(&device.modified_at),
             profile: device.profile.clone(),
             name: device.name.clone(),
             info: bson::serialize_to_document(&device.info)?,
@@ -190,8 +191,8 @@ impl DeviceModel for Model {
                 network_id: device.network_id.clone(),
                 network_code: device.network_code.clone(),
                 network_addr: device.network_addr.clone(),
-                created_at: device.created_at.into(),
-                modified_at: device.modified_at.into(),
+                created_at: to_bson_time(&device.created_at),
+                modified_at: to_bson_time(&device.modified_at),
                 profile: device.profile.clone(),
                 name: device.name.clone(),
                 info: bson::serialize_to_document(&device.info)?,
@@ -267,8 +268,8 @@ impl Cursor for DbCursor {
                 network_id: item.network_id,
                 network_code: item.network_code,
                 network_addr: item.network_addr,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 profile: item.profile,
                 name: item.name,
                 info: bson::deserialize_from_document(item.info)?,
@@ -403,10 +404,7 @@ fn get_update_doc(updates: &Updates) -> Option<Document> {
         count += 1;
     }
     if let Some(value) = updates.modified_at.as_ref() {
-        document.insert(
-            "modifiedAt",
-            DateTime::from_millis(value.timestamp_millis()),
-        );
+        document.insert("modifiedAt", to_bson_time(value));
         count += 1;
     }
     if let Some(value) = updates.profile {

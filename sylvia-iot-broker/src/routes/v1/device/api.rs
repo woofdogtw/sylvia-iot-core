@@ -14,7 +14,7 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use log::{debug, error, info, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::{self, Map};
@@ -380,7 +380,7 @@ pub async fn post_device(
         ));
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let device_id = strings::random_id(&now, ID_RAND_LEN);
     let device = Device {
         device_id: device_id.clone(),
@@ -435,7 +435,7 @@ pub async fn post_device(
     };
     let msg_op = NetCtrlMsgOp::ADD_DEVICE;
     let msg = SendNetCtrlMsg::AddDevice {
-        time: time_str(&Utc::now()),
+        time: time_str(&Timestamp::now()),
         operation: msg_op.to_string(),
         new: NetCtrlAddr {
             network_addr: device.network_addr,
@@ -521,7 +521,7 @@ pub async fn post_device_bulk(
 
     let mut devices = vec![];
     for network_addr in body.data.network_addrs.iter() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let device = Device {
             device_id: strings::random_id(&now, ID_RAND_LEN),
             unit_id: unit.unit_id.clone(),
@@ -570,7 +570,7 @@ pub async fn post_device_bulk(
     };
     let msg_op = NetCtrlMsgOp::ADD_DEVICE_BULK;
     let msg = SendNetCtrlMsg::AddDeviceBulk {
-        time: time_str(&Utc::now()),
+        time: time_str(&Timestamp::now()),
         operation: msg_op.to_string(),
         new: NetCtrlAddrs {
             network_addrs: body.data.network_addrs,
@@ -653,7 +653,7 @@ pub async fn post_device_bulk_del(
     };
     let msg_op = NetCtrlMsgOp::DEL_DEVICE_BULK;
     let msg = SendNetCtrlMsg::DelDeviceBulk {
-        time: time_str(&Utc::now()),
+        time: time_str(&Timestamp::now()),
         operation: msg_op.to_string(),
         new: NetCtrlAddrs {
             network_addrs: body.data.network_addrs,
@@ -747,7 +747,7 @@ pub async fn post_device_range(
     let mut devices = vec![];
     let addr_len = body.data.start_addr.len();
     for addr in start_addr..=end_addr {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let network_addr = u128_to_addr(addr, addr_len);
         let device = Device {
             device_id: strings::random_id(&now, ID_RAND_LEN),
@@ -797,7 +797,7 @@ pub async fn post_device_range(
     };
     let msg_op = NetCtrlMsgOp::ADD_DEVICE_RANGE;
     let msg = SendNetCtrlMsg::AddDeviceRange {
-        time: time_str(&Utc::now()),
+        time: time_str(&Timestamp::now()),
         operation: msg_op.to_string(),
         new: NetCtrlAddrRange {
             start_addr: body.data.start_addr,
@@ -901,7 +901,7 @@ pub async fn post_device_range_del(
     };
     let msg_op = NetCtrlMsgOp::DEL_DEVICE_RANGE;
     let msg = SendNetCtrlMsg::DelDeviceRange {
-        time: time_str(&Utc::now()),
+        time: time_str(&Timestamp::now()),
         operation: msg_op.to_string(),
         new: NetCtrlAddrRange {
             start_addr: body.data.start_addr,
@@ -1292,7 +1292,7 @@ pub async fn patch_device(
         let cond = device_route::UpdateQueryCond { device_id };
         let updates = device_route::Updates {
             profile: Some(profile),
-            modified_at: Some(Utc::now()),
+            modified_at: Some(Timestamp::now()),
             ..Default::default()
         };
         if let Err(e) = state.model.device_route().update(&cond, &updates).await {
@@ -1341,7 +1341,7 @@ pub async fn patch_device(
 
     // Send message to the device's network server if device network or address is changed.
     if updates.network.is_some() || updates.network_addr.is_some() {
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         let msg_op = NetCtrlMsgOp::DEL_DEVICE;
         let msg = SendNetCtrlMsg::DelDevice {
@@ -1426,7 +1426,7 @@ pub async fn delete_device(
     };
     let msg_op = NetCtrlMsgOp::DEL_DEVICE;
     let msg = SendNetCtrlMsg::DelDevice {
-        time: time_str(&Utc::now()),
+        time: time_str(&Timestamp::now()),
         operation: msg_op.to_string(),
         new: NetCtrlAddr {
             network_addr: device.network_addr,
@@ -1534,7 +1534,7 @@ async fn get_updates<'a>(body: &'a mut request::PatchDeviceData) -> Result<Updat
             "at least one parameter".to_string(),
         )));
     }
-    updates.modified_at = Some(Utc::now());
+    updates.modified_at = Some(Timestamp::now());
     Ok(updates)
 }
 

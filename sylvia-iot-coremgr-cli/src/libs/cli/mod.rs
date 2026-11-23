@@ -1,7 +1,7 @@
 use std::error::Error as StdError;
 
-use chrono::DateTime;
 use clap::{ArgMatches, Command};
+use jiff::Timestamp;
 use reqwest::{Response, header};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -124,7 +124,7 @@ fn validate_json(json_str: &str) -> Result<Map<String, Value>, String> {
 }
 
 fn validate_timestr(time_str: &str) -> Result<String, String> {
-    match DateTime::parse_from_rfc3339(time_str) {
+    match time_str.parse::<Timestamp>() {
         Err(e) => Err(e.to_string()),
         Ok(_) => Ok(time_str.to_string()),
     }

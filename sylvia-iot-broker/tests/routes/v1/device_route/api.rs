@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -14,7 +14,7 @@ use sylvia_iot_broker::{
     models::device_route::{ListOptions, ListQueryCond, SortCond, SortKey},
     routes,
 };
-use sylvia_iot_corelib::{err, strings};
+use sylvia_iot_corelib::{err, strings, timestamp};
 
 use crate::routes::libs::{add_device_bulk_model, get_network_model, rm_device_bulk_model};
 
@@ -2809,7 +2809,7 @@ fn test_post(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let req = server
         .post("/broker/api/v1/device-route")
         .add_header(
@@ -2818,7 +2818,7 @@ fn test_post(
         )
         .json(param);
     let resp = runtime.block_on(async { req.await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let status = resp.status_code();
     if status != StatusCode::OK {
         let body: ApiError = resp.json();
@@ -3350,7 +3350,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
         "",
     )?;
     add_device_model(runtime, state, "owner2", "owner2", "owner2-1", false, "")?;
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let mut route = create_device_route(
         "manager-public-manager",
@@ -3361,7 +3361,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
         "",
     );
     route.created_at = now;
-    route.modified_at = now + TimeDelta::try_milliseconds(5).unwrap();
+    route.modified_at = now + SignedDuration::from_millis(5);
     runtime.block_on(async {
         if let Err(e) = state.model.device_route().add(&route).await {
             return Err(format!("add device route {} error: {}", route.route_id, e));
@@ -3377,8 +3377,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
         "manager",
         "",
     );
-    route.created_at = now + TimeDelta::try_milliseconds(1).unwrap();
-    route.modified_at = now + TimeDelta::try_milliseconds(4).unwrap();
+    route.created_at = now + SignedDuration::from_millis(1);
+    route.modified_at = now + SignedDuration::from_millis(4);
     runtime.block_on(async {
         if let Err(e) = state.model.device_route().add(&route).await {
             return Err(format!("add device route {} error: {}", route.route_id, e));
@@ -3394,8 +3394,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
         "owner1-public",
         "",
     );
-    route.created_at = now + TimeDelta::try_milliseconds(2).unwrap();
-    route.modified_at = now + TimeDelta::try_milliseconds(3).unwrap();
+    route.created_at = now + SignedDuration::from_millis(2);
+    route.modified_at = now + SignedDuration::from_millis(3);
     runtime.block_on(async {
         if let Err(e) = state.model.device_route().add(&route).await {
             return Err(format!("add device route {} error: {}", route.route_id, e));
@@ -3411,8 +3411,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
         "owner1-public",
         "",
     );
-    route.created_at = now + TimeDelta::try_milliseconds(3).unwrap();
-    route.modified_at = now + TimeDelta::try_milliseconds(2).unwrap();
+    route.created_at = now + SignedDuration::from_millis(3);
+    route.modified_at = now + SignedDuration::from_millis(2);
     runtime.block_on(async {
         if let Err(e) = state.model.device_route().add(&route).await {
             return Err(format!("add device route {} error: {}", route.route_id, e));
@@ -3428,8 +3428,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
         "owner1-1-1",
         "",
     );
-    route.created_at = now + TimeDelta::try_milliseconds(4).unwrap();
-    route.modified_at = now + TimeDelta::try_milliseconds(1).unwrap();
+    route.created_at = now + SignedDuration::from_millis(4);
+    route.modified_at = now + SignedDuration::from_millis(1);
     runtime.block_on(async {
         if let Err(e) = state.model.device_route().add(&route).await {
             return Err(format!("add device route {} error: {}", route.route_id, e));
@@ -3445,7 +3445,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
         "owner2-1",
         "",
     );
-    route.created_at = now + TimeDelta::try_milliseconds(5).unwrap();
+    route.created_at = now + SignedDuration::from_millis(5);
     route.modified_at = now;
     runtime.block_on(async {
         if let Err(e) = state.model.device_route().add(&route).await {

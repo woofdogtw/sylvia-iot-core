@@ -2,7 +2,7 @@ use laboratory::{LabResult, describe};
 
 mod libs;
 
-use libs::{err, http, logger, role, server_config, strings, version};
+use libs::{err, http, logger, role, server_config, strings, timestamp, version};
 
 pub struct TestState;
 
@@ -54,6 +54,11 @@ pub fn integration_test() -> LabResult {
             context.it("time_str", strings::time_str);
             context.it("escape_regex_str", strings::escape_regex_str);
             context.it("u128_to_addr", strings::u128_to_addr);
+        });
+
+        context.describe("timestamp", |context| {
+            context.it("now_ms", timestamp::now_ms);
+            context.it("from_millis", timestamp::from_millis);
         });
 
         context.describe("version", |context| {

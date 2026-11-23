@@ -3,13 +3,13 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// The item content.
 #[derive(Debug, PartialEq)]
 pub struct RefreshToken {
     pub refresh_token: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub scope: Option<String>,
     pub client_id: String,
     pub redirect_uri: String,

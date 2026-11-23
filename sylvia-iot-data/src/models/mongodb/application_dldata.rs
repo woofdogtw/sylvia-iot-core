@@ -13,6 +13,7 @@ use super::super::application_dldata::{
     ApplicationDlData, ApplicationDlDataModel, Cursor, EXPIRES, ListOptions, ListQueryCond,
     QueryCond, SortKey, UpdateQueryCond, Updates,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -127,10 +128,10 @@ impl ApplicationDlDataModel for Model {
     async fn add(&self, data: &ApplicationDlData) -> Result<(), Box<dyn StdError>> {
         let item = Schema {
             data_id: data.data_id.clone(),
-            proc: data.proc.into(),
+            proc: to_bson_time(&data.proc),
             resp: match data.resp {
                 None => None,
-                Some(resp) => Some(resp.into()),
+                Some(resp) => Some(to_bson_time(&resp)),
             },
             status: data.status,
             unit_id: data.unit_id.clone(),
@@ -190,10 +191,10 @@ impl Cursor for DbCursor {
             self.offset += 1;
             return Ok(Some(ApplicationDlData {
                 data_id: item.data_id,
-                proc: item.proc.into(),
+                proc: from_bson_time(&item.proc),
                 resp: match item.resp {
                     None => None,
-                    Some(resp) => Some(resp.into()),
+                    Some(resp) => Some(from_bson_time(&resp)),
                 },
                 status: item.status,
                 unit_id: item.unit_id,
@@ -233,10 +234,10 @@ fn get_query_filter(cond: &QueryCond) -> Document {
     }
     let mut time_doc = Document::new();
     if let Some(value) = cond.proc_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.proc_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("proc", time_doc);
@@ -264,20 +265,20 @@ fn get_list_query_filter(cond: &ListQueryCond) -> Document {
     }
     let mut time_doc = Document::new();
     if let Some(value) = cond.proc_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.proc_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("proc", time_doc);
     }
     time_doc = Document::new();
     if let Some(value) = cond.resp_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.resp_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("resp", time_doc);
@@ -334,7 +335,7 @@ fn get_update_query_filter(cond: &UpdateQueryCond, status: i32) -> Document {
 /// Transforms the model object to the MongoDB document.
 fn get_update_doc(updates: &Updates) -> Option<Document> {
     let document = doc! {
-        "resp": DateTime::from_chrono(updates.resp),
+        "resp": to_bson_time(&updates.resp),
         "status": updates.status,
     };
     Some(doc! {"$set": document})

@@ -6,7 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde::{self, Deserialize, Serialize};
 use serde_json::{self, Map, Value};
@@ -526,11 +526,7 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             return Err("manager not ready".to_string());
         }
 
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let mut ext = Map::<String, Value>::new();
         ext.insert("key".to_string(), Value::String("value".to_string()));
         let data1 = UlData {
@@ -543,7 +539,7 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             return Err(format!("send data1 error: {}", e));
         }
         let data2 = UlData {
-            time: Utc.timestamp_nanos(ts_nanos + 1000000),
+            time: (now + SignedDuration::from_nanos(1000000)),
             network_addr: "addr2".to_string(),
             data: vec![2],
             extension: None,
@@ -624,7 +620,7 @@ pub fn uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
         }
 
         let data = UlData {
-            time: Utc::now(),
+            time: Timestamp::now(),
             network_addr: "".to_string(),
             data: vec![0],
             extension: None,
@@ -632,7 +628,7 @@ pub fn uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
         expect(mgr.send_uldata(&data).is_err()).equals(true)?;
 
         let data = UlData {
-            time: Utc::now(),
+            time: Timestamp::now(),
             network_addr: "addr".to_string(),
             data: vec![0; 512 * 1024],
             extension: None,
@@ -736,11 +732,7 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             return Err("manager not ready".to_string());
         }
 
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data1 = NetDlData {
             data_id: "1".to_string(),
             publish: strings::time_str(&now),
@@ -760,7 +752,7 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         ext.insert("key".to_string(), Value::String("value".to_string()));
         let data2 = NetDlData {
             data_id: "2".to_string(),
-            publish: strings::time_str(&Utc.timestamp_nanos(ts_nanos + 1000000)),
+            publish: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
             expires_in: 2000,
             network_addr: "addr2".to_string(),
             data: "02".to_string(),
@@ -775,7 +767,7 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
         let data3 = NetDlData {
             data_id: "3".to_string(),
-            publish: strings::time_str(&Utc.timestamp_nanos(ts_nanos + 2000000)),
+            publish: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
             expires_in: 3000,
             network_addr: "addr3".to_string(),
             data: "03".to_string(),
@@ -813,19 +805,19 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             let data_id = data.data_id.as_str();
             if data_id == "1" {
                 expect(mq_engine).equals(MqEngine::RABBITMQ)?;
-                expect(data.publish.timestamp_millis()).equals(now.timestamp_millis())?;
+                expect(data.publish.as_millisecond()).equals(now.as_millisecond())?;
                 expect(data.expires_in).equals(data1.expires_in)?;
                 expect(data.network_addr.as_str()).equals(data1.network_addr.as_str())?;
                 expect(hex::encode(data.data).as_str()).equals(data1.data.as_str())?;
                 expect(data.extension.as_ref()).equals(data1.extension.as_ref())?;
             } else if data_id == "2" {
-                expect(data.publish.timestamp_millis()).equals(now.timestamp_millis() + 1)?;
+                expect(data.publish.as_millisecond()).equals(now.as_millisecond() + 1)?;
                 expect(data.expires_in).equals(data2.expires_in)?;
                 expect(data.network_addr.as_str()).equals(data2.network_addr.as_str())?;
                 expect(hex::encode(data.data).as_str()).equals(data2.data.as_str())?;
                 expect(data.extension.as_ref()).equals(data2.extension.as_ref())?;
             } else if data_id == "3" {
-                expect(data.publish.timestamp_millis()).equals(now.timestamp_millis() + 2)?;
+                expect(data.publish.as_millisecond()).equals(now.as_millisecond() + 2)?;
                 expect(data.expires_in).equals(data3.expires_in)?;
                 expect(data.network_addr.as_str()).equals(data3.network_addr.as_str())?;
                 expect(hex::encode(data.data).as_str()).equals(data3.data.as_str())?;
@@ -1242,7 +1234,7 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
             return Err("manager not ready".to_string());
         }
 
-        let now_str = strings::time_str(&Utc::now());
+        let now_str = strings::time_str(&Timestamp::now());
         let data1 = SendNetCtrlMsg::AddDevice {
             time: now_str.clone(),
             operation: NetCtrlMsgOp::ADD_DEVICE.to_string(),
@@ -1500,7 +1492,7 @@ pub fn ctrl_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
 
         let data = SendNetCtrlMsg::AddDevice {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             operation: NetCtrlMsgOp::ADD_DEVICE_BULK.to_string(),
             new: NetCtrlAddr {
                 network_addr: "addr5".to_string(),

@@ -7,7 +7,7 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::Utc;
+use jiff::Timestamp;
 use log::{error, warn};
 
 use sylvia_iot_corelib::{
@@ -94,7 +94,7 @@ pub async fn post_client(
         },
     };
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let client_id = strings::random_id(&now, ID_RAND_LEN);
     let mut client = Client {
         client_id: client_id.clone(),
@@ -526,7 +526,7 @@ fn get_updates(
             "at least one parameter".to_string(),
         )));
     }
-    updates.modified_at = Some(Utc::now());
+    updates.modified_at = Some(Timestamp::now());
     Ok(updates)
 }
 

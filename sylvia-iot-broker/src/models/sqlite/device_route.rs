@@ -1,7 +1,6 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use sql_builder::{SqlBuilder, quote};
 use sqlx::{AssertSqlSafe, SqlitePool};
@@ -10,6 +9,7 @@ use super::super::device_route::{
     Cursor, DeviceRoute, DeviceRouteModel, ListOptions, ListQueryCond, QueryCond, SortKey,
     UpdateQueryCond, Updates,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -161,8 +161,8 @@ impl DeviceRouteModel for Model {
                 network_code: row.network_code,
                 network_addr: row.network_addr,
                 profile: row.profile,
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-                modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
+                modified_at: timestamp::from_millis(row.modified_at),
             });
             if let Some(limit) = opts_limit {
                 if limit > 0 && cursor.offset() >= limit {
@@ -213,8 +213,8 @@ impl DeviceRouteModel for Model {
             network_code: row.network_code,
             network_addr: row.network_addr,
             profile: row.profile,
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-            modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
+            modified_at: timestamp::from_millis(row.modified_at),
         }))
     }
 
@@ -230,8 +230,8 @@ impl DeviceRouteModel for Model {
             quote(route.network_code.as_str()),
             quote(route.network_addr.as_str()),
             quote(route.profile.as_str()),
-            route.created_at.timestamp_millis().to_string(),
-            route.modified_at.timestamp_millis().to_string(),
+            route.created_at.as_millisecond().to_string(),
+            route.modified_at.as_millisecond().to_string(),
         ];
         let sql = SqlBuilder::insert_into(TABLE_NAME)
             .fields(FIELDS)
@@ -259,8 +259,8 @@ impl DeviceRouteModel for Model {
                 quote(route.network_code.as_str()),
                 quote(route.network_addr.as_str()),
                 quote(route.profile.as_str()),
-                route.created_at.timestamp_millis().to_string(),
-                route.modified_at.timestamp_millis().to_string(),
+                route.created_at.as_millisecond().to_string(),
+                route.modified_at.as_millisecond().to_string(),
             ]);
         }
         let sql = builder.sql()?.replace(");", ") ON CONFLICT DO NOTHING;");
@@ -419,7 +419,7 @@ fn build_update_where<'a>(
 ) -> Option<&'a mut SqlBuilder> {
     let mut count = 0;
     if let Some(value) = updates.modified_at.as_ref() {
-        builder.set("modified_at", value.timestamp_millis());
+        builder.set("modified_at", value.as_millisecond());
         count += 1;
     }
     if let Some(value) = updates.profile.as_ref() {

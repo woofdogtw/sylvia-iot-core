@@ -1,7 +1,6 @@
 use std::{collections::HashMap, error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
 use serde_json;
 use sql_builder::{SqlBuilder, quote};
@@ -13,6 +12,7 @@ use super::{
     },
     build_where_like,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -165,19 +165,19 @@ impl UserModel for Model {
             list.push(User {
                 user_id: row.user_id,
                 account: row.account,
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-                modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
+                modified_at: timestamp::from_millis(row.modified_at),
                 verified_at: match row.verified_at {
                     None => None,
-                    Some(value) => Some(Utc.timestamp_nanos(value * 1000000)),
+                    Some(value) => Some(timestamp::from_millis(value)),
                 },
                 expired_at: match row.expired_at {
                     None => None,
-                    Some(value) => Some(Utc.timestamp_nanos(value * 1000000)),
+                    Some(value) => Some(timestamp::from_millis(value)),
                 },
                 disabled_at: match row.disabled_at {
                     None => None,
-                    Some(value) => Some(Utc.timestamp_nanos(value * 1000000)),
+                    Some(value) => Some(timestamp::from_millis(value)),
                 },
                 roles,
                 password: row.password,
@@ -227,19 +227,19 @@ impl UserModel for Model {
         Ok(Some(User {
             user_id: row.user_id,
             account: row.account,
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-            modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
+            modified_at: timestamp::from_millis(row.modified_at),
             verified_at: match row.verified_at {
                 None => None,
-                Some(value) => Some(Utc.timestamp_nanos(value * 1000000)),
+                Some(value) => Some(timestamp::from_millis(value)),
             },
             expired_at: match row.expired_at {
                 None => None,
-                Some(value) => Some(Utc.timestamp_nanos(value * 1000000)),
+                Some(value) => Some(timestamp::from_millis(value)),
             },
             disabled_at: match row.disabled_at {
                 None => None,
-                Some(value) => Some(Utc.timestamp_nanos(value * 1000000)),
+                Some(value) => Some(timestamp::from_millis(value)),
             },
             roles,
             password: row.password,
@@ -261,19 +261,19 @@ impl UserModel for Model {
         let values = vec![
             quote(user.user_id.as_str()),
             quote(user.account.to_lowercase().as_str()),
-            user.created_at.timestamp_millis().to_string(),
-            user.modified_at.timestamp_millis().to_string(),
+            user.created_at.as_millisecond().to_string(),
+            user.modified_at.as_millisecond().to_string(),
             match user.verified_at {
                 None => "NULL".to_string(),
-                Some(value) => value.timestamp_millis().to_string(),
+                Some(value) => value.as_millisecond().to_string(),
             },
             match user.expired_at {
                 None => "NULL".to_string(),
-                Some(value) => value.timestamp_millis().to_string(),
+                Some(value) => value.as_millisecond().to_string(),
             },
             match user.disabled_at {
                 None => "NULL".to_string(),
-                Some(value) => value.timestamp_millis().to_string(),
+                Some(value) => value.as_millisecond().to_string(),
             },
             roles,
             quote(user.password.as_str()),
@@ -422,11 +422,11 @@ fn build_update_where<'a>(
 ) -> Option<&'a mut SqlBuilder> {
     let mut count = 0;
     if let Some(value) = updates.modified_at.as_ref() {
-        builder.set("modified_at", value.timestamp_millis());
+        builder.set("modified_at", value.as_millisecond());
         count += 1;
     }
     if let Some(value) = updates.verified_at.as_ref() {
-        builder.set("verified_at", value.timestamp_millis());
+        builder.set("verified_at", value.as_millisecond());
         count += 1;
     }
     if let Some(value) = updates.expired_at.as_ref() {
@@ -435,7 +435,7 @@ fn build_update_where<'a>(
                 builder.set("expired_at", "NULL");
             }
             Some(value) => {
-                builder.set("expired_at", value.timestamp_millis());
+                builder.set("expired_at", value.as_millisecond());
             }
         }
         count += 1;
@@ -446,7 +446,7 @@ fn build_update_where<'a>(
                 builder.set("disabled_at", "NULL");
             }
             Some(value) => {
-                builder.set("disabled_at", value.timestamp_millis());
+                builder.set("disabled_at", value.as_millisecond());
             }
         }
         count += 1;
