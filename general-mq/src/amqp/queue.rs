@@ -33,7 +33,7 @@ use crate::{
 #[derive(Clone)]
 pub struct AmqpQueue {
     /// Options of the queue.
-    opts: AmqpQueueOptions,
+    opts: Arc<AmqpQueueOptions>,
     /// The associated [`crate::AmqpConnection`].
     conn: Arc<Mutex<AmqpConnection>>,
     /// Hold the channel instance.
@@ -112,7 +112,7 @@ impl AmqpQueue {
         }
 
         Ok(AmqpQueue {
-            opts,
+            opts: Arc::new(opts),
             conn: Arc::new(Mutex::new(conn.clone())),
             channel: Arc::new(Mutex::new(None)),
             status: Arc::new(Mutex::new(Status::Closed)),

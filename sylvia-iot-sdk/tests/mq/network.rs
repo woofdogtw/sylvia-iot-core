@@ -541,7 +541,8 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         let data2 = UlData {
             time: (now + SignedDuration::from_nanos(1000000)),
             network_addr: "addr2".to_string(),
-            data: vec![2],
+            // Longer than one chunk of the hexadecimal serializer.
+            data: (0..=255u8).cycle().take(1500).collect(),
             extension: None,
         };
         if let Err(e) = mgr.send_uldata(&data2) {

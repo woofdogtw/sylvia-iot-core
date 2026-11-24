@@ -83,6 +83,9 @@ pub struct Options {
     pub shared_prefix: Option<String>,
 }
 
+/// To display bytes as a hexadecimal string.
+struct HexDisplay<'a>(&'a [u8]);
+
 /// Support application/network host schemes.
 pub const SUPPORT_SCHEMES: &'static [&'static str] = &["amqp", "amqps", "mqtt", "mqtts"];
 
@@ -90,6 +93,19 @@ pub const SUPPORT_SCHEMES: &'static [&'static str] = &["amqp", "amqps", "mqtt", 
 const DEF_PREFETCH: u16 = 100;
 /// The default persistent value for AMQP.
 const DEF_PERSISTENT: bool = false;
+
+impl std::fmt::Display for HexDisplay<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut buf = [0u8; 1024];
+        for chunk in self.0.chunks(buf.len() / 2) {
+            let out = &mut buf[..chunk.len() * 2];
+            hex::encode_to_slice(chunk, out).map_err(|_| std::fmt::Error)?;
+            // The output only contains hexadecimal characters, so it is valid UTF-8.
+            f.write_str(std::str::from_utf8(out).map_err(|_| std::fmt::Error)?)?;
+        }
+        Ok(())
+    }
+}
 
 /// Utility function to get the message queue connection instance. A new connection will be created
 /// if the host does not exist.
@@ -377,4 +393,9 @@ fn new_data_queues(
     }
 
     Ok((uldata, dldata, dldata_resp, dldata_result, ctrl))
+}
+
+/// To serialize bytes as a hexadecimal string without allocating the whole string.
+fn serialize_hex<S: serde::Serializer>(data: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(&HexDisplay(data))
 }

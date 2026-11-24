@@ -24,7 +24,9 @@ use crate::{
 #[derive(Clone)]
 pub struct MqttQueue {
     /// Options of the queue.
-    opts: MqttQueueOptions,
+    opts: Arc<MqttQueueOptions>,
+    /// The topic of the queue.
+    topic: Arc<str>,
     /// The associated [`crate::MqttConnection`].
     conn: Arc<Mutex<MqttConnection>>,
     /// Maximum packet size in bytes of the associated connection.
@@ -87,9 +89,11 @@ impl MqttQueue {
         if opts.reconnect_millis == 0 {
             opts.reconnect_millis = DEF_RECONN_TIME_MS;
         }
+        let topic = gen_topic(&opts);
 
         Ok(MqttQueue {
-            opts,
+            opts: Arc::new(opts),
+            topic: Arc::from(topic),
             conn: Arc::new(Mutex::new(conn.clone())),
             max_packet_size: conn.opts.max_packet_size,
             status: Arc::new(Mutex::new(Status::Closed)),
@@ -136,13 +140,8 @@ impl MqttQueue {
     }
 
     /// To get the associated topic.
-    fn topic(&self) -> String {
-        if self.opts.is_recv && !self.opts.broadcast {
-            if let Some(prefix) = self.opts.shared_prefix.as_ref() {
-                return format!("{}{}", prefix.as_str(), self.opts.name.as_str());
-            }
-        }
-        self.opts.name.clone()
+    fn topic(&self) -> &str {
+        &self.topic
     }
 
     /// To get the associated QoS.
@@ -372,6 +371,16 @@ fn create_event_loop(queue: &MqttQueue) -> JoinHandle<()> {
 }
 
 /// To calculate the size of the Publish packet in the same way as rumqttc.
+/// To generate the topic of the queue.
+fn gen_topic(opts: &MqttQueueOptions) -> String {
+    if opts.is_recv && !opts.broadcast {
+        if let Some(prefix) = opts.shared_prefix.as_ref() {
+            return format!("{}{}", prefix.as_str(), opts.name.as_str());
+        }
+    }
+    opts.name.clone()
+}
+
 fn publish_packet_size(topic_len: usize, payload_len: usize, qos: QoS) -> usize {
     // Topic length (2 bytes) + topic + packet identifier (QoS > 0) + payload.
     let len = 2

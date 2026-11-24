@@ -1210,6 +1210,8 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
     let route_id = libs::create_device_route(runtime, routes_state, TOKEN_MANAGER, &route)?;
     runtime.block_on(async move {
         const CASE: &'static str = "case route";
+        // Wait for the control message to clear the route in the cache.
+        time::sleep(Duration::from_secs(1)).await;
 
         let mut data = NetUlData {
             time: strings::time_str(&Timestamp::now()),
@@ -1263,6 +1265,8 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
     libs::delete_device_route(runtime, routes_state, TOKEN_MANAGER, route_id.as_str())?;
     runtime.block_on(async move {
         const CASE: &'static str = "case delete route";
+        // Wait for the control message to clear the route in the cache.
+        time::sleep(Duration::from_secs(1)).await;
 
         let mut data = NetUlData {
             time: strings::time_str(&Timestamp::now()),

@@ -813,7 +813,8 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             device_id: None,
             network_code: Some("code".to_string()),
             network_addr: Some("addr2".to_string()),
-            data: vec![2],
+            // Longer than one chunk of the hexadecimal serializer.
+            data: (0..=255u8).cycle().take(1500).collect(),
             extension: None,
         };
         if let Err(e) = mgr.send_dldata(&data2) {

@@ -4,11 +4,13 @@
 
 ### Added
 
-- **sylvia-iot-corelib**: Add the `timestamp` module with `now_ms()` (the current time with milliseconds precision) and `from_millis()` (milliseconds to `jiff::Timestamp`).
+- **sylvia-iot-corelib**: Add the `timestamp` module with `now_ms()` (the current time with milliseconds precision), `from_millis()` (milliseconds to `jiff::Timestamp`) and `serialize()` (serde serializer with the format of `strings::time_str()`).
+- **sylvia-iot-sdk**: Re-export `timestamp` of **sylvia-iot-corelib** in `util`.
 
 ### Changed
 
 - Replace `chrono` with `jiff` 1.0. **sylvia-iot-auth** keeps `chrono` only for the interfaces of `oxide-auth`.
+- Reduce data copies of message queue paths in **general-mq**, **sylvia-iot-broker**, **sylvia-iot-coremgr** and **sylvia-iot-sdk**.
 
 ## 0.4.8 - 2026-11-22
 

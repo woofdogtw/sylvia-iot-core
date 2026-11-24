@@ -31,6 +31,7 @@ use sylvia_iot_corelib::{
     http::{Json, Path, Query},
     role::Role,
     strings::{self, time_str},
+    timestamp,
 };
 
 use super::{
@@ -103,68 +104,72 @@ enum SendCtrlMsg {
     },
 }
 
-/// Data channel.
+/// Data channel. The data is borrowed because it is only serialized.
 #[derive(Serialize)]
-struct SendDataMsg {
-    kind: String,
-    data: SendDataKind,
+struct SendDataMsg<'a> {
+    kind: &'static str,
+    data: SendDataKind<'a>,
 }
 
 #[derive(Serialize)]
 #[serde(untagged)]
-enum SendDataKind {
+enum SendDataKind<'a> {
     AppUlData {
         #[serde(rename = "dataId")]
-        data_id: String,
-        proc: String,
+        data_id: &'a str,
+        #[serde(serialize_with = "timestamp::serialize")]
+        proc: Timestamp,
         #[serde(rename = "pub")]
-        publish: String,
+        publish: &'a str,
         #[serde(rename = "unitCode")]
-        unit_code: Option<String>,
+        unit_code: Option<&'a str>,
         #[serde(rename = "networkCode")]
-        network_code: String,
+        network_code: &'a str,
         #[serde(rename = "networkAddr")]
-        network_addr: String,
+        network_addr: &'a str,
         #[serde(rename = "unitId")]
-        unit_id: String,
+        unit_id: &'a str,
         #[serde(rename = "deviceId")]
-        device_id: String,
-        time: String,
-        profile: String,
-        data: String,
+        device_id: &'a str,
+        time: &'a str,
+        profile: &'a str,
+        data: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
-        extension: Option<Map<String, Value>>,
+        extension: Option<&'a Map<String, Value>>,
     },
     AppDlDataResult {
         #[serde(rename = "dataId")]
-        data_id: String,
-        resp: String,
+        data_id: &'a str,
+        #[serde(serialize_with = "timestamp::serialize")]
+        resp: Timestamp,
         status: i32,
     },
     NetUlData {
         #[serde(rename = "dataId")]
         data_id: String,
-        proc: String,
+        #[serde(serialize_with = "timestamp::serialize")]
+        proc: Timestamp,
         #[serde(rename = "unitCode")]
-        unit_code: Option<String>,
+        unit_code: Option<&'a str>,
         #[serde(rename = "networkCode")]
-        network_code: String,
+        network_code: &'a str,
         #[serde(rename = "networkAddr")]
-        network_addr: String,
+        network_addr: &'a str,
         #[serde(rename = "unitId", skip_serializing_if = "Option::is_none")]
-        unit_id: Option<String>,
+        unit_id: Option<&'a str>,
         #[serde(rename = "deviceId", skip_serializing_if = "Option::is_none")]
-        device_id: Option<String>,
-        time: String,
-        profile: String,
-        data: String,
+        device_id: Option<&'a str>,
+        time: &'a str,
+        profile: &'a str,
+        data: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
-        extension: Option<Map<String, Value>>,
+        extension: Option<&'a Map<String, Value>>,
     },
     NetDlDataResult {
         #[serde(rename = "dataId")]
-        data_id: String,
-        resp: String,
+        data_id: &'a str,
+        #[serde(serialize_with = "timestamp::serialize")]
+        resp: Timestamp,
         status: i32,
     },
 }
@@ -1294,7 +1299,7 @@ impl MgrHandler {
 
     async fn send_by_device_route(
         &self,
-        netmgr_unit_code: Option<String>,
+        netmgr_unit_code: Option<&str>,
         app_data: &mut ApplicationUlData,
         sent_mgrs: &mut Vec<String>,
     ) -> Result<(), ()> {
@@ -1332,13 +1337,8 @@ impl MgrHandler {
                     error!("[{}] send data to {} error: {}", FN_NAME, key, e);
                     continue;
                 }
-                self.send_application_uldata_msg(
-                    &now,
-                    netmgr_unit_code.clone(),
-                    mgr.unit_id().to_string(),
-                    &app_data,
-                )
-                .await?;
+                self.send_application_uldata_msg(&now, netmgr_unit_code, mgr.unit_id(), &app_data)
+                    .await?;
                 sent_mgrs.push(key.clone());
             }
 
@@ -1383,13 +1383,8 @@ impl MgrHandler {
                     error!("[{}] send data to {} error: {}", FN_NAME, key, e);
                     continue;
                 }
-                self.send_application_uldata_msg(
-                    &now,
-                    netmgr_unit_code.clone(),
-                    mgr.unit_id().to_string(),
-                    &app_data,
-                )
-                .await?;
+                self.send_application_uldata_msg(&now, netmgr_unit_code, mgr.unit_id(), &app_data)
+                    .await?;
                 sent_mgrs.push(key);
             }
             if _cursor.is_none() {
@@ -1402,8 +1397,8 @@ impl MgrHandler {
 
     async fn send_by_network_route(
         &self,
-        netmgr_unit_id: String,
-        netmgr_unit_code: Option<String>,
+        netmgr_unit_id: &str,
+        netmgr_unit_code: Option<&str>,
         app_data: &mut ApplicationUlData,
         sent_mgrs: &mut Vec<String>,
     ) -> Result<(), ()> {
@@ -1441,13 +1436,8 @@ impl MgrHandler {
                     error!("[{}] send data to {} error: {}", FN_NAME, key, e);
                     continue;
                 }
-                self.send_application_uldata_msg(
-                    &now,
-                    netmgr_unit_code.clone(),
-                    mgr.unit_id().to_string(),
-                    &app_data,
-                )
-                .await?;
+                self.send_application_uldata_msg(&now, netmgr_unit_code, mgr.unit_id(), &app_data)
+                    .await?;
                 sent_mgrs.push(key.clone());
             }
 
@@ -1455,7 +1445,7 @@ impl MgrHandler {
         }
 
         let cond = network_route::ListQueryCond {
-            network_id: Some(netmgr_unit_id.as_str()),
+            network_id: Some(netmgr_unit_id),
             ..Default::default()
         };
         let opts = network_route::ListOptions {
@@ -1492,13 +1482,8 @@ impl MgrHandler {
                     error!("[{}] send data to {} error: {}", FN_NAME, key, e);
                     continue;
                 }
-                self.send_application_uldata_msg(
-                    &now,
-                    netmgr_unit_code.clone(),
-                    mgr.unit_id().to_string(),
-                    &app_data,
-                )
-                .await?;
+                self.send_application_uldata_msg(&now, netmgr_unit_code, mgr.unit_id(), &app_data)
+                    .await?;
                 sent_mgrs.push(key);
             }
             if _cursor.is_none() {
@@ -1512,28 +1497,28 @@ impl MgrHandler {
     async fn send_application_uldata_msg(
         &self,
         proc: &Timestamp,
-        netmgr_unit_code: Option<String>,
-        app_unit_id: String,
+        netmgr_unit_code: Option<&str>,
+        app_unit_id: &str,
         app_data: &ApplicationUlData,
     ) -> Result<(), ()> {
         const FN_NAME: &'static str = "send_application_uldata_msg";
 
         if let Some(sender) = self.data_sender.as_ref() {
             let msg = SendDataMsg {
-                kind: DataMsgKind::APP_ULDATA.to_string(),
+                kind: DataMsgKind::APP_ULDATA,
                 data: SendDataKind::AppUlData {
-                    data_id: app_data.data_id.clone(),
-                    proc: time_str(proc),
-                    publish: app_data.publish.clone(),
+                    data_id: app_data.data_id.as_str(),
+                    proc: *proc,
+                    publish: app_data.publish.as_str(),
                     unit_code: netmgr_unit_code,
-                    network_code: app_data.network_code.clone(),
-                    network_addr: app_data.network_addr.clone(),
+                    network_code: app_data.network_code.as_str(),
+                    network_addr: app_data.network_addr.as_str(),
                     unit_id: app_unit_id,
-                    device_id: app_data.device_id.clone(),
-                    time: app_data.time.clone(),
-                    profile: app_data.profile.clone(),
-                    data: app_data.data.clone(),
-                    extension: app_data.extension.clone(),
+                    device_id: app_data.device_id.as_str(),
+                    time: app_data.time.as_str(),
+                    profile: app_data.profile.as_str(),
+                    data: app_data.data.as_str(),
+                    extension: app_data.extension.as_ref(),
                 },
             };
             let payload = match serde_json::to_vec(&msg) {
@@ -1560,10 +1545,10 @@ impl MgrHandler {
 
         if let Some(sender) = self.data_sender.as_ref() {
             let msg = SendDataMsg {
-                kind: DataMsgKind::APP_DLDATA_RES.to_string(),
+                kind: DataMsgKind::APP_DLDATA_RES,
                 data: SendDataKind::AppDlDataResult {
-                    data_id: data.data_id.clone(),
-                    resp: time_str(proc),
+                    data_id: data.data_id.as_str(),
+                    resp: *proc,
                     status: data.status,
                 },
             };
@@ -1593,31 +1578,31 @@ impl MgrHandler {
 
         if let Some(sender) = self.data_sender.as_ref() {
             let msg = SendDataMsg {
-                kind: DataMsgKind::NET_ULDATA.to_string(),
+                kind: DataMsgKind::NET_ULDATA,
                 data: SendDataKind::NetUlData {
                     data_id: strings::random_id(&proc, DATA_ID_RAND_LEN),
-                    proc: time_str(proc),
+                    proc: *proc,
                     unit_code: match mgr.unit_code().len() {
                         0 => None,
-                        _ => Some(mgr.unit_code().to_string()),
+                        _ => Some(mgr.unit_code()),
                     },
-                    network_code: mgr.name().to_string(),
-                    network_addr: data.network_addr.clone(),
+                    network_code: mgr.name(),
+                    network_addr: data.network_addr.as_str(),
                     unit_id: match mgr.unit_id().len() {
                         0 => None,
-                        _ => Some(mgr.unit_id().to_string()),
+                        _ => Some(mgr.unit_id()),
                     },
                     device_id: match device {
                         None => None,
-                        Some(device) => Some(device.device_id.clone()),
+                        Some(device) => Some(device.device_id.as_str()),
                     },
                     profile: match device {
-                        None => "".to_string(),
-                        Some(device) => device.profile.clone(),
+                        None => "",
+                        Some(device) => device.profile.as_str(),
                     },
-                    time: data.time.clone(),
-                    data: data.data.clone(),
-                    extension: data.extension.clone(),
+                    time: data.time.as_str(),
+                    data: data.data.as_str(),
+                    extension: data.extension.as_ref(),
                 },
             };
             let payload = match serde_json::to_vec(&msg) {
@@ -1644,10 +1629,10 @@ impl MgrHandler {
 
         if let Some(sender) = self.data_sender.as_ref() {
             let msg = SendDataMsg {
-                kind: DataMsgKind::NET_DLDATA_RES.to_string(),
+                kind: DataMsgKind::NET_DLDATA_RES,
                 data: SendDataKind::NetDlDataResult {
-                    data_id: data.data_id.clone(),
-                    resp: time_str(proc),
+                    data_id: data.data_id.as_str(),
+                    resp: *proc,
                     status: data.status,
                 },
             };
@@ -1755,21 +1740,16 @@ impl EventHandler for MgrHandler {
         let mut sent_mgrs = vec![];
         let unit_code = match mgr.unit_code().len() {
             0 => None,
-            _ => Some(mgr.unit_code().to_string()),
+            _ => Some(mgr.unit_code()),
         };
 
         // Get device routes to pass data.
-        self.send_by_device_route(unit_code.clone(), &mut app_data, &mut sent_mgrs)
+        self.send_by_device_route(unit_code, &mut app_data, &mut sent_mgrs)
             .await?;
 
         // Get network routes to pass data.
-        self.send_by_network_route(
-            mgr.id().to_string(),
-            unit_code,
-            &mut app_data,
-            &mut sent_mgrs,
-        )
-        .await
+        self.send_by_network_route(mgr.id(), unit_code, &mut app_data, &mut sent_mgrs)
+            .await
     }
 
     // Do the following jobs:

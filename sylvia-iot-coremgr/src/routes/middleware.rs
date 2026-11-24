@@ -20,7 +20,7 @@ use serde_json::{Map, Value};
 use tower::{Layer, Service};
 
 use general_mq::{Queue, queue::GmqQueue};
-use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, strings};
+use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, strings, timestamp};
 
 use super::BODY_LIMIT;
 
@@ -72,39 +72,40 @@ struct GetTokenInfoDataInner {
     _scopes: Vec<String>,
 }
 
+/// The data is borrowed because it is only serialized.
 #[derive(Serialize)]
-struct SendDataMsg {
-    kind: String,
-    data: SendDataKind,
+struct SendDataMsg<'a> {
+    kind: &'static str,
+    data: SendDataKind<'a>,
 }
 
 #[derive(Serialize)]
 #[serde(untagged)]
-enum SendDataKind {
+enum SendDataKind<'a> {
     Operation {
         #[serde(rename = "dataId")]
         data_id: String,
-        #[serde(rename = "reqTime")]
-        req_time: String,
-        #[serde(rename = "resTime")]
-        res_time: String,
+        #[serde(rename = "reqTime", serialize_with = "timestamp::serialize")]
+        req_time: Timestamp,
+        #[serde(rename = "resTime", serialize_with = "timestamp::serialize")]
+        res_time: Timestamp,
         #[serde(rename = "latencyMs")]
         latency_ms: i64,
         status: isize,
         #[serde(rename = "sourceIp")]
-        source_ip: String,
-        method: String,
-        path: String,
+        source_ip: &'a str,
+        method: &'a str,
+        path: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
-        body: Option<Map<String, Value>>,
+        body: Option<&'a Map<String, Value>>,
         #[serde(rename = "userId")]
-        user_id: String,
+        user_id: &'a str,
         #[serde(rename = "clientId")]
-        client_id: String,
+        client_id: &'a str,
         #[serde(rename = "errCode", skip_serializing_if = "Option::is_none")]
-        err_code: Option<String>,
+        err_code: Option<&'a str>,
         #[serde(rename = "errMessage", skip_serializing_if = "Option::is_none")]
-        err_message: Option<String>,
+        err_message: Option<&'a str>,
     },
 }
 
@@ -193,8 +194,7 @@ where
                 }
                 Ok(body_bytes) => body_bytes,
             };
-            let log_body = match serde_json::from_slice::<Map<String, Value>>(&body_bytes.to_vec())
-            {
+            let log_body = match serde_json::from_slice::<Map<String, Value>>(&body_bytes) {
                 Err(_) => None,
                 Ok(mut body) => {
                     // Remove secret contents.
@@ -231,19 +231,19 @@ where
             };
             let res_time = Timestamp::now();
             let msg = SendDataMsg {
-                kind: DataMsgKind::OPERATION.to_string(),
+                kind: DataMsgKind::OPERATION,
                 data: SendDataKind::Operation {
                     data_id: strings::random_id(&req_time, DATA_ID_RAND_LEN),
-                    req_time: strings::time_str(&req_time),
-                    res_time: strings::time_str(&res_time),
+                    req_time,
+                    res_time,
                     latency_ms: res_time.as_millisecond() - req_time.as_millisecond(),
                     status: res.status().as_u16() as isize,
-                    source_ip,
-                    method,
-                    path,
-                    body: log_body,
-                    user_id: token_info.data.user_id,
-                    client_id: token_info.data.client_id,
+                    source_ip: source_ip.as_str(),
+                    method: method.as_str(),
+                    path: path.as_str(),
+                    body: log_body.as_ref(),
+                    user_id: token_info.data.user_id.as_str(),
+                    client_id: token_info.data.client_id.as_str(),
                     err_code,
                     err_message,
                 },

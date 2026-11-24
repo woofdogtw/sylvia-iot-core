@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cmp::Ordering,
     collections::HashMap,
     error::Error as StdError,
@@ -23,7 +24,7 @@ use general_mq::{
 
 use super::{
     Connection, DataMqStatus, MgrStatus, Options, get_connection, new_data_queues,
-    remove_connection,
+    remove_connection, serialize_hex,
 };
 
 /// Uplink data from broker to application.
@@ -125,13 +126,15 @@ struct MgrMqEventHandler {
     mgr: ApplicationMgr,
 }
 
+/// Uplink data from broker to application. Intermediate strings are borrowed from the payload.
 #[derive(Deserialize)]
-struct UlDataInner {
+struct UlDataInner<'a> {
     #[serde(rename = "dataId")]
     data_id: String,
-    time: String,
-    #[serde(rename = "pub")]
-    publish: String,
+    #[serde(borrow)]
+    time: Cow<'a, str>,
+    #[serde(borrow, rename = "pub")]
+    publish: Cow<'a, str>,
     #[serde(rename = "deviceId")]
     device_id: String,
     #[serde(rename = "networkId")]
@@ -142,23 +145,25 @@ struct UlDataInner {
     network_addr: String,
     #[serde(rename = "isPublic")]
     is_public: bool,
-    data: String,
+    #[serde(borrow)]
+    data: Cow<'a, str>,
     extension: Option<Map<String, Value>>,
 }
 
 #[derive(Clone, Serialize)]
 struct DlDataInner<'a> {
     #[serde(rename = "correlationId")]
-    correlation_id: &'a String,
+    correlation_id: &'a str,
     #[serde(rename = "deviceId", skip_serializing_if = "Option::is_none")]
-    device_id: Option<&'a String>,
+    device_id: Option<&'a str>,
     #[serde(rename = "networkCode", skip_serializing_if = "Option::is_none")]
-    network_code: Option<&'a String>,
+    network_code: Option<&'a str>,
     #[serde(rename = "networkAddr", skip_serializing_if = "Option::is_none")]
-    network_addr: Option<&'a String>,
-    data: String,
+    network_addr: Option<&'a str>,
+    #[serde(serialize_with = "serialize_hex")]
+    data: &'a [u8],
     #[serde(skip_serializing_if = "Option::is_none")]
-    extension: &'a Option<Map<String, Value>>,
+    extension: Option<&'a Map<String, Value>>,
 }
 
 const QUEUE_PREFIX: &'static str = "broker.application";
@@ -301,12 +306,12 @@ impl ApplicationMgr {
         }
 
         let payload = serde_json::to_vec(&DlDataInner {
-            correlation_id: &data.correlation_id,
-            device_id: data.device_id.as_ref(),
-            network_code: data.network_code.as_ref(),
-            network_addr: data.network_addr.as_ref(),
-            data: hex::encode(&data.data),
-            extension: &data.extension,
+            correlation_id: data.correlation_id.as_str(),
+            device_id: data.device_id.as_deref(),
+            network_code: data.network_code.as_deref(),
+            network_addr: data.network_addr.as_deref(),
+            data: data.data.as_slice(),
+            extension: data.extension.as_ref(),
         })?;
         let queue = { (*self.dldata.lock().unwrap()).clone() };
         queue.check_msg_size(payload.len())?;
@@ -365,7 +370,7 @@ impl MessageHandler for MgrMqEventHandler {
                 Ok(data) => {
                     let data_bytes = match data.data.len() {
                         0 => vec![],
-                        _ => match hex::decode(data.data.as_str()) {
+                        _ => match hex::decode(data.data.as_ref()) {
                             Err(_) => {
                                 let _ = msg.ack().await;
                                 return;

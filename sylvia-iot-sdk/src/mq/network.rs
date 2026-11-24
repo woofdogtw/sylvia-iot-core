@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     cmp::Ordering,
     collections::HashMap,
     error::Error as StdError,
@@ -21,11 +22,11 @@ use general_mq::{
     },
 };
 
-use crate::util::strings;
+use crate::util::timestamp;
 
 use super::{
     Connection, DataMqStatus, MgrStatus, Options, get_connection, new_data_queues,
-    remove_connection,
+    remove_connection, serialize_hex,
 };
 
 /// Uplink data from network to broker.
@@ -173,26 +174,29 @@ struct MgrMqEventHandler {
 
 #[derive(Serialize)]
 struct UlDataInner<'a> {
-    time: String,
+    #[serde(serialize_with = "timestamp::serialize")]
+    time: Timestamp,
     #[serde(rename = "networkAddr")]
-    network_addr: &'a String,
-    data: String,
+    network_addr: &'a str,
+    #[serde(serialize_with = "serialize_hex")]
+    data: &'a [u8],
     #[serde(skip_serializing_if = "Option::is_none")]
-    extension: &'a Option<Map<String, Value>>,
+    extension: Option<&'a Map<String, Value>>,
 }
 
-/// Downlink data from broker to network.
+/// Downlink data from broker to network. Intermediate strings are borrowed from the payload.
 #[derive(Deserialize)]
-struct DlDataInner {
+struct DlDataInner<'a> {
     #[serde(rename = "dataId")]
     data_id: String,
-    #[serde(rename = "pub")]
-    publish: String,
+    #[serde(borrow, rename = "pub")]
+    publish: Cow<'a, str>,
     #[serde(rename = "expiresIn")]
     expires_in: i64,
     #[serde(rename = "networkAddr")]
     network_addr: String,
-    data: String,
+    #[serde(borrow)]
+    data: Cow<'a, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     extension: Option<Map<String, Value>>,
 }
@@ -318,10 +322,10 @@ impl NetworkMgr {
         }
 
         let msg_data = UlDataInner {
-            time: strings::time_str(&data.time),
-            network_addr: &data.network_addr,
-            data: hex::encode(&data.data),
-            extension: &data.extension,
+            time: data.time,
+            network_addr: data.network_addr.as_str(),
+            data: data.data.as_slice(),
+            extension: data.extension.as_ref(),
         };
         let payload = serde_json::to_vec(&msg_data)?;
         let queue = { (*self.uldata.lock().unwrap()).clone() };
@@ -402,7 +406,7 @@ impl MessageHandler for MgrMqEventHandler {
                 Ok(data) => {
                     let data_bytes = match data.data.len() {
                         0 => vec![],
-                        _ => match hex::decode(data.data.as_str()) {
+                        _ => match hex::decode(data.data.as_ref()) {
                             Err(_) => {
                                 let _ = msg.ack().await;
                                 return;

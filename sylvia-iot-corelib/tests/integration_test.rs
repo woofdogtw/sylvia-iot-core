@@ -59,6 +59,7 @@ pub fn integration_test() -> LabResult {
         context.describe("timestamp", |context| {
             context.it("now_ms", timestamp::now_ms);
             context.it("from_millis", timestamp::from_millis);
+            context.it("serialize", timestamp::serialize);
         });
 
         context.describe("version", |context| {

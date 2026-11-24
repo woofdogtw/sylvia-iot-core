@@ -31,6 +31,7 @@ use sylvia_iot_corelib::{
     http::{Json, Path, Query},
     role::Role,
     strings::{self, time_str},
+    timestamp,
 };
 
 use super::{
@@ -98,53 +99,55 @@ enum SendCtrlMsg {
     },
 }
 
-/// Data channel.
+/// Data channel. The data is borrowed because it is only serialized.
 #[derive(Serialize)]
-struct SendDataMsg {
-    kind: String,
-    data: SendDataKind,
+struct SendDataMsg<'a> {
+    kind: &'static str,
+    data: SendDataKind<'a>,
 }
 
 #[derive(Serialize)]
 #[serde(untagged)]
-enum SendDataKind {
+enum SendDataKind<'a> {
     AppDlData {
         #[serde(rename = "dataId")]
-        data_id: String,
-        proc: String,
+        data_id: &'a str,
+        #[serde(serialize_with = "timestamp::serialize")]
+        proc: Timestamp,
         status: i32,
         #[serde(rename = "unitId")]
-        unit_id: String,
+        unit_id: &'a str,
         #[serde(rename = "deviceId", skip_serializing_if = "Option::is_none")]
-        device_id: Option<String>,
+        device_id: Option<&'a str>,
         #[serde(rename = "networkCode", skip_serializing_if = "Option::is_none")]
-        network_code: Option<String>,
+        network_code: Option<&'a str>,
         #[serde(rename = "networkAddr", skip_serializing_if = "Option::is_none")]
-        network_addr: Option<String>,
-        profile: String,
-        data: String,
+        network_addr: Option<&'a str>,
+        profile: &'a str,
+        data: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
-        extension: Option<Map<String, Value>>,
+        extension: Option<&'a Map<String, Value>>,
     },
     NetDlData {
         #[serde(rename = "dataId")]
-        data_id: String,
-        proc: String,
+        data_id: &'a str,
+        #[serde(serialize_with = "timestamp::serialize")]
+        proc: Timestamp,
         #[serde(rename = "pub")]
-        publish: String,
+        publish: &'a str,
         status: i32,
         #[serde(rename = "unitId")]
-        unit_id: String,
+        unit_id: &'a str,
         #[serde(rename = "deviceId")]
-        device_id: String,
+        device_id: &'a str,
         #[serde(rename = "networkCode")]
-        network_code: String,
+        network_code: &'a str,
         #[serde(rename = "networkAddr")]
-        network_addr: String,
-        profile: String,
-        data: String,
+        network_addr: &'a str,
+        profile: &'a str,
+        data: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
-        extension: Option<Map<String, Value>>,
+        extension: Option<&'a Map<String, Value>>,
     },
 }
 
@@ -1309,18 +1312,18 @@ impl MgrHandler {
 
         if let Some(sender) = self.data_sender.as_ref() {
             let msg = SendDataMsg {
-                kind: DataMsgKind::APP_DLDATA.to_string(),
+                kind: DataMsgKind::APP_DLDATA,
                 data: SendDataKind::AppDlData {
-                    data_id: data_id.to_string(),
-                    proc: time_str(proc),
+                    data_id,
+                    proc: *proc,
                     status: DEF_DLDATA_STATUS,
-                    unit_id: unit_id.to_string(),
-                    device_id: data.device_id.clone(),
-                    network_code: data.network_code.clone(),
-                    network_addr: data.network_addr.clone(),
-                    profile: profile.to_string(),
-                    data: data.data.clone(),
-                    extension: data.extension.clone(),
+                    unit_id,
+                    device_id: data.device_id.as_deref(),
+                    network_code: data.network_code.as_deref(),
+                    network_addr: data.network_addr.as_deref(),
+                    profile,
+                    data: data.data.as_str(),
+                    extension: data.extension.as_ref(),
                 },
             };
             let payload = match serde_json::to_vec(&msg) {
@@ -1350,19 +1353,19 @@ impl MgrHandler {
 
         if let Some(sender) = self.data_sender.as_ref() {
             let msg = SendDataMsg {
-                kind: DataMsgKind::NET_DLDATA.to_string(),
+                kind: DataMsgKind::NET_DLDATA,
                 data: SendDataKind::NetDlData {
-                    data_id: dldata_buff.data_id.clone(),
-                    proc: time_str(proc),
-                    publish: net_data.publish.clone(),
+                    data_id: dldata_buff.data_id.as_str(),
+                    proc: *proc,
+                    publish: net_data.publish.as_str(),
                     status: DEF_DLDATA_STATUS,
-                    unit_id: dldata_buff.unit_id.clone(),
-                    device_id: dldata_buff.device_id.clone(),
-                    network_code: netmgr_code.to_string(),
-                    network_addr: dldata_buff.network_addr.clone(),
-                    profile: profile.to_string(),
-                    data: net_data.data.clone(),
-                    extension: net_data.extension.clone(),
+                    unit_id: dldata_buff.unit_id.as_str(),
+                    device_id: dldata_buff.device_id.as_str(),
+                    network_code: netmgr_code,
+                    network_addr: dldata_buff.network_addr.as_str(),
+                    profile,
+                    data: net_data.data.as_str(),
+                    extension: net_data.extension.as_ref(),
                 },
             };
             let payload = match serde_json::to_vec(&msg) {

@@ -1,5 +1,6 @@
 use jiff::Timestamp;
 use laboratory::{SpecContext, expect};
+use serde::Serialize;
 
 use sylvia_iot_corelib::{strings, timestamp};
 
@@ -20,4 +21,29 @@ pub fn from_millis(_context: &mut SpecContext<TestState>) -> Result<(), String> 
         .to_equal("2021-08-20T14:19:55.228Z".to_string())?;
     expect(timestamp::from_millis(i64::MAX)).to_equal(Timestamp::MAX)?;
     expect(timestamp::from_millis(i64::MIN)).to_equal(Timestamp::MIN)
+}
+
+/// Test [`timestamp::serialize`].
+pub fn serialize(_context: &mut SpecContext<TestState>) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Data {
+        #[serde(serialize_with = "timestamp::serialize")]
+        time: Timestamp,
+    }
+
+    let data = Data {
+        time: Timestamp::from_millisecond(1629469195228).unwrap(),
+    };
+    let json = serde_json::to_string(&data).map_err(|e| e.to_string())?;
+    expect(json).to_equal("{\"time\":\"2021-08-20T14:19:55.228Z\"}".to_string())?;
+
+    // Nanoseconds are truncated, the same as `strings::time_str()`.
+    let data = Data {
+        time: Timestamp::new(1629469195, 228_999_999).unwrap(),
+    };
+    let json = serde_json::to_string(&data).map_err(|e| e.to_string())?;
+    expect(json).to_equal(format!(
+        "{{\"time\":\"{}\"}}",
+        strings::time_str(&data.time)
+    ))
 }

@@ -1,5 +1,10 @@
 //! MongoDB model implementation.
 
+use jiff::Timestamp;
+use mongodb::bson::DateTime;
+
+use sylvia_iot_corelib::timestamp;
+
 pub mod access_token;
 pub mod authorization_code;
 pub mod client;
@@ -7,11 +12,6 @@ pub mod conn;
 pub mod login_session;
 pub mod refresh_token;
 pub mod user;
-
-use jiff::Timestamp;
-use mongodb::bson::DateTime;
-
-use sylvia_iot_corelib::timestamp;
 
 /// To convert the time to the BSON date time. bson only supports jiff 0.2, so convert with
 /// milliseconds.
