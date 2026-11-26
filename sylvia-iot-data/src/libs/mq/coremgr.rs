@@ -9,6 +9,7 @@ use std::{
 use async_trait::async_trait;
 use jiff::Timestamp;
 use log::{error, info, warn};
+use rustls::ClientConfig;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio::time;
@@ -65,10 +66,18 @@ const QUEUE_NAME: &'static str = "coremgr.data";
 pub fn new(
     model: Arc<dyn Model>,
     mq_conns: &mut HashMap<String, Connection>,
+    tls_config: Option<Arc<ClientConfig>>,
     config: &DataMqConfig,
 ) -> Result<Queue, Box<dyn StdError>> {
     let handler = Arc::new(DataHandler { model });
-    match new_data_queue(mq_conns, config, QUEUE_NAME, handler.clone(), handler) {
+    match new_data_queue(
+        mq_conns,
+        tls_config,
+        config,
+        QUEUE_NAME,
+        handler.clone(),
+        handler,
+    ) {
         Err(e) => Err(Box::new(IoError::new(ErrorKind::Other, e))),
         Ok(q) => Ok(q),
     }

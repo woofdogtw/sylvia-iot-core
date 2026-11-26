@@ -35,21 +35,29 @@ Here are the complete table explanations:
 
 ## Common Settings
 
-| JSON5             | CLI Parameters    | Environment Variables | Default   | Description |
-| -                 | -                 | -                     | -         | - |
-| log.level         | log.level         | LOG_LEVEL             | info      | Log level. Refer to example |
-| log.style         | log.style         | LOG_STYLE             | json      | Log style. Refer to example |
-| server.httpPort   | log.httpport      | SERVER_HTTP_PORT      | 1080      | HTTP listening port |
-| server.httpsPort  | log.httpsport     | SERVER_HTTPS_PORT     | 1443      | HTTPS listening port |
-| server.cacertFile | log.cacertfile    | SERVER_CACERT_FILE    |           | HTTPS root certificate file location |
-| server.certFile   | log.certfile      | SERVER_CERT_FILE      |           | HTTPS certificate file location |
-| server.keyFile    | log.keyfile       | SERVER_KEY_FILE       |           | HTTPS private key file location |
-| server.staticPath | log.static        | SERVER_STATIC_PATH    |           | Static files directory location |
+| JSON5                 | CLI Parameters        | Environment Variables  | Default | Description |
+| -                     | -                     | -                      | -       | - |
+| log.level             | log.level             | LOG_LEVEL              | info    | Log level. Refer to example |
+| log.style             | log.style             | LOG_STYLE              | json    | Log style. Refer to example |
+| server.httpPort       | log.httpport          | SERVER_HTTP_PORT       | 1080    | HTTP listening port |
+| server.httpsPort      | log.httpsport         | SERVER_HTTPS_PORT      | 1443    | HTTPS listening port |
+| server.cacertFile     | log.cacertfile        | SERVER_CACERT_FILE     |         | HTTPS root certificate file location |
+| server.certFile       | log.certfile          | SERVER_CERT_FILE       |         | HTTPS certificate file location |
+| server.keyFile        | log.keyfile           | SERVER_KEY_FILE        |         | HTTPS private key file location |
+| server.staticPath     | log.static            | SERVER_STATIC_PATH     |         | Static files directory location |
+| client.connectTimeout | client.connecttimeout | CLIENT_CONNECT_TIMEOUT | 10000   | Connection timeout (milliseconds) of HTTP and message queue clients |
+| client.readTimeout    | client.readtimeout    | CLIENT_READ_TIMEOUT    | 30000   | Idle timeout (milliseconds) between two reads of HTTP clients |
+| client.cacertFile     | client.cacertfile     | CLIENT_CACERT_FILE     |         | CA certificate file location trusted by HTTP and message queue clients |
+| client.insecure       | client.insecure       | CLIENT_INSECURE        | false   | Skip server certificate verification of HTTP and message queue clients |
 
 ### Detailed Explanation
 
 - Root certificate is not currently used.
 - Both certificate and private key must be used simultaneously to enable HTTPS service.
+- `client` applies to the HTTP clients (such as calling auth and broker APIs) and the message queue connections (`amqps` and `mqtts`) of all services.
+    - `client.cacertFile` is a PEM file. The certificates are trusted in addition to the system CA certificates. Use this for self-signed certificates.
+    - `client.insecure` skips all server certificate verification. **Use this for development and testing only**.
+    - Without `client.cacertFile` and `client.insecure`, the clients use their default certificate verification.
 
 ## API Scopes
 
@@ -223,9 +231,13 @@ provided in the **Authentication Service** section for more details.
 | coremgr.mq.rabbitmq.ttl               | coremgr.mq.rabbitmq.ttl               | COREMGR_MQ_RABBITMQ_TTL               |                               | RabbitMQ default message TTL (seconds) |
 | coremgr.mq.rabbitmq.length            | coremgr.mq.rabbitmq.length            | COREMGR_MQ_RABBITMQ_LENGTH            |                               | RabbitMQ default maximum number of messages in queues |
 | coremgr.mq.rabbitmq.hosts             | coremgr.mq.rabbitmq.hosts             | COREMGR_MQ_RABBITMQ_HOSTS             |                               | RabbitMQ hosts that units can use |
+| coremgr.mq.rabbitmq.apiScheme         | coremgr.mq.rabbitmq.apischeme         | COREMGR_MQ_RABBITMQ_APISCHEME         | http                          | RabbitMQ management API scheme (`http` or `https`) |
+| coremgr.mq.rabbitmq.apiPort           | coremgr.mq.rabbitmq.apiport           | COREMGR_MQ_RABBITMQ_APIPORT           | 15672                         | RabbitMQ management API port |
 | coremgr.mq.emqx.apiKey                | coremgr.mq.emqx.apikey                | COREMGR_MQ_EMQX_APIKEY                |                               | EMQX management API key |
 | coremgr.mq.emqx.apiSecret             | coremgr.mq.emqx.apisecret             | COREMGR_MQ_EMQX_APISECRET             |                               | EMQX management API secret |
 | coremgr.mq.emqx.hosts                 | coremgr.mq.emqx.hosts                 | COREMGR_MQ_EMQX_HOSTS                 |                               | EMQX hosts that units can use |
+| coremgr.mq.emqx.apiScheme             | coremgr.mq.emqx.apischeme             | COREMGR_MQ_EMQX_APISCHEME             | http                          | EMQX management API scheme (`http` or `https`) |
+| coremgr.mq.emqx.apiPort               | coremgr.mq.emqx.apiport               | COREMGR_MQ_EMQX_APIPORT               | 18083                         | EMQX management API port |
 | coremgr.mq.rumqttd.mqttPort           | coremgr.mq.rumqttd.mqtt-port          | COREMGR_MQ_RUMQTTD_MQTT_PORT          | 1883                          | rumqttd MQTT port |
 | coremgr.mq.rumqttd.mqttsPort          | coremgr.mq.rumqttd.mqtts-port         | COREMGR_MQ_RUMQTTD_MQTTS_PORT         | 8883                          | rumqttd MQTTS port |
 | coremgr.mq.rumqttd.consolePort        | coremgr.mq.rumqttd.console-port       | COREMGR_MQ_RUMQTTD_CONSOLE_PORT       | 18083                         | rumqttd management API port |

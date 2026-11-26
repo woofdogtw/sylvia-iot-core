@@ -14,10 +14,12 @@ use amqprs::{
 };
 use async_trait::async_trait;
 use lapin::uri::{AMQPScheme, AMQPUri};
+use rustls::ClientConfig;
 use tokio::{
     task::{self, JoinHandle},
     time,
 };
+use tokio_rustls::TlsConnector;
 use url::{Host, Url};
 
 use crate::{
@@ -42,6 +44,7 @@ pub struct AmqpConnection {
 }
 
 /// The connection options.
+#[non_exhaustive]
 pub struct AmqpConnectionOptions {
     /// Connection URI. Use `amqp|amqps://username:password@host:port/vhost` format.
     ///
@@ -55,6 +58,8 @@ pub struct AmqpConnectionOptions {
     ///
     /// Default or zero value is `1000`.
     pub reconnect_millis: u64,
+    /// TLS configuration for `amqps`. Use `None` for the default configuration.
+    pub tls_config: Option<Arc<ClientConfig>>,
 }
 
 /// The validated options for management.
@@ -101,9 +106,12 @@ impl AmqpConnection {
             ))
             .virtual_host(&uri.vhost);
         if uri.scheme == AMQPScheme::AMQPS {
-            let adaptor = match TlsAdaptor::without_client_auth(None, tls_domain) {
-                Err(e) => return Err(e.to_string()),
-                Ok(adaptor) => adaptor,
+            let adaptor = match opts.tls_config {
+                None => match TlsAdaptor::without_client_auth(None, tls_domain) {
+                    Err(e) => return Err(e.to_string()),
+                    Ok(adaptor) => adaptor,
+                },
+                Some(config) => TlsAdaptor::new(TlsConnector::from(config), tls_domain),
             };
             args.tls_adaptor(adaptor);
         }
@@ -197,12 +205,41 @@ impl GmqConnection for AmqpConnection {
     }
 }
 
+impl AmqpConnectionOptions {
+    /// Create options with the connection URI.
+    pub fn new(uri: impl Into<String>) -> Self {
+        AmqpConnectionOptions {
+            uri: uri.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Set the connection timeout in milliseconds.
+    pub fn connect_timeout_millis(mut self, value: u64) -> Self {
+        self.connect_timeout_millis = value;
+        self
+    }
+
+    /// Set the time in milliseconds from disconnection to reconnection.
+    pub fn reconnect_millis(mut self, value: u64) -> Self {
+        self.reconnect_millis = value;
+        self
+    }
+
+    /// Set the TLS configuration.
+    pub fn tls_config(mut self, value: Option<Arc<ClientConfig>>) -> Self {
+        self.tls_config = value;
+        self
+    }
+}
+
 impl Default for AmqpConnectionOptions {
     fn default() -> Self {
         AmqpConnectionOptions {
             uri: "amqp://localhost".to_string(),
             connect_timeout_millis: DEF_CONN_TIMEOUT_MS,
             reconnect_millis: DEF_RECONN_TIME_MS,
+            tls_config: None,
         }
     }
 }

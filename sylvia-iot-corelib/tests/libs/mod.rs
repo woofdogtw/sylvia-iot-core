@@ -1,5 +1,6 @@
 use std::{env, ffi::OsStr};
 
+pub mod client_config;
 pub mod err;
 pub mod http;
 pub mod logger;

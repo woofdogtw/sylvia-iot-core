@@ -7,6 +7,7 @@ use general_mq::{connection::GmqConnection, queue::GmqQueue};
 
 mod amqp;
 mod mqtt;
+mod tls;
 
 pub struct TestState {
     pub runtime: Runtime,

@@ -28,7 +28,7 @@ pub struct MqttQueue {
     /// The topic of the queue.
     topic: Arc<str>,
     /// The associated [`crate::MqttConnection`].
-    conn: Arc<Mutex<MqttConnection>>,
+    conn: Arc<MqttConnection>,
     /// Maximum packet size in bytes of the associated connection.
     max_packet_size: usize,
     /// Queue status.
@@ -43,6 +43,7 @@ pub struct MqttQueue {
 
 /// The queue options.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct MqttQueueOptions {
     /// The queue name that is used to map a MQTT topic.
     ///
@@ -94,7 +95,7 @@ impl MqttQueue {
         Ok(MqttQueue {
             opts: Arc::new(opts),
             topic: Arc::from(topic),
-            conn: Arc::new(Mutex::new(conn.clone())),
+            conn: Arc::new(conn.clone()),
             max_packet_size: conn.opts.max_packet_size,
             status: Arc::new(Mutex::new(Status::Closed)),
             handler: Arc::new(Mutex::new(None)),
@@ -115,7 +116,7 @@ impl MqttQueue {
 
     /// To get the associated connection status.
     fn conn_status(&self) -> ConnStatus {
-        self.conn.lock().unwrap().status()
+        self.conn.status()
     }
 
     /// To get the event handler.
@@ -204,12 +205,8 @@ impl GmqQueue for MqttQueue {
             *self.status.lock().unwrap() = Status::Closing;
         }
 
-        let raw_conn;
-        {
-            let mut conn = self.conn.lock().unwrap();
-            conn.remove_packet_handler(self.opts.name.as_str());
-            raw_conn = conn.get_raw_connection();
-        }
+        self.conn.remove_packet_handler(self.opts.name.as_str());
+        let raw_conn = self.conn.get_raw_connection();
 
         let mut result: Result<(), RumqttError> = Ok(());
         if let Some(raw_conn) = raw_conn {
@@ -241,11 +238,9 @@ impl GmqQueue for MqttQueue {
             return Err(Box::new(Error::NotConnected));
         }
 
-        let raw_conn = {
-            match self.conn.lock().unwrap().get_raw_connection() {
-                None => return Err(Box::new(Error::NotConnected)),
-                Some(raw_conn) => raw_conn,
-            }
+        let raw_conn = match self.conn.get_raw_connection() {
+            None => return Err(Box::new(Error::NotConnected)),
+            Some(raw_conn) => raw_conn,
         };
 
         raw_conn
@@ -265,6 +260,46 @@ impl PacketHandler for MqttQueue {
                     .await;
             });
         }
+    }
+}
+
+impl MqttQueueOptions {
+    /// Create options with the queue name.
+    pub fn new(name: impl Into<String>) -> Self {
+        MqttQueueOptions {
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Set `true` for the receiver and `false` for the sender.
+    pub fn is_recv(mut self, value: bool) -> Self {
+        self.is_recv = value;
+        self
+    }
+
+    /// Set the reliable flag.
+    pub fn reliable(mut self, value: bool) -> Self {
+        self.reliable = value;
+        self
+    }
+
+    /// Set `true` for broadcast and `false` for unicast.
+    pub fn broadcast(mut self, value: bool) -> Self {
+        self.broadcast = value;
+        self
+    }
+
+    /// Set the time in milliseconds from disconnection to reconnection.
+    pub fn reconnect_millis(mut self, value: u64) -> Self {
+        self.reconnect_millis = value;
+        self
+    }
+
+    /// Set the shared queue prefix.
+    pub fn shared_prefix(mut self, value: Option<String>) -> Self {
+        self.shared_prefix = value;
+        self
     }
 }
 
@@ -317,18 +352,12 @@ fn create_event_loop(queue: &MqttQueue) -> JoinHandle<()> {
                     }
 
                     if this.opts.is_recv {
-                        let raw_conn;
-                        {
-                            let mut conn = this.conn.lock().unwrap();
-                            conn.add_packet_handler(this.opts.name.as_str(), this.clone());
-                            raw_conn = conn.get_raw_connection();
-                        }
+                        this.conn
+                            .add_packet_handler(this.opts.name.as_str(), this.clone());
+                        let raw_conn = this.conn.get_raw_connection();
                         if let Some(raw_conn) = raw_conn {
                             if let Err(e) = raw_conn.subscribe(this.topic(), this.qos()).await {
-                                {
-                                    let mut conn = this.conn.lock().unwrap();
-                                    conn.remove_packet_handler(this.opts.name.as_str());
-                                }
+                                this.conn.remove_packet_handler(this.opts.name.as_str());
                                 this.on_error(Box::new(e));
                                 time::sleep(Duration::from_millis(this.opts.reconnect_millis))
                                     .await;

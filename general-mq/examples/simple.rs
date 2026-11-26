@@ -139,15 +139,12 @@ async fn test_amqp() {
     conn.add_handler(Arc::new(TestConnHandler {}));
     conn.add_handler(Arc::new(TestConnHandler {}));
 
-    let opts = AmqpQueueOptions {
-        name: "test".to_string(),
-        is_recv: false,
-        reliable: TEST_RELIABLE,
-        broadcast: TEST_BROADCAST,
-        reconnect_millis: 1000,
-        prefetch: 10,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("test".to_string())
+        .is_recv(false)
+        .reliable(TEST_RELIABLE)
+        .broadcast(TEST_BROADCAST)
+        .reconnect_millis(1000)
+        .prefetch(10);
     let mut send_queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => {
             println!("new AmqpQueue error: {}", e);
@@ -163,15 +160,12 @@ async fn test_amqp() {
         return;
     }
 
-    let opts = AmqpQueueOptions {
-        name: "test".to_string(),
-        is_recv: true,
-        reliable: TEST_RELIABLE,
-        broadcast: TEST_BROADCAST,
-        reconnect_millis: 1000,
-        prefetch: 10,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("test".to_string())
+        .is_recv(true)
+        .reliable(TEST_RELIABLE)
+        .broadcast(TEST_BROADCAST)
+        .reconnect_millis(1000)
+        .prefetch(10);
     let mut recv_queue1 = match AmqpQueue::new(opts.clone(), &conn) {
         Err(e) => {
             println!("new AmqpQueue error: {}", e);
@@ -249,15 +243,12 @@ async fn test_mqtt() {
     };
     conn2.add_handler(Arc::new(TestConnHandler {}));
 
-    let opts = MqttQueueOptions {
-        name: "test".to_string(),
-        is_recv: false,
-        reliable: TEST_RELIABLE,
-        broadcast: TEST_BROADCAST,
-        reconnect_millis: 1000,
-        shared_prefix: Some("$share/general-mq/".to_string()),
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("test".to_string())
+        .is_recv(false)
+        .reliable(TEST_RELIABLE)
+        .broadcast(TEST_BROADCAST)
+        .reconnect_millis(1000)
+        .shared_prefix(Some("$share/general-mq/".to_string()));
     let mut send_queue = match MqttQueue::new(opts, &conn) {
         Err(e) => {
             println!("new MqttQueue error: {}", e);
@@ -273,15 +264,12 @@ async fn test_mqtt() {
         return;
     }
 
-    let opts = MqttQueueOptions {
-        name: "test".to_string(),
-        is_recv: true,
-        reliable: TEST_RELIABLE,
-        broadcast: TEST_BROADCAST,
-        reconnect_millis: 1000,
-        shared_prefix: Some("$share/general-mq/".to_string()),
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("test".to_string())
+        .is_recv(true)
+        .reliable(TEST_RELIABLE)
+        .broadcast(TEST_BROADCAST)
+        .reconnect_millis(1000)
+        .shared_prefix(Some("$share/general-mq/".to_string()));
     let mut recv_queue1 = match MqttQueue::new(opts.clone(), &conn) {
         Err(e) => {
             println!("new MqttQueue error: {}", e);

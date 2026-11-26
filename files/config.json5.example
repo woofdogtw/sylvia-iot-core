@@ -11,6 +11,12 @@
         "keyFile": "/home/user/rust/conf/certs/sylvia-iot.key",
         "staticPath": "/home/user/rust/static",
     },
+    "client": {
+        "connectTimeout": 10000,    // milliseconds
+        "readTimeout": 30000,       // milliseconds
+        //"cacertFile": "/home/user/rust/conf/certs/ca.crt",    // trusted in addition to the system CA
+        "insecure": false,          // skip server certificate verification for development and testing only
+    },
     "auth": {
         "db": {
             "engine": "sqlite",                     // mongodb, [sqlite]
@@ -146,6 +152,8 @@
                 "password": "guest",
                 "ttl": 3600,
                 "length": 10000,
+                "apiScheme": "http",                // management API scheme: [http], https
+                "apiPort": 15672,                   // management API port
             },
             "emqx": {
                 "hosts": [                          // available message broker hosts. empty means unlimited.
@@ -153,6 +161,8 @@
                 ],
                 "apiKey": "key",
                 "apiSecret": "secret",
+                "apiScheme": "http",                // management API scheme: [http], https
+                "apiPort": 18083,                   // management API port
             },
             "rumqttd": {
                 "mqttPort": 1883,

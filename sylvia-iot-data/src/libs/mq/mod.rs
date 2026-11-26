@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use rustls::ClientConfig;
 use url::Url;
 
 use general_mq::{
@@ -30,6 +31,7 @@ const DEF_PREFETCH: u16 = 100;
 /// To create a reliable unicast queue to receive data messages.
 fn new_data_queue(
     conn_pool: &mut HashMap<String, Connection>,
+    tls_config: Option<Arc<ClientConfig>>,
     config: &DataMqConfig,
     queue_name: &str,
     handler: Arc<dyn EventHandler>,
@@ -42,21 +44,18 @@ fn new_data_queue(
             Ok(uri) => uri,
         },
     };
-    let conn = get_connection(conn_pool, &host_uri)?;
+    let conn = get_connection(conn_pool, &host_uri, tls_config)?;
     let mut queue = match conn {
         Connection::Amqp(conn, counter) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: queue_name.to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    prefetch: match config.prefetch {
+                AmqpQueueOptions::new(queue_name.to_string())
+                    .is_recv(true)
+                    .reliable(true)
+                    .broadcast(false)
+                    .prefetch(match config.prefetch {
                         None => DEF_PREFETCH,
                         Some(prefetch) => prefetch,
-                    },
-                    ..Default::default()
-                },
+                    }),
                 &conn,
             );
             {
@@ -66,14 +65,11 @@ fn new_data_queue(
         }
         Connection::Mqtt(conn, counter) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: queue_name.to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: config.shared_prefix.clone(),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(queue_name.to_string())
+                    .is_recv(true)
+                    .reliable(true)
+                    .broadcast(false)
+                    .shared_prefix(config.shared_prefix.clone()),
                 &conn,
             );
             {
@@ -95,6 +91,7 @@ fn new_data_queue(
 fn get_connection(
     conn_pool: &mut HashMap<String, Connection>,
     host_uri: &Url,
+    tls_config: Option<Arc<ClientConfig>>,
 ) -> Result<Connection, String> {
     let uri = host_uri.to_string();
     if let Some(conn) = conn_pool.get(&uri) {
@@ -103,10 +100,7 @@ fn get_connection(
 
     match host_uri.scheme() {
         "amqp" | "amqps" => {
-            let opts = AmqpConnectionOptions {
-                uri: host_uri.to_string(),
-                ..Default::default()
-            };
+            let opts = AmqpConnectionOptions::new(host_uri.to_string()).tls_config(tls_config);
             let mut conn = AmqpConnection::new(opts)?;
             let _ = conn.connect();
             let conn = Connection::Amqp(conn, Arc::new(Mutex::new(0)));
@@ -114,10 +108,7 @@ fn get_connection(
             Ok(conn)
         }
         "mqtt" | "mqtts" => {
-            let opts = MqttConnectionOptions {
-                uri: host_uri.to_string(),
-                ..Default::default()
-            };
+            let opts = MqttConnectionOptions::new(host_uri.to_string()).tls_config(tls_config);
             let mut conn = MqttConnection::new(opts)?;
             let _ = conn.connect();
             let conn = Connection::Mqtt(conn, Arc::new(Mutex::new(0)));

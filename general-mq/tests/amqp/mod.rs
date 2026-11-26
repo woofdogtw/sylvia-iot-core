@@ -30,6 +30,7 @@ pub fn suite() -> Suite<TestState> {
             context.it("connect() with timeout", connection::connect_timeout);
             context.it("connect() with reconnect", connection::connect_reconnect);
             context.it("connect() with IPv6", connection::connect_ipv6);
+            context.it("connect() with TLS", connection::connect_tls);
 
             context.it("remove_handler()", connection::remove_handler);
 

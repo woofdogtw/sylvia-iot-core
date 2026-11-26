@@ -2,9 +2,10 @@ use std::{collections::HashMap, error::Error as StdError, sync::Arc};
 
 use axum::Router;
 use reqwest;
+use rustls::ClientConfig;
 
 use general_mq::Queue;
-use sylvia_iot_corelib::constants::DbEngine;
+use sylvia_iot_corelib::{client_config, constants::DbEngine};
 
 use crate::{
     libs::{
@@ -57,8 +58,12 @@ impl ErrReq {
 pub async fn new_state(
     scope_path: &'static str,
     conf: &Config,
+    client_conf: &client_config::Config,
 ) -> Result<State, Box<dyn StdError>> {
     let conf = config::apply_default(conf);
+    let client_conf = client_config::apply_default(client_conf);
+    let tls_config = client_config::tls_config(&client_conf)?;
+    let client = client_config::http_client(&client_conf, tls_config.as_deref())?;
     let db_opts = match conf.db.as_ref().unwrap().engine.as_ref().unwrap().as_str() {
         DbEngine::MONGODB => {
             let conf = conf.db.as_ref().unwrap().mongodb.as_ref().unwrap();
@@ -80,13 +85,13 @@ pub async fn new_state(
     let broker_base = conf.broker.as_ref().unwrap().clone();
     let mut mq_conns = HashMap::new();
     let ch_conf = conf.mq_channels.as_ref().unwrap();
-    let data_receivers = new_data_receivers(&model, &mut mq_conns, ch_conf)?;
+    let data_receivers = new_data_receivers(&model, &mut mq_conns, tls_config, ch_conf)?;
     let state = State {
         scope_path,
         model,
         auth_base,
         broker_base,
-        client: reqwest::Client::new(),
+        client,
         mq_conns,
         data_receivers,
     };
@@ -124,16 +129,17 @@ pub fn new_service(state: &State) -> Router {
 pub fn new_data_receivers(
     model: &Arc<dyn Model>,
     mq_conns: &mut HashMap<String, Connection>,
+    tls_config: Option<Arc<ClientConfig>>,
     ch_conf: &config::MqChannels,
 ) -> Result<HashMap<String, Queue>, Box<dyn StdError>> {
     let mut data_receivers = HashMap::<String, Queue>::new();
 
     let conf = ch_conf.broker.as_ref().unwrap();
-    let q = mq::broker::new(model.clone(), mq_conns, &conf)?;
+    let q = mq::broker::new(model.clone(), mq_conns, tls_config.clone(), &conf)?;
     data_receivers.insert("broker.data".to_string(), q);
 
     let conf = ch_conf.coremgr.as_ref().unwrap();
-    let q = mq::coremgr::new(model.clone(), mq_conns, &conf)?;
+    let q = mq::coremgr::new(model.clone(), mq_conns, tls_config, &conf)?;
     data_receivers.insert("coremgr.data".to_string(), q);
 
     Ok(data_receivers)

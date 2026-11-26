@@ -138,10 +138,14 @@ pub fn new_state() -> TestState {
         password: crate::TEST_RABBITMQ_PASS.to_string(),
         ttl: Some(1000),
         length: Some(10),
+        api_scheme: "http".to_string(),
+        api_port: 15672,
     };
     let emqx_opts = EmqxOpts {
         api_key,
         api_secret,
+        api_scheme: "http".to_string(),
+        api_port: 18083,
     };
     let rumqttd_opts = RumqttdOpts {
         mqtt_port: Some(crate::TEST_RUMQTTD_MQTT_PORT),

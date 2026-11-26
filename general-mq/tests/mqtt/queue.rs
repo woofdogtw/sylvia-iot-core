@@ -147,11 +147,7 @@ pub fn new_default(_context: &mut SpecContext<TestState>) -> Result<(), String> 
         Ok(conn) => conn,
     };
 
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        reconnect_millis: 0,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).reconnect_millis(0);
     let queue = MqttQueue::new(opts, &conn);
     expect(queue.is_ok()).to_equal(true)
 }
@@ -163,17 +159,11 @@ pub fn new_wrong_opts(_context: &mut SpecContext<TestState>) -> Result<(), Strin
         Ok(conn) => conn,
     };
 
-    let opts = MqttQueueOptions {
-        name: "".to_string(),
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("".to_string());
     let queue = MqttQueue::new(opts, &conn);
     expect(queue.is_err()).to_equal(true)?;
 
-    let opts = MqttQueueOptions {
-        name: "A@".to_string(),
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("A@".to_string());
     let queue = MqttQueue::new(opts, &conn);
     expect(queue.is_err()).to_equal(true)
 }
@@ -185,10 +175,7 @@ pub fn properties(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         Ok(conn) => conn,
     };
 
-    let opts = MqttQueueOptions {
-        name: "name-send".to_string(),
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name-send".to_string());
     let queue = match MqttQueue::new(opts, &conn) {
         Err(e) => return Err(format!("MqttQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -201,11 +188,7 @@ pub fn properties(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         return Err("send queue status not Closed".to_string());
     }
 
-    let opts = MqttQueueOptions {
-        name: "name-recv".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name-recv".to_string()).is_recv(true);
     let queue = match MqttQueue::new(opts, &conn) {
         Err(e) => return Err(format!("MqttQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -231,11 +214,7 @@ pub fn connect_no_handler(context: &mut SpecContext<TestState>) -> Result<(), St
         Ok(conn) => conn,
     };
     state.conn = vec![Box::new(conn.clone())];
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match MqttQueue::new(opts, &conn) {
         Err(e) => return Err(format!("MqttQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -299,11 +278,7 @@ pub fn connect_after_connect(context: &mut SpecContext<TestState>) -> Result<(),
         Ok(conn) => conn,
     };
     state.conn = vec![Box::new(conn.clone())];
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match MqttQueue::new(opts, &conn) {
         Err(e) => return Err(format!("MqttQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -329,11 +304,7 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
         Ok(conn) => conn,
     };
     state.conn = vec![Box::new(conn.clone())];
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        reconnect_millis: 3000,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).reconnect_millis(3000);
     let mut queue = match MqttQueue::new(opts, &conn) {
         Err(e) => return Err(format!("MqttQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -499,11 +470,7 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
         Ok(conn) => conn,
     };
 
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match MqttQueue::new(opts, &conn) {
         Err(e) => return Err(format!("MqttQueue::new() recv error: {}", e)),
         Ok(q) => q,
@@ -526,11 +493,7 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
         Ok(conn) => conn,
     };
 
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        is_recv: false,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).is_recv(false);
     let queue = match MqttQueue::new(opts, &conn) {
         Err(e) => return Err(format!("MqttQueue::new() send error: {}", e)),
         Ok(q) => q,
@@ -554,11 +517,7 @@ pub fn mq_new_default(_context: &mut SpecContext<TestState>) -> Result<(), Strin
     };
 
     let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: "name".to_string(),
-            reconnect_millis: 0,
-            ..Default::default()
-        },
+        MqttQueueOptions::new("name".to_string()).reconnect_millis(0),
         &conn,
     );
     let queue = Queue::new(opts);
@@ -572,23 +531,11 @@ pub fn mq_new_wrong_opts(_context: &mut SpecContext<TestState>) -> Result<(), St
         Ok(conn) => conn,
     };
 
-    let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: "".to_string(),
-            ..Default::default()
-        },
-        &conn,
-    );
+    let opts = QueueOptions::Mqtt(MqttQueueOptions::new("".to_string()), &conn);
     let queue = Queue::new(opts);
     expect(queue.is_err()).to_equal(true)?;
 
-    let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: "A@".to_string(),
-            ..Default::default()
-        },
-        &conn,
-    );
+    let opts = QueueOptions::Mqtt(MqttQueueOptions::new("A@".to_string()), &conn);
     let queue = Queue::new(opts);
     expect(queue.is_err()).to_equal(true)
 }
@@ -600,13 +547,7 @@ pub fn mq_properties(_context: &mut SpecContext<TestState>) -> Result<(), String
         Ok(conn) => conn,
     };
 
-    let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: "name-send".to_string(),
-            ..Default::default()
-        },
-        &conn,
-    );
+    let opts = QueueOptions::Mqtt(MqttQueueOptions::new("name-send".to_string()), &conn);
     let queue = match Queue::new(opts) {
         Err(e) => return Err(format!("Queue::new() error: {}", e)),
         Ok(q) => q,
@@ -620,11 +561,7 @@ pub fn mq_properties(_context: &mut SpecContext<TestState>) -> Result<(), String
     }
 
     let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: "name-recv".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        MqttQueueOptions::new("name-recv".to_string()).is_recv(true),
         &conn,
     );
     let queue = match Queue::new(opts) {
@@ -653,11 +590,7 @@ pub fn mq_connect_no_handler(context: &mut SpecContext<TestState>) -> Result<(),
     };
     state.conn = vec![Box::new(conn.clone())];
     let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        MqttQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -724,11 +657,7 @@ pub fn mq_connect_after_connect(context: &mut SpecContext<TestState>) -> Result<
     };
     state.conn = vec![Box::new(conn.clone())];
     let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        MqttQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -881,11 +810,7 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
     };
 
     let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        MqttQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -911,11 +836,7 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
     };
 
     let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: "name".to_string(),
-            is_recv: false,
-            ..Default::default()
-        },
+        MqttQueueOptions::new("name".to_string()).is_recv(false),
         &conn,
     );
     let queue = match Queue::new(opts) {
@@ -1007,11 +928,8 @@ pub fn data_unicast_1to1(context: &mut SpecContext<TestState>) -> Result<(), Str
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        shared_prefix: Some("$share/general-mq/".to_string()),
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string())
+        .shared_prefix(Some("$share/general-mq/".to_string()));
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1074,11 +992,8 @@ pub fn data_unicast_1to3(context: &mut SpecContext<TestState>) -> Result<(), Str
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        shared_prefix: Some("$share/general-mq/".to_string()),
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string())
+        .shared_prefix(Some("$share/general-mq/".to_string()));
     let handlers = create_msg_rsc(state, &mut resources, &opts, 3)?;
 
     for queue in resources.queues.iter() {
@@ -1173,11 +1088,7 @@ pub fn data_broadcast_1to1(context: &mut SpecContext<TestState>) -> Result<(), S
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        broadcast: true,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).broadcast(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1240,11 +1151,7 @@ pub fn data_broadcast_1to3(context: &mut SpecContext<TestState>) -> Result<(), S
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        broadcast: true,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).broadcast(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 3)?;
 
     for queue in resources.queues.iter() {
@@ -1339,11 +1246,7 @@ pub fn data_reliable(context: &mut SpecContext<TestState>) -> Result<(), String>
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        reliable: true,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).reliable(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1441,11 +1344,7 @@ pub fn data_best_effort(context: &mut SpecContext<TestState>) -> Result<(), Stri
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        reliable: false,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).reliable(false);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1542,20 +1441,16 @@ pub fn data_packet_size(context: &mut SpecContext<TestState>) -> Result<(), Stri
     const MAX_PACKET_SIZE: usize = 1024;
     let name = "name";
 
-    let conn_opts = MqttConnectionOptions {
-        client_id: Some(format!("sender-{}", randomstring(8))),
-        max_packet_size: MAX_PACKET_SIZE,
-        ..Default::default()
-    };
+    let conn_opts = MqttConnectionOptions::default()
+        .client_id(Some(format!("sender-{}", randomstring(8))))
+        .max_packet_size(MAX_PACKET_SIZE);
     let mut send_conn = match MqttConnection::new(conn_opts) {
         Err(e) => return Err(format!("MqttConnection::new() send error: {}", e)),
         Ok(conn) => conn,
     };
     state.conn.push(Box::new(send_conn.clone()));
-    let conn_opts = MqttConnectionOptions {
-        client_id: Some(format!("receiver-{}", randomstring(8))),
-        ..Default::default()
-    };
+    let conn_opts =
+        MqttConnectionOptions::default().client_id(Some(format!("receiver-{}", randomstring(8))));
     let mut recv_conn = match MqttConnection::new(conn_opts) {
         Err(e) => return Err(format!("MqttConnection::new() recv error: {}", e)),
         Ok(conn) => conn,
@@ -1564,12 +1459,9 @@ pub fn data_packet_size(context: &mut SpecContext<TestState>) -> Result<(), Stri
 
     let mut queues = vec![];
     for reliable in [false, true] {
-        let opts = MqttQueueOptions {
-            name: name.to_string(),
-            reliable,
-            broadcast: true,
-            ..Default::default()
-        };
+        let opts = MqttQueueOptions::new(name.to_string())
+            .reliable(reliable)
+            .broadcast(true);
         let queue = match MqttQueue::new(opts, &send_conn) {
             Err(e) => return Err(format!("MqttQueue::new() send error: {}", e)),
             Ok(q) => q,
@@ -1577,12 +1469,9 @@ pub fn data_packet_size(context: &mut SpecContext<TestState>) -> Result<(), Stri
         state.queues.push(Box::new(queue.clone()));
         queues.push(queue);
     }
-    let opts = MqttQueueOptions {
-        name: name.to_string(),
-        is_recv: true,
-        broadcast: true,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new(name.to_string())
+        .is_recv(true)
+        .broadcast(true);
     let mut recv_queue = match MqttQueue::new(opts, &recv_conn) {
         Err(e) => return Err(format!("MqttQueue::new() recv error: {}", e)),
         Ok(q) => q,
@@ -1699,11 +1588,7 @@ fn create_conn_rsc(
     };
     state.conn = vec![Box::new(conn.clone())];
     resources.conn = vec![Box::new(conn.clone())];
-    let opts = MqttQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = MqttQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match MqttQueue::new(opts, &conn) {
         Err(e) => return Err(format!("MqttQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -1743,11 +1628,7 @@ fn mq_create_conn_rsc(
     state.conn = vec![Box::new(conn.clone())];
     resources.conn = vec![Box::new(conn.clone())];
     let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        MqttQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -1782,10 +1663,8 @@ fn create_msg_rsc(
     opts: &MqttQueueOptions,
     receiver_count: usize,
 ) -> Result<Vec<TestRecvMsgHandler>, String> {
-    let conn_opts = MqttConnectionOptions {
-        client_id: Some(format!("sender-{}", randomstring(8))),
-        ..Default::default()
-    };
+    let conn_opts =
+        MqttConnectionOptions::default().client_id(Some(format!("sender-{}", randomstring(8))));
     let conn = match MqttConnection::new(conn_opts) {
         Err(e) => return Err(format!("MqttConnection::new() error: {}", e)),
         Ok(conn) => conn,
@@ -1803,14 +1682,12 @@ fn create_msg_rsc(
 
     let mut ret_handlers = vec![];
     for i in 0..receiver_count {
-        let conn_opts = MqttConnectionOptions {
-            client_id: match opts.reliable {
+        let conn_opts = MqttConnectionOptions::default()
+            .client_id(match opts.reliable {
                 false => Some(format!("receiver-{}-{}", i, randomstring(8))),
                 true => Some(format!("receiver-{}", i)),
-            },
-            clean_session: !opts.reliable,
-            ..Default::default()
-        };
+            })
+            .clean_session(!opts.reliable);
         let conn = match MqttConnection::new(conn_opts) {
             Err(e) => return Err(format!("MqttConnection::new() error: {}", e)),
             Ok(conn) => conn,

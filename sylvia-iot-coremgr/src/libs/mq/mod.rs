@@ -4,6 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use rustls::ClientConfig;
 use url::Url;
 
 use general_mq::{
@@ -58,6 +59,7 @@ fn unit_code(code: &str) -> &str {
 fn get_connection(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
     host_uri: &Url,
+    tls_config: Option<Arc<ClientConfig>>,
 ) -> Result<Connection, String> {
     let uri = host_uri.to_string();
     {
@@ -69,10 +71,7 @@ fn get_connection(
 
     match host_uri.scheme() {
         "amqp" | "amqps" => {
-            let opts = AmqpConnectionOptions {
-                uri: host_uri.to_string(),
-                ..Default::default()
-            };
+            let opts = AmqpConnectionOptions::new(host_uri.to_string()).tls_config(tls_config);
             let mut conn = AmqpConnection::new(opts)?;
             let _ = conn.connect();
             let conn = Connection::Amqp(conn, Arc::new(Mutex::new(0)));
@@ -82,10 +81,7 @@ fn get_connection(
             Ok(conn)
         }
         "mqtt" | "mqtts" => {
-            let opts = MqttConnectionOptions {
-                uri: host_uri.to_string(),
-                ..Default::default()
-            };
+            let opts = MqttConnectionOptions::new(host_uri.to_string()).tls_config(tls_config);
             let mut conn = MqttConnection::new(opts)?;
             let _ = conn.connect();
             let conn = Connection::Mqtt(conn, Arc::new(Mutex::new(0)));

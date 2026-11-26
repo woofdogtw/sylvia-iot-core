@@ -61,6 +61,7 @@ pub fn new(context: &mut SpecContext<TestState>) -> Result<(), String> {
         conn_pool.clone(),
         &host_uri,
         None,
+        None,
         "func1",
         false,
         handler1.clone(),
@@ -69,6 +70,7 @@ pub fn new(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let queue2 = control::new(
         conn_pool.clone(),
         &host_uri,
+        None,
         Some(1),
         "func2",
         false,
@@ -78,6 +80,7 @@ pub fn new(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let queue3 = control::new(
         conn_pool,
         &host_uri,
+        None,
         Some(0),
         "func3",
         false,
@@ -122,6 +125,7 @@ pub fn new_wrong_opts(context: &mut SpecContext<TestState>) -> Result<(), String
     let queue = control::new(
         conn_pool,
         &host_uri,
+        None,
         None,
         "",
         false,

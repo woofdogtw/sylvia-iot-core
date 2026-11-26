@@ -85,7 +85,7 @@ fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             broker: Some(crate::TEST_BROKER_BASE.to_string()),
             ..Default::default()
         };
-        sylvia_iot_coremgr_routes::new_state("/coremgr", &conf).await
+        sylvia_iot_coremgr_routes::new_state("/coremgr", &conf, &Default::default()).await
     }) {
         Err(e) => panic!("create auth state error: {}", e),
         Ok(state) => state,

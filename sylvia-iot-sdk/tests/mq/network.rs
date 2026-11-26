@@ -282,14 +282,13 @@ pub fn new_default(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn_pool = Arc::new(Mutex::new(HashMap::new()));
     let host_uri = conn_host_uri(mq_engine)?;
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let handler = Arc::new(TestHandler::new());
     let mgr = NetworkMgr::new(conn_pool, &host_uri, opts, handler.clone())?;
     let mq_status = mgr.mq_status();
@@ -329,41 +328,38 @@ pub fn new_manual(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let host_uri = conn_host_uri(mq_engine)?;
     let handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "".to_string(),
-        unit_code: "".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        prefetch: Some(0),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "".to_string(),
+        "".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .prefetch(Some(0))
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
     state.net_mgrs = Some(vec![mgr]);
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        prefetch: Some(0),
-        persistent: Some(false),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .prefetch(Some(0))
+    .persistent(Some(false))
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
     state.net_mgrs.as_mut().unwrap().push(mgr);
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        prefetch: Some(1),
-        persistent: Some(true),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .prefetch(Some(1))
+    .persistent(Some(true))
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
     state.net_mgrs.as_mut().unwrap().push(mgr);
 
@@ -380,33 +376,21 @@ pub fn new_wrong_opts(context: &mut SpecContext<TestState>) -> Result<(), String
     let host_uri = conn_host_uri(mq_engine)?;
     let handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "".to_string(),
-        unit_code: "unit_code".to_string(),
-        ..Default::default()
-    };
+    let opts = Options::new("".to_string(), "unit_code".to_string(), "", "");
     expect(NetworkMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone()).is_err())
         .equals(true)?;
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "".to_string(),
-        ..Default::default()
-    };
+    let opts = Options::new("unit_id".to_string(), "".to_string(), "", "");
     expect(NetworkMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone()).is_err())
         .equals(true)?;
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        ..Default::default()
-    };
+    let opts = Options::new("unit_id".to_string(), "unit_code".to_string(), "", "");
     expect(NetworkMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone()).is_err())
         .equals(true)?;
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id".to_string(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id".to_string(),
+        "",
+    );
     expect(NetworkMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone()).is_err())
         .equals(true)
 }
@@ -422,15 +406,14 @@ pub fn close(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let host_uri = conn_host_uri(mq_engine)?;
     let handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        prefetch: Some(0),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .prefetch(Some(0))
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
 
     match runtime.block_on(async move { mgr.close().await }) {
@@ -453,14 +436,13 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let host_uri = conn_host_uri(mq_engine)?;
     let mgr_handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
@@ -468,13 +450,10 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let queue = match conn {
         Connection::Amqp(conn, _) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.network.unit_code.code_network.uldata".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new("broker.network.unit_code.code_network.uldata".to_string())
+                    .is_recv(true)
+                    .reliable(true)
+                    .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -487,13 +466,10 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
         Connection::Mqtt(conn, _) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.network.unit_code.code_network.uldata".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new("broker.network.unit_code.code_network.uldata".to_string())
+                    .is_recv(true)
+                    .reliable(true)
+                    .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -598,14 +574,13 @@ pub fn uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
     let host_uri = conn_host_uri(mq_engine)?;
     let mgr_handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
@@ -665,27 +640,23 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let host_uri = conn_host_uri(mq_engine)?;
     let mgr_handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
     let queue = match conn {
         Connection::Amqp(conn, _) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.network.unit_code.code_network.dldata".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new("broker.network.unit_code.code_network.dldata".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -696,13 +667,10 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
         Connection::Mqtt(conn, _) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.network.unit_code.code_network.dldata".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new("broker.network.unit_code.code_network.dldata".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -848,27 +816,23 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
     let host_uri = conn_host_uri(mq_engine)?;
     let mgr_handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
     let queue = match conn {
         Connection::Amqp(conn, _) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.network.unit_code.code_network.dldata".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new("broker.network.unit_code.code_network.dldata".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -879,13 +843,10 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
         }
         Connection::Mqtt(conn, _) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.network.unit_code.code_network.dldata".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new("broker.network.unit_code.code_network.dldata".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -958,14 +919,13 @@ pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String>
     let host_uri = conn_host_uri(mq_engine)?;
     let mgr_handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
@@ -973,13 +933,12 @@ pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String>
     let queue = match conn {
         Connection::Amqp(conn, _) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.network.unit_code.code_network.dldata-result".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(
+                    "broker.network.unit_code.code_network.dldata-result".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -992,13 +951,12 @@ pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String>
         }
         Connection::Mqtt(conn, _) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.network.unit_code.code_network.dldata-result".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(
+                    "broker.network.unit_code.code_network.dldata-result".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -1097,14 +1055,13 @@ pub fn dldata_result_wrong(context: &mut SpecContext<TestState>) -> Result<(), S
     let host_uri = conn_host_uri(mq_engine)?;
     let mgr_handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
@@ -1167,27 +1124,23 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let host_uri = conn_host_uri(mq_engine)?;
     let mgr_handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
     let queue = match conn {
         Connection::Amqp(conn, _) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.network.unit_code.code_network.ctrl".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new("broker.network.unit_code.code_network.ctrl".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -1198,13 +1151,10 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
         Connection::Mqtt(conn, _) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.network.unit_code.code_network.ctrl".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new("broker.network.unit_code.code_network.ctrl".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -1420,27 +1370,23 @@ pub fn ctrl_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let host_uri = conn_host_uri(mq_engine)?;
     let mgr_handler = Arc::new(TestHandler::new());
 
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_network".to_string(),
-        name: "code_network".to_string(),
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
     let queue = match conn {
         Connection::Amqp(conn, _) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.network.unit_code.code_network.ctrl".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new("broker.network.unit_code.code_network.ctrl".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -1451,13 +1397,10 @@ pub fn ctrl_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
         Connection::Mqtt(conn, _) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.network.unit_code.code_network.ctrl".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new("broker.network.unit_code.code_network.ctrl".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 conn,
             );
             let mut queue_result = Queue::new(opts)?;

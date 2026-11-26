@@ -16,19 +16,6 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-26.04
-    services:
-      rabbitmq:
-        image: rabbitmq:4.4.0-management-alpine
-        ports:
-          - 5671:5671
-          - 5672:5672
-          - 15672:15672
-      emqx:
-        image: emqx/emqx:6.3.3
-        ports:
-          - 1883:1883
-          - 8883:8883
-          - 18083:18083
     env:
       PROJ: general-mq
       RUSTFLAGS: "-C instrument-coverage"
@@ -44,6 +31,21 @@ jobs:
           mv x86_64-unknown-linux-gnu/* ~/.cargo/bin/
       - name: Check out repository
         uses: actions/checkout@v7
+      - name: Run RabbitMQ with the test certificate
+        run: >
+          docker run -d --rm --name rabbitmq
+          -p 5671:5671 -p 5672:5672 -p 15672:15672
+          -v "$(pwd)/.github/workflows/files/certs":/conf/certs:ro
+          -v "$(pwd)/.github/workflows/files/rabbitmq-tls.conf":/etc/rabbitmq/conf.d/20-tls.conf:ro
+          rabbitmq:4.4.0-management-alpine
+      - name: Run EMQX with the test certificate
+        run: >
+          docker run -d --rm --name emqx
+          -p 1883:1883 -p 8883:8883 -p 18083:18083
+          -e EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CERTFILE=/conf/certs/server.crt
+          -e EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__KEYFILE=/conf/certs/server.key
+          -v "$(pwd)/.github/workflows/files/certs":/conf/certs:ro
+          emqx/emqx:6.3.3
       - name: Build bin/lib
         run: cargo build -p $PROJ
       - name: Print system info

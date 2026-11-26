@@ -12,14 +12,15 @@
 //! use reqwest::Method;
 //! use sylvia_iot_sdk::api::http::{Client, ClientOptions};
 //!
+//! #[tokio::main]
 //! async fn main() {
-//!     let opts = ClientOptions {
-//!         auth_base: "http://localhost:1080/auth".to_string(),
-//!         coremgr_base: "http://localhost:1080/coremgr".to_string(),
-//!         client_id: "ADAPTER_CLIENT_ID".to_string(),
-//!         client_secret: "ADAPTER_CLIENT_SECRET".to_string(),
-//!     };
-//!     let mut client = Client::new(opts);
+//!     let opts = ClientOptions::new(
+//!         "http://localhost:1080/auth",
+//!         "http://localhost:1080/coremgr",
+//!         "ADAPTER_CLIENT_ID",
+//!         "ADAPTER_CLIENT_SECRET",
+//!     );
+//!     let mut client = Client::new(opts).unwrap();
 //!     let url = "/api/v1/user";
 //!     match client.request(Method::GET, url, None).await {
 //!         Err(e) => {
@@ -40,7 +41,10 @@ use std::{
 
 use bytes::Bytes;
 use reqwest::{Client as ReqwestClient, Method, StatusCode, header};
+use rustls::ClientConfig;
 use serde::Deserialize;
+
+use sylvia_iot_corelib::client_config;
 
 /// The HTTP client to request Sylvia-IoT APIs. With this client, you do not need to handle 401
 /// refresh token flow.
@@ -61,6 +65,7 @@ pub struct Client {
 }
 
 /// Options of the HTTP client [`Client`] that contains OAuth2 information.
+#[non_exhaustive]
 pub struct ClientOptions {
     /// `sylvia-iot-auth` base path with scheme. For example `http://localhost:1080/auth`
     pub auth_base: String,
@@ -70,9 +75,20 @@ pub struct ClientOptions {
     pub client_id: String,
     /// Client secret.
     pub client_secret: String,
+    /// Connection timeout in milliseconds.
+    ///
+    /// Default or zero value is `10000`.
+    pub connect_timeout_millis: u64,
+    /// Idle timeout in milliseconds between two reads.
+    ///
+    /// Default or zero value is `30000`.
+    pub read_timeout_millis: u64,
+    /// TLS configuration. Use `None` for the default configuration.
+    pub tls_config: Option<Arc<ClientConfig>>,
 }
 
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Error {
     Std(Box<dyn StdError>),
     Oauth2(Oauth2Error),
@@ -105,15 +121,20 @@ struct Oauth2TokenRes {
 
 impl Client {
     /// Create an instance.
-    pub fn new(opts: ClientOptions) -> Self {
-        Client {
-            client: ReqwestClient::new(),
+    pub fn new(opts: ClientOptions) -> Result<Self, String> {
+        let conf = client_config::apply_default(&client_config::Config {
+            connect_timeout: Some(opts.connect_timeout_millis),
+            read_timeout: Some(opts.read_timeout_millis),
+            ..Default::default()
+        });
+        Ok(Client {
+            client: client_config::http_client(&conf, opts.tls_config.as_deref())?,
             auth_base: opts.auth_base,
             coremgr_base: opts.coremgr_base,
             client_id: opts.client_id,
             client_secret: opts.client_secret,
             access_token: Arc::new(Mutex::new(None)),
-        }
+        })
     }
 
     /// Execute a Sylvia-IoT API request.
@@ -203,5 +224,43 @@ impl Client {
         }
 
         Ok(tokens.access_token)
+    }
+}
+
+impl ClientOptions {
+    /// Create options with the base paths and the client credentials.
+    pub fn new(
+        auth_base: impl Into<String>,
+        coremgr_base: impl Into<String>,
+        client_id: impl Into<String>,
+        client_secret: impl Into<String>,
+    ) -> Self {
+        ClientOptions {
+            auth_base: auth_base.into(),
+            coremgr_base: coremgr_base.into(),
+            client_id: client_id.into(),
+            client_secret: client_secret.into(),
+            connect_timeout_millis: client_config::DEF_CONNECT_TIMEOUT,
+            read_timeout_millis: client_config::DEF_READ_TIMEOUT,
+            tls_config: None,
+        }
+    }
+
+    /// Set the connection timeout in milliseconds.
+    pub fn connect_timeout_millis(mut self, value: u64) -> Self {
+        self.connect_timeout_millis = value;
+        self
+    }
+
+    /// Set the idle timeout in milliseconds between two reads.
+    pub fn read_timeout_millis(mut self, value: u64) -> Self {
+        self.read_timeout_millis = value;
+        self
+    }
+
+    /// Set the TLS configuration.
+    pub fn tls_config(mut self, value: Option<Arc<ClientConfig>>) -> Self {
+        self.tls_config = value;
+        self
     }
 }

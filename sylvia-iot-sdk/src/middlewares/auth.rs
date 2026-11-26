@@ -9,15 +9,20 @@
 //!     response::{IntoResponse, Response},
 //!     routing, Extension, Router,
 //! };
-//! use reqwest;
-//! use sylvia_iot_sdk::middlewares::auth::{AuthService, GetTokenInfoData};
+//! use sylvia_iot_sdk::{
+//!     middlewares::auth::{AuthService, GetTokenInfoData},
+//!     util::client_config,
+//! };
 //!
-//! fn new_service() -> Router {
+//! fn new_service() -> Result<Router, String> {
 //!     let auth_uri = "http://localhost:1080/auth/api/v1/auth/tokeninfo";
-//!     let client = reqwest::Client::new();
-//!     Router::new()
+//!     // Use `cacert_file` or `insecure` of the configuration for self-signed certificates.
+//!     let conf = client_config::apply_default(&client_config::Config::default());
+//!     let tls_config = client_config::tls_config(&conf)?;
+//!     let client = client_config::http_client(&conf, tls_config.as_deref())?;
+//!     Ok(Router::new()
 //!         .route("/api", routing::get(api))
-//!         .layer(AuthService::new(client, auth_uri.clone()))
+//!         .layer(AuthService::new(client, auth_uri.to_string())))
 //! }
 //!
 //! async fn api(Extension(token_info): Extension<GetTokenInfoData>) -> impl IntoResponse {

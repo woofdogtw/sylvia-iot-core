@@ -461,13 +461,12 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let _queue_result = match conn {
         Connection::Amqp(conn, _) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.application.unit_code.code_application.uldata".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.uldata".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -480,13 +479,12 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
         Connection::Mqtt(conn, _) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.application.unit_code.code_application.uldata".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.uldata".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -668,13 +666,12 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             recv_dldata_count = 3;
             recv_dldata_resp_count = 2;
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.application.unit_code.code_application.dldata".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata".to_string(),
+                )
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_send = Queue::new(opts)?;
@@ -683,13 +680,12 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             }
 
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.application.unit_code.code_application.dldata-resp".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata-resp".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_resp = Queue::new(opts)?;
@@ -704,13 +700,12 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             recv_dldata_count = 2;
             recv_dldata_resp_count = 1;
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.application.unit_code.code_application.dldata".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata".to_string(),
+                )
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_send = Queue::new(opts)?;
@@ -719,13 +714,12 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             }
 
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.application.unit_code.code_application.dldata-resp".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata-resp".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_resp = Queue::new(opts)?;
@@ -910,13 +904,12 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
     let (queue_send, _queue_resp) = match conn {
         Connection::Amqp(conn, _) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.application.unit_code.code_application.dldata".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata".to_string(),
+                )
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_send = Queue::new(opts)?;
@@ -925,13 +918,12 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             }
 
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.application.unit_code.code_application.dldata-resp".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata-resp".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_resp = Queue::new(opts)?;
@@ -944,13 +936,12 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
         }
         Connection::Mqtt(conn, _) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.application.unit_code.code_application.dldata".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata".to_string(),
+                )
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_send = Queue::new(opts)?;
@@ -959,13 +950,12 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             }
 
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.application.unit_code.code_application.dldata-resp".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata-resp".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_resp = Queue::new(opts)?;
@@ -1166,13 +1156,12 @@ pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String>
     let _queue_result = match conn {
         Connection::Amqp(conn, _) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.application.unit_code.code_application.dldata-result".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata-result".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_result = Queue::new(opts)?;
@@ -1185,13 +1174,12 @@ pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String>
         }
         Connection::Mqtt(conn, _) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.application.unit_code.code_application.dldata-result".to_string(),
-                    is_recv: true,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata-result".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
                 &conn,
             );
             let mut queue_result = Queue::new(opts)?;

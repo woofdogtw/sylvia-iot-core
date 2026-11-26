@@ -132,7 +132,9 @@ pub fn new_state(db_engine: Option<&'static str>) -> TestState {
         }),
         ..Default::default()
     };
-    let state = match runtime.block_on(async { routes::new_state("/data", &conf).await }) {
+    let state = match runtime
+        .block_on(async { routes::new_state("/data", &conf, &Default::default()).await })
+    {
         Err(e) => panic!("create route state error: {}", e),
         Ok(state) => state,
     };
@@ -168,7 +170,7 @@ pub fn new_state(db_engine: Option<&'static str>) -> TestState {
             }),
             ..Default::default()
         };
-        sylvia_iot_broker_routes::new_state("/broker", &conf).await
+        sylvia_iot_broker_routes::new_state("/broker", &conf, &Default::default()).await
     }) {
         Err(e) => panic!("create broker state error: {}", e),
         Ok(state) => state,

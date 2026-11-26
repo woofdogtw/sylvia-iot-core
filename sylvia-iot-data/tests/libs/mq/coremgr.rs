@@ -64,10 +64,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
 
     let mut queue = match mq_engine.as_str() {
         MqEngine::RABBITMQ => {
-            let opts = AmqpConnectionOptions {
-                uri: crate::TEST_AMQP_HOST_URI.to_string(),
-                ..Default::default()
-            };
+            let opts = AmqpConnectionOptions::new(crate::TEST_AMQP_HOST_URI.to_string());
             let mut conn = match AmqpConnection::new(opts) {
                 Err(e) => panic!("create AMQP connection error: {}", e),
                 Ok(conn) => conn,
@@ -76,13 +73,10 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             state.mq_conn = Some(Box::new(conn.clone()));
 
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "coremgr.data".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new("coremgr.data".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 &conn,
             );
             match Queue::new(opts) {
@@ -91,10 +85,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             }
         }
         MqEngine::EMQX => {
-            let opts = MqttConnectionOptions {
-                uri: crate::TEST_MQTT_HOST_URI.to_string(),
-                ..Default::default()
-            };
+            let opts = MqttConnectionOptions::new(crate::TEST_MQTT_HOST_URI.to_string());
             let mut conn = match MqttConnection::new(opts) {
                 Err(e) => panic!("create MQTT connection error: {}", e),
                 Ok(conn) => conn,
@@ -103,14 +94,11 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             state.mq_conn = Some(Box::new(conn.clone()));
 
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "coremgr.data".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: Some("$share/sylvia-iot-data/".to_string()),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new("coremgr.data".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false)
+                    .shared_prefix(Some("$share/sylvia-iot-data/".to_string())),
                 &conn,
             );
             match Queue::new(opts) {
@@ -177,7 +165,7 @@ pub fn new_manual(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 prefetch: Some(1),
                 ..Default::default()
             };
-            match coremgr::new(model, mq_conns, &conf) {
+            match coremgr::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -188,7 +176,7 @@ pub fn new_manual(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 shared_prefix: Some("$share/sylvia-iot-data/".to_string()),
                 ..Default::default()
             };
-            match coremgr::new(model, mq_conns, &conf) {
+            match coremgr::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -222,7 +210,7 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
                 prefetch: Some(1),
                 ..Default::default()
             };
-            match coremgr::new(model, mq_conns, &conf) {
+            match coremgr::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -233,7 +221,7 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
                 shared_prefix: Some("$share/sylvia-iot-data/".to_string()),
                 ..Default::default()
             };
-            match coremgr::new(model, mq_conns, &conf) {
+            match coremgr::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -264,7 +252,7 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
                 prefetch: Some(1),
                 ..Default::default()
             };
-            match coremgr::new(model, mq_conns, &conf) {
+            match coremgr::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -275,7 +263,7 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
                 shared_prefix: Some("$share/sylvia-iot-data/".to_string()),
                 ..Default::default()
             };
-            match coremgr::new(model, mq_conns, &conf) {
+            match coremgr::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -306,7 +294,7 @@ pub fn new_wrong_opts(context: &mut SpecContext<TestState>) -> Result<(), String
         prefetch: Some(1),
         ..Default::default()
     };
-    if let Ok(q) = coremgr::new(Arc::new(model.clone()), mq_conns, &conf) {
+    if let Ok(q) = coremgr::new(Arc::new(model.clone()), mq_conns, None, &conf) {
         state.recv_queue = Some(q);
         return Err("data queue should not be created".to_string());
     }
@@ -316,7 +304,7 @@ pub fn new_wrong_opts(context: &mut SpecContext<TestState>) -> Result<(), String
         prefetch: Some(1),
         ..Default::default()
     };
-    if let Ok(q) = coremgr::new(Arc::new(model.clone()), mq_conns, &conf) {
+    if let Ok(q) = coremgr::new(Arc::new(model.clone()), mq_conns, None, &conf) {
         state.recv_queue = Some(q);
         return Err("data queue should not be created".to_string());
     }
@@ -326,7 +314,7 @@ pub fn new_wrong_opts(context: &mut SpecContext<TestState>) -> Result<(), String
         prefetch: Some(1),
         ..Default::default()
     };
-    if let Ok(q) = coremgr::new(Arc::new(model.clone()), mq_conns, &conf) {
+    if let Ok(q) = coremgr::new(Arc::new(model.clone()), mq_conns, None, &conf) {
         state.recv_queue = Some(q);
         return Err("data queue should not be created".to_string());
     }
@@ -497,7 +485,7 @@ fn create_default_queue(state: &mut TestState) -> Result<(), String> {
                 url: Some(crate::TEST_AMQP_HOST_URI.to_string()),
                 ..Default::default()
             };
-            match coremgr::new(model, mq_conns, &conf) {
+            match coremgr::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -508,7 +496,7 @@ fn create_default_queue(state: &mut TestState) -> Result<(), String> {
                 shared_prefix: Some("$share/sylvia-iot-data/".to_string()),
                 ..Default::default()
             };
-            match coremgr::new(model, mq_conns, &conf) {
+            match coremgr::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }

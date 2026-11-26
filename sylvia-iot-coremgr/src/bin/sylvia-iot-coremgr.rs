@@ -16,6 +16,7 @@ use tokio::{self, net::TcpListener};
 use tower_http::{cors::CorsLayer, normalize_path::NormalizePathLayer, timeout::TimeoutLayer};
 
 use sylvia_iot_corelib::{
+    client_config,
     logger::{self, LoggerLayer},
     server_config, version,
 };
@@ -25,6 +26,8 @@ use sylvia_iot_coremgr::{libs, routes};
 struct AppConfig {
     log: logger::Config,
     server: server_config::Config,
+    #[serde(default)]
+    client: client_config::Config,
     coremgr: libs::config::Config,
 }
 
@@ -51,7 +54,7 @@ async fn main() -> std::io::Result<()> {
 
     logger::init(PROJ_NAME, &conf.log);
 
-    let coremgr_state = match routes::new_state("/coremgr", &conf.coremgr).await {
+    let coremgr_state = match routes::new_state("/coremgr", &conf.coremgr, &conf.client).await {
         Err(e) => {
             error!("[{}] new routes state error: {}", FN_NAME, e);
             return Ok(());
@@ -159,6 +162,7 @@ fn init_config() -> Result<AppConfig, Box<dyn StdError>> {
     );
     args = logger::reg_args(args);
     args = server_config::reg_args(args);
+    args = client_config::reg_args(args);
     args = libs::config::reg_args(args);
     let args = args.get_matches();
 
@@ -168,6 +172,7 @@ fn init_config() -> Result<AppConfig, Box<dyn StdError>> {
         return Ok(AppConfig {
             log: logger::apply_default(&conf.log),
             server: server_config::apply_default(&conf.server),
+            client: client_config::apply_default(&conf.client),
             coremgr: libs::config::apply_default(&conf.coremgr),
         });
     }
@@ -175,6 +180,7 @@ fn init_config() -> Result<AppConfig, Box<dyn StdError>> {
     Ok(AppConfig {
         log: logger::read_args(&args),
         server: server_config::read_args(&args),
+        client: client_config::read_args(&args),
         coremgr: libs::config::read_args(&args),
     })
 }

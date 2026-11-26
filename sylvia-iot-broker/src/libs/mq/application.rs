@@ -137,7 +137,7 @@ impl ApplicationMgr {
             return Err("`unit_id` cannot be empty for application".to_string());
         }
 
-        let conn = get_connection(&conn_pool, host_uri)?;
+        let conn = get_connection(&conn_pool, host_uri, opts.tls_config.clone())?;
 
         let (uldata, dldata, dldata_resp, dldata_result) =
             new_data_queues(&conn, &opts, QUEUE_PREFIX, false)?;

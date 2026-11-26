@@ -1,5 +1,6 @@
 //! Common libraries of Sylvia-IoT core modules.
 
+pub mod client_config;
 pub mod constants;
 pub mod err;
 pub mod http;

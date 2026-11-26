@@ -3,6 +3,7 @@ use laboratory::{SpecContext, Suite, describe, expect};
 use reqwest::{Method, StatusCode};
 
 use sylvia_iot_auth::models::{self as sylvia_iot_auth_models, Model};
+use sylvia_iot_corelib::client_config::{self, Config as ClientConfig};
 use sylvia_iot_sdk::api::http::{Client as SdkClient, ClientOptions};
 
 use super::{CLIENT_ID, CLIENT_SECRET, STATE, USER_ID, after_all_fn, before_all_fn};
@@ -20,13 +21,28 @@ pub fn suite() -> Suite<TestState> {
 }
 
 fn test_new(_: &mut SpecContext<TestState>) -> Result<(), String> {
-    let opts = ClientOptions {
-        auth_base: crate::TEST_AUTH_BASE.to_string(),
-        coremgr_base: crate::TEST_COREMGR_BASE.to_string(),
-        client_id: CLIENT_ID.to_string(),
-        client_secret: CLIENT_SECRET.to_string(),
-    };
-    let _ = SdkClient::new(opts);
+    let opts = ClientOptions::new(
+        crate::TEST_AUTH_BASE.to_string(),
+        crate::TEST_COREMGR_BASE.to_string(),
+        CLIENT_ID.to_string(),
+        CLIENT_SECRET.to_string(),
+    );
+    SdkClient::new(opts)?;
+
+    let tls = client_config::tls_config(&ClientConfig {
+        insecure: Some(true),
+        ..Default::default()
+    })?;
+    let opts = ClientOptions::new(
+        crate::TEST_AUTH_BASE.to_string(),
+        crate::TEST_COREMGR_BASE.to_string(),
+        CLIENT_ID.to_string(),
+        CLIENT_SECRET.to_string(),
+    )
+    .connect_timeout_millis(0)
+    .read_timeout_millis(1000)
+    .tls_config(tls);
+    SdkClient::new(opts)?;
 
     Ok(())
 }
@@ -37,13 +53,13 @@ fn test_req(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async move {
-        let opts = ClientOptions {
-            auth_base: crate::TEST_AUTH_BASE.to_string(),
-            coremgr_base: crate::TEST_COREMGR_BASE.to_string(),
-            client_id: CLIENT_ID.to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            crate::TEST_AUTH_BASE.to_string(),
+            crate::TEST_COREMGR_BASE.to_string(),
+            CLIENT_ID.to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
 
         let result = client.request(Method::GET, "/api/v1/user", None).await;
         expect(result.is_ok()).to_equal(true)?;
@@ -69,13 +85,13 @@ fn test_req_refresh(context: &mut SpecContext<TestState>) -> Result<(), String> 
     let auth_db = state.auth_db.as_ref().unwrap();
 
     runtime.block_on(async move {
-        let opts = ClientOptions {
-            auth_base: crate::TEST_AUTH_BASE.to_string(),
-            coremgr_base: crate::TEST_COREMGR_BASE.to_string(),
-            client_id: CLIENT_ID.to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            crate::TEST_AUTH_BASE.to_string(),
+            crate::TEST_COREMGR_BASE.to_string(),
+            CLIENT_ID.to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
 
         let result = client.request(Method::GET, "/api/v1/user", None).await;
         expect(result.is_ok()).to_equal(true)?;
@@ -112,53 +128,53 @@ fn test_req_err(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async move {
-        let opts = ClientOptions {
-            auth_base: "".to_string(),
-            coremgr_base: crate::TEST_COREMGR_BASE.to_string(),
-            client_id: CLIENT_ID.to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            "".to_string(),
+            crate::TEST_COREMGR_BASE.to_string(),
+            CLIENT_ID.to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
         let result = client.request(Method::GET, "/api/v1/user", None).await;
         expect(result.is_err()).to_equal(true)?;
 
-        let opts = ClientOptions {
-            auth_base: "http://localhost:1234".to_string(),
-            coremgr_base: crate::TEST_COREMGR_BASE.to_string(),
-            client_id: CLIENT_ID.to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            "http://localhost:1234".to_string(),
+            crate::TEST_COREMGR_BASE.to_string(),
+            CLIENT_ID.to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
         let result = client.request(Method::GET, "/api/v1/user", None).await;
         expect(result.is_err()).to_equal(true)?;
 
-        let opts = ClientOptions {
-            auth_base: crate::TEST_AUTH_BASE.to_string(),
-            coremgr_base: "".to_string(),
-            client_id: CLIENT_ID.to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            crate::TEST_AUTH_BASE.to_string(),
+            "".to_string(),
+            CLIENT_ID.to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
         let result = client.request(Method::GET, "/api/v1/user", None).await;
         expect(result.is_err()).to_equal(true)?;
 
-        let opts = ClientOptions {
-            auth_base: crate::TEST_AUTH_BASE.to_string(),
-            coremgr_base: "http://localhost:1234".to_string(),
-            client_id: CLIENT_ID.to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            crate::TEST_AUTH_BASE.to_string(),
+            "http://localhost:1234".to_string(),
+            CLIENT_ID.to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
         let result = client.request(Method::GET, "/api/v1/user", None).await;
         expect(result.is_err()).to_equal(true)?;
 
-        let opts = ClientOptions {
-            auth_base: crate::TEST_AUTH_BASE.to_string(),
-            coremgr_base: crate::TEST_COREMGR_BASE.to_string(),
-            client_id: "error".to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            crate::TEST_AUTH_BASE.to_string(),
+            crate::TEST_COREMGR_BASE.to_string(),
+            "error".to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
         let result = client.request(Method::GET, "/api/v1/user", None).await;
         expect(result.is_err()).to_equal(true)
     })?;

@@ -21,6 +21,7 @@ use tower_http::{
 use sylvia_iot_auth::{libs as auth_libs, routes as auth_routes};
 use sylvia_iot_broker::{libs as broker_libs, routes as broker_routes};
 use sylvia_iot_corelib::{
+    client_config,
     constants::MqEngine,
     logger::{self, LoggerLayer},
     server_config, version,
@@ -33,6 +34,8 @@ use sylvia_router::{libs, routes};
 struct AppConfig {
     log: logger::Config,
     server: server_config::Config,
+    #[serde(default)]
+    client: client_config::Config,
     auth: auth_libs::config::Config,
     broker: broker_libs::config::Config,
     coremgr: coremgr_libs::config::Config,
@@ -83,28 +86,29 @@ async fn main() -> std::io::Result<()> {
         }
         Ok(state) => state,
     };
-    let broker_state = match broker_routes::new_state("/broker", &conf.broker).await {
+    let broker_state = match broker_routes::new_state("/broker", &conf.broker, &conf.client).await {
         Err(e) => {
             error!("[{}] new routes state error: {}", FN_NAME, e);
             return Ok(());
         }
         Ok(state) => state,
     };
-    let coremgr_state = match coremgr_routes::new_state("/coremgr", &conf.coremgr).await {
+    let coremgr_state =
+        match coremgr_routes::new_state("/coremgr", &conf.coremgr, &conf.client).await {
+            Err(e) => {
+                error!("[{}] new routes state error: {}", FN_NAME, e);
+                return Ok(());
+            }
+            Ok(state) => state,
+        };
+    let data_state = match data_routes::new_state("/data", &conf.data, &conf.client).await {
         Err(e) => {
             error!("[{}] new routes state error: {}", FN_NAME, e);
             return Ok(());
         }
         Ok(state) => state,
     };
-    let data_state = match data_routes::new_state("/data", &conf.data).await {
-        Err(e) => {
-            error!("[{}] new routes state error: {}", FN_NAME, e);
-            return Ok(());
-        }
-        Ok(state) => state,
-    };
-    let router_state = match routes::new_state("/router", &conf.router).await {
+    let router_state = match routes::new_state("/router", &conf.router, &conf.client).await {
         Err(e) => {
             error!("[{}] new routes state error: {}", FN_NAME, e);
             return Ok(());
@@ -223,6 +227,7 @@ fn init_config() -> Result<AppConfig, Box<dyn StdError>> {
     );
     args = logger::reg_args(args);
     args = server_config::reg_args(args);
+    args = client_config::reg_args(args);
     args = auth_libs::config::reg_args(args);
     args = broker_libs::config::reg_args(args);
     args = coremgr_libs::config::reg_args(args);
@@ -235,6 +240,7 @@ fn init_config() -> Result<AppConfig, Box<dyn StdError>> {
         return Ok(AppConfig {
             log: logger::apply_default(&conf.log),
             server: server_config::apply_default(&conf.server),
+            client: client_config::apply_default(&conf.client),
             auth: auth_libs::config::apply_default(&conf.auth),
             broker: broker_libs::config::apply_default(&conf.broker),
             coremgr: coremgr_libs::config::apply_default(&conf.coremgr),

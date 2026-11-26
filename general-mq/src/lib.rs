@@ -83,6 +83,7 @@ use queue::{EventHandler, GmqQueue, MessageHandler, Status};
 
 /// general-mq error.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum Error {
     /// The queue does not have [`MessageHandler`].
     NoMsgHandler,

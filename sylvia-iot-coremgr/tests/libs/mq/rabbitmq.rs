@@ -796,30 +796,22 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
 
         // Step 3,4.
-        let q_opts = AmqpConnectionOptions {
-            uri: format!("amqp://{}:{}@{}/{}", user, pass, host, user),
-            ..Default::default()
-        };
+        let q_opts =
+            AmqpConnectionOptions::new(format!("amqp://{}:{}@{}/{}", user, pass, host, user));
         let mut conn = AmqpConnection::new(q_opts)?;
         if let Err(e) = conn.connect() {
             return Err(format!("connect correct error: {}", e));
         }
-        let q_opts = AmqpQueueOptions {
-            name: format!("broker.{}.uldata", user),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let q_opts = AmqpQueueOptions::new(format!("broker.{}.uldata", user))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut queue = AmqpQueue::new(q_opts, &conn)?;
         queue.set_msg_handler(Arc::new(TestDummyHandler {}));
-        let q_opts = AmqpQueueOptions {
-            name: format!("broker.{}.dldata", user),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let q_opts = AmqpQueueOptions::new(format!("broker.{}.dldata", user))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut wrong_queue = AmqpQueue::new(q_opts, &conn)?;
         wrong_queue.set_msg_handler(Arc::new(TestDummyHandler {}));
         if let Err(e) = queue.connect() {
@@ -966,10 +958,8 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
 
         // Step 6.
-        let q_opts = AmqpConnectionOptions {
-            uri: format!("amqp://{}:{}@{}/{}", user_wrong, pass, host, user),
-            ..Default::default()
-        };
+        let q_opts =
+            AmqpConnectionOptions::new(format!("amqp://{}:{}@{}/{}", user_wrong, pass, host, user));
         let mut conn = AmqpConnection::new(q_opts)?;
         if let Err(e) = conn.connect() {
             return Err(format!("connect correct error: {}", e));

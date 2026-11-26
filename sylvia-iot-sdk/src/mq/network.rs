@@ -213,7 +213,7 @@ impl NetworkMgr {
         opts: Options,
         handler: Arc<dyn EventHandler>,
     ) -> Result<Self, String> {
-        let conn = get_connection(&conn_pool, host_uri)?;
+        let conn = get_connection(&conn_pool, host_uri, opts.tls_config.clone())?;
 
         let (uldata, dldata, _, dldata_result, ctrl) =
             new_data_queues(&conn, &opts, QUEUE_PREFIX, true)?;

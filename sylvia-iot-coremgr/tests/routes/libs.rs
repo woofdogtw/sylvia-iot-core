@@ -356,7 +356,9 @@ pub fn new_state(
             }),
         },
     };
-    let state = match runtime.block_on(async { routes::new_state("/coremgr", &conf).await }) {
+    let state = match runtime
+        .block_on(async { routes::new_state("/coremgr", &conf, &Default::default()).await })
+    {
         Err(e) => panic!("create route state error: {}", e),
         Ok(state) => state,
     };
@@ -392,7 +394,7 @@ pub fn new_state(
             }),
             ..Default::default()
         };
-        sylvia_iot_broker_routes::new_state("/broker", &conf).await
+        sylvia_iot_broker_routes::new_state("/broker", &conf, &Default::default()).await
     }) {
         Err(e) => panic!("create broker state error: {}", e),
         Ok(state) => state,
@@ -456,10 +458,14 @@ pub fn new_state(
         password: crate::TEST_RABBITMQ_PASS.to_string(),
         ttl: None,
         length: None,
+        api_scheme: "http".to_string(),
+        api_port: 15672,
     };
     let emqx_opts = EmqxOpts {
         api_key,
         api_secret,
+        api_scheme: "http".to_string(),
+        api_port: 18083,
     };
     let rumqttd_opts = RumqttdOpts {
         mqtt_port: Some(crate::TEST_RUMQTTD_MQTT_PORT),

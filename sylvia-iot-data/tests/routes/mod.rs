@@ -87,7 +87,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conf = Config {
         ..Default::default()
     };
-    let mut state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let mut state = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("default config error: {}", e)),
         Ok(state) => state,
     };
@@ -101,7 +103,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }),
         ..Default::default()
     };
-    let mut state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let mut state = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("mongodb config error: {}", e)),
         Ok(state) => state,
     };
@@ -115,7 +119,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }),
         ..Default::default()
     };
-    let mut state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let mut state = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("sqlite config error: {}", e)),
         Ok(state) => state,
     };
@@ -129,7 +135,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }),
         ..Default::default()
     };
-    let mut state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let mut state = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("test config error: {}", e)),
         Ok(state) => state,
     };

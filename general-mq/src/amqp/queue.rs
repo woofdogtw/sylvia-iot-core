@@ -35,7 +35,7 @@ pub struct AmqpQueue {
     /// Options of the queue.
     opts: Arc<AmqpQueueOptions>,
     /// The associated [`crate::AmqpConnection`].
-    conn: Arc<Mutex<AmqpConnection>>,
+    conn: Arc<AmqpConnection>,
     /// Hold the channel instance.
     channel: Arc<Mutex<Option<Channel>>>,
     /// Queue status.
@@ -50,6 +50,7 @@ pub struct AmqpQueue {
 
 /// The queue options.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct AmqpQueueOptions {
     /// The queue name that is used to map a AMQP queue (unicast) or an exchange (broadcast).
     ///
@@ -113,7 +114,7 @@ impl AmqpQueue {
 
         Ok(AmqpQueue {
             opts: Arc::new(opts),
-            conn: Arc::new(Mutex::new(conn.clone())),
+            conn: Arc::new(conn.clone()),
             channel: Arc::new(Mutex::new(None)),
             status: Arc::new(Mutex::new(Status::Closed)),
             handler: Arc::new(Mutex::new(None)),
@@ -130,7 +131,7 @@ impl AmqpQueue {
 
     /// To get the associated connection status.
     fn conn_status(&self) -> ConnStatus {
-        self.conn.lock().unwrap().status()
+        self.conn.status()
     }
 
     /// To get the event handler.
@@ -261,6 +262,52 @@ impl GmqQueue for AmqpQueue {
     }
 }
 
+impl AmqpQueueOptions {
+    /// Create options with the queue name.
+    pub fn new(name: impl Into<String>) -> Self {
+        AmqpQueueOptions {
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Set `true` for the receiver and `false` for the sender.
+    pub fn is_recv(mut self, value: bool) -> Self {
+        self.is_recv = value;
+        self
+    }
+
+    /// Set the reliable flag.
+    pub fn reliable(mut self, value: bool) -> Self {
+        self.reliable = value;
+        self
+    }
+
+    /// Set `true` for broadcast and `false` for unicast.
+    pub fn broadcast(mut self, value: bool) -> Self {
+        self.broadcast = value;
+        self
+    }
+
+    /// Set the time in milliseconds from disconnection to reconnection.
+    pub fn reconnect_millis(mut self, value: u64) -> Self {
+        self.reconnect_millis = value;
+        self
+    }
+
+    /// Set the QoS of the receiver queue.
+    pub fn prefetch(mut self, value: u16) -> Self {
+        self.prefetch = value;
+        self
+    }
+
+    /// Set the persistent delivery mode.
+    pub fn persistent(mut self, value: bool) -> Self {
+        self.persistent = value;
+        self
+    }
+}
+
 impl Default for AmqpQueueOptions {
     fn default() -> Self {
         AmqpQueueOptions {
@@ -342,7 +389,7 @@ fn create_event_loop(queue: &AmqpQueue) -> JoinHandle<()> {
                         continue;
                     }
 
-                    let raw_conn = { this.conn.lock().unwrap().get_raw_connection() };
+                    let raw_conn = this.conn.get_raw_connection();
                     let channel = if let Some(raw_conn) = raw_conn {
                         match raw_conn.open_channel(None).await {
                             Err(e) => {

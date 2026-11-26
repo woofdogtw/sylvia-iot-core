@@ -7,6 +7,8 @@ use axum::Router;
 use reqwest;
 use sysinfo::{CpuRefreshKind, Disks, MemoryRefreshKind, RefreshKind, System};
 
+use sylvia_iot_corelib::client_config;
+
 use crate::libs::config::Config;
 
 mod v1;
@@ -33,7 +35,11 @@ pub struct State {
 pub async fn new_state(
     scope_path: &'static str,
     conf: &Config,
+    client_conf: &client_config::Config,
 ) -> Result<State, Box<dyn StdError>> {
+    let client_conf = client_config::apply_default(client_conf);
+    let tls_config = client_config::tls_config(&client_conf)?;
+    let client = client_config::http_client(&client_conf, tls_config.as_deref())?;
     let mut sys_info = System::new_with_specifics(
         RefreshKind::nothing()
             .with_cpu(CpuRefreshKind::nothing().with_usage())
@@ -44,7 +50,7 @@ pub async fn new_state(
     let state = State {
         scope_path,
         config: conf.clone(),
-        client: reqwest::Client::new(),
+        client,
         sys_info: Arc::new(Mutex::new(sys_info)),
         disk_info: Arc::new(Mutex::new(disk_info)),
     };

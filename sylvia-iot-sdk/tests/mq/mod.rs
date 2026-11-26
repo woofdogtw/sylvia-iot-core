@@ -97,9 +97,7 @@ pub fn suite(mq_engine: &'static str) -> Suite<TestState> {
 fn new_connection(runtime: &Runtime, mq_engine: &str) -> Result<Connection, String> {
     match mq_engine {
         MqEngine::RABBITMQ => {
-            let opts = AmqpConnectionOptions {
-                ..Default::default()
-            };
+            let opts = AmqpConnectionOptions::default();
             let mut conn = AmqpConnection::new(opts)?;
             if let Err(e) = conn.connect() {
                 return Err(format!("connect() error: {}", e));
@@ -113,9 +111,7 @@ fn new_connection(runtime: &Runtime, mq_engine: &str) -> Result<Connection, Stri
             Ok(Connection::Amqp(conn, Arc::new(Mutex::new(0))))
         }
         MqEngine::EMQX => {
-            let opts = MqttConnectionOptions {
-                ..Default::default()
-            };
+            let opts = MqttConnectionOptions::default();
             let mut conn = MqttConnection::new(opts)?;
             if let Err(e) = conn.connect() {
                 return Err(format!("connect() error: {}", e));

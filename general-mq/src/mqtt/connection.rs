@@ -12,6 +12,7 @@ use rumqttc::{
     AsyncClient as RumqttConnection, ClientError, Event as RumqttEvent,
     MqttOptions as RumqttOption, NetworkOptions, Packet, Publish, TlsConfiguration, Transport,
 };
+use rustls::ClientConfig;
 use tokio::{
     task::{self, JoinHandle},
     time,
@@ -45,6 +46,7 @@ pub struct MqttConnection {
 }
 
 /// The connection options.
+#[non_exhaustive]
 pub struct MqttConnectionOptions {
     /// Connection URI. Use `mqtt|mqtts://username:password@host:port` format.
     ///
@@ -69,6 +71,8 @@ pub struct MqttConnectionOptions {
     ///
     /// Default or zero value is `1048576` (1 MiB).
     pub max_packet_size: usize,
+    /// TLS configuration for `mqtts`. Use `None` for the default configuration.
+    pub tls_config: Option<Arc<ClientConfig>>,
 }
 
 /// Packet handler definitions.
@@ -92,6 +96,8 @@ pub(super) struct InnerOptions {
     clean_session: bool,
     /// Maximum packet size in bytes.
     pub(super) max_packet_size: usize,
+    /// TLS configuration.
+    tls_config: Option<Arc<ClientConfig>>,
 }
 
 /// Default connect timeout in milliseconds.
@@ -134,6 +140,7 @@ impl MqttConnection {
                     0 => DEF_MAX_PACKET_SIZE,
                     _ => opts.max_packet_size,
                 },
+                tls_config: opts.tls_config,
             },
             status: Arc::new(Mutex::new(Status::Closed)),
             conn: Arc::new(Mutex::new(None)),
@@ -144,7 +151,7 @@ impl MqttConnection {
     }
 
     /// To add a packet handler for [`crate::MqttQueue`]. The `name` is **the queue name**.
-    pub(super) fn add_packet_handler(&mut self, name: &str, handler: Arc<dyn PacketHandler>) {
+    pub(super) fn add_packet_handler(&self, name: &str, handler: Arc<dyn PacketHandler>) {
         self.packet_handlers
             .lock()
             .unwrap()
@@ -152,7 +159,7 @@ impl MqttConnection {
     }
 
     /// To remove a packet handler. The `name` is **the queue name**.
-    pub(super) fn remove_packet_handler(&mut self, name: &str) {
+    pub(super) fn remove_packet_handler(&self, name: &str) {
         self.packet_handlers.lock().unwrap().remove(name);
     }
 
@@ -240,6 +247,52 @@ impl GmqConnection for MqttConnection {
     }
 }
 
+impl MqttConnectionOptions {
+    /// Create options with the connection URI.
+    pub fn new(uri: impl Into<String>) -> Self {
+        MqttConnectionOptions {
+            uri: uri.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Set the connection timeout in milliseconds.
+    pub fn connect_timeout_millis(mut self, value: u64) -> Self {
+        self.connect_timeout_millis = value;
+        self
+    }
+
+    /// Set the time in milliseconds from disconnection to reconnection.
+    pub fn reconnect_millis(mut self, value: u64) -> Self {
+        self.reconnect_millis = value;
+        self
+    }
+
+    /// Set the client identifier.
+    pub fn client_id(mut self, value: Option<String>) -> Self {
+        self.client_id = value;
+        self
+    }
+
+    /// Set the clean session flag.
+    pub fn clean_session(mut self, value: bool) -> Self {
+        self.clean_session = value;
+        self
+    }
+
+    /// Set the maximum packet size in bytes.
+    pub fn max_packet_size(mut self, value: usize) -> Self {
+        self.max_packet_size = value;
+        self
+    }
+
+    /// Set the TLS configuration.
+    pub fn tls_config(mut self, value: Option<Arc<ClientConfig>>) -> Self {
+        self.tls_config = value;
+        self
+    }
+}
+
 impl Default for MqttConnectionOptions {
     fn default() -> Self {
         MqttConnectionOptions {
@@ -249,6 +302,7 @@ impl Default for MqttConnectionOptions {
             client_id: None,
             clean_session: true,
             max_packet_size: DEF_MAX_PACKET_SIZE,
+            tls_config: None,
         }
     }
 }
@@ -273,7 +327,11 @@ fn create_event_loop(conn: &MqttConnection) -> JoinHandle<()> {
                         )
                         .set_max_packet_size(this.opts.max_packet_size, this.opts.max_packet_size);
                     if this.opts.uri.scheme == MQTTScheme::MQTTS {
-                        opts.set_transport(Transport::Tls(TlsConfiguration::default()));
+                        let tls = match this.opts.tls_config.as_ref() {
+                            None => TlsConfiguration::default(),
+                            Some(config) => TlsConfiguration::Rustls(config.clone()),
+                        };
+                        opts.set_transport(Transport::Tls(tls));
                     }
 
                     let mut to_disconnected = false;

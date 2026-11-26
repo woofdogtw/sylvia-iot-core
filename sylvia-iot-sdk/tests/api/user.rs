@@ -27,13 +27,13 @@ fn test_get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let auth_db = state.auth_db.as_ref().unwrap();
 
     runtime.block_on(async move {
-        let opts = ClientOptions {
-            auth_base: crate::TEST_AUTH_BASE.to_string(),
-            coremgr_base: crate::TEST_COREMGR_BASE.to_string(),
-            client_id: CLIENT_ID.to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            crate::TEST_AUTH_BASE.to_string(),
+            crate::TEST_COREMGR_BASE.to_string(),
+            CLIENT_ID.to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
 
         let result = userapi::get(&mut client).await;
         expect(result.is_ok()).to_equal(true)?;
@@ -64,13 +64,13 @@ fn test_get_err(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async move {
-        let opts = ClientOptions {
-            auth_base: crate::TEST_AUTH_BASE.to_string(),
-            coremgr_base: crate::TEST_COREMGR_BASE.to_string(),
-            client_id: "error".to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            crate::TEST_AUTH_BASE.to_string(),
+            crate::TEST_COREMGR_BASE.to_string(),
+            "error".to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
 
         let result = userapi::get(&mut client).await;
         expect(result.is_err()).to_equal(true)
@@ -84,13 +84,13 @@ fn test_update(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async move {
-        let opts = ClientOptions {
-            auth_base: crate::TEST_AUTH_BASE.to_string(),
-            coremgr_base: crate::TEST_COREMGR_BASE.to_string(),
-            client_id: CLIENT_ID.to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            crate::TEST_AUTH_BASE.to_string(),
+            crate::TEST_COREMGR_BASE.to_string(),
+            CLIENT_ID.to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
 
         let data = userapi::PatchReqData {
             name: Some(USER_ID.to_string()),
@@ -108,13 +108,13 @@ fn test_update_err(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async move {
-        let opts = ClientOptions {
-            auth_base: crate::TEST_AUTH_BASE.to_string(),
-            coremgr_base: crate::TEST_COREMGR_BASE.to_string(),
-            client_id: CLIENT_ID.to_string(),
-            client_secret: CLIENT_SECRET.to_string(),
-        };
-        let mut client = SdkClient::new(opts);
+        let opts = ClientOptions::new(
+            crate::TEST_AUTH_BASE.to_string(),
+            crate::TEST_COREMGR_BASE.to_string(),
+            CLIENT_ID.to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
 
         let data = userapi::PatchReqData::default();
         let result = userapi::update(&mut client, data).await;

@@ -762,7 +762,9 @@ pub fn new_state(
         },
         ..Default::default()
     };
-    let state = match runtime.block_on(async { routes::new_state("/broker", &conf).await }) {
+    let state = match runtime
+        .block_on(async { routes::new_state("/broker", &conf, &Default::default()).await })
+    {
         Err(e) => panic!("create route state error: {}", e),
         Ok(state) => state,
     };

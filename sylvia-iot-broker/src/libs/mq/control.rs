@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use rustls::ClientConfig;
 use url::Url;
 
 use general_mq::{
@@ -21,6 +22,7 @@ const DEF_PREFETCH: u16 = 100;
 pub fn new(
     conn_pool: Arc<Mutex<HashMap<String, Connection>>>,
     host_uri: &Url,
+    tls_config: Option<Arc<ClientConfig>>,
     prefetch: Option<u16>,
     func_name: &str,
     is_recv: bool,
@@ -31,7 +33,7 @@ pub fn new(
         return Err("`func_name` cannot be empty for control queue".to_string());
     }
 
-    let conn = get_connection(&conn_pool, host_uri)?;
+    let conn = get_connection(&conn_pool, host_uri, tls_config)?;
     let mut queue = match conn {
         Connection::Amqp(conn, counter) => {
             let prefetch = match prefetch {
@@ -42,14 +44,11 @@ pub fn new(
                 },
             };
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: format!("{}.{}", QUEUE_PREFIX, func_name),
-                    is_recv,
-                    reliable: true,
-                    broadcast: true,
-                    prefetch,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(format!("{}.{}", QUEUE_PREFIX, func_name))
+                    .is_recv(is_recv)
+                    .reliable(true)
+                    .broadcast(true)
+                    .prefetch(prefetch),
                 &conn,
             );
             {
@@ -59,13 +58,10 @@ pub fn new(
         }
         Connection::Mqtt(conn, counter) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: format!("{}.{}", QUEUE_PREFIX, func_name),
-                    is_recv,
-                    reliable: true,
-                    broadcast: true,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(format!("{}.{}", QUEUE_PREFIX, func_name))
+                    .is_recv(is_recv)
+                    .reliable(true)
+                    .broadcast(true),
                 &conn,
             );
             {

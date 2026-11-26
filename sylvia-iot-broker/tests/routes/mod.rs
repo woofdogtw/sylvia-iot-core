@@ -116,7 +116,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conf = Config {
         ..Default::default()
     };
-    let mut rstate = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let mut rstate = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("default config error: {}", e)),
         Ok(state) => state,
     };
@@ -155,7 +157,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }),
         ..Default::default()
     };
-    let mut rstate = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let mut rstate = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("mongodb config error: {}", e)),
         Ok(state) => state,
     };
@@ -195,7 +199,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }),
         ..Default::default()
     };
-    let mut rstate = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let mut rstate = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("sqlite config error: {}", e)),
         Ok(state) => state,
     };
@@ -216,7 +222,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }),
         ..Default::default()
     };
-    let mut rstate = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let mut rstate = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("test config error: {}", e)),
         Ok(state) => state,
     };
@@ -269,6 +277,7 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
         mq_conns.clone(),
         &url,
         None,
+        None,
         "unit",
         false,
         Arc::new(TestHandler {}),
@@ -277,6 +286,7 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let app_ctrl = control::new(
         mq_conns.clone(),
         &url,
+        None,
         None,
         "application",
         false,
@@ -287,6 +297,7 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
         mq_conns.clone(),
         &url,
         None,
+        None,
         "network",
         false,
         Arc::new(TestHandler {}),
@@ -295,6 +306,7 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let dev_ctrl = control::new(
         mq_conns.clone(),
         &url,
+        None,
         None,
         "device",
         false,
@@ -305,6 +317,7 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
         mq_conns.clone(),
         &url,
         None,
+        None,
         "device-route",
         false,
         Arc::new(TestHandler {}),
@@ -314,6 +327,7 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
         mq_conns.clone(),
         &url,
         None,
+        None,
         "network-route",
         false,
         Arc::new(TestHandler {}),
@@ -322,6 +336,7 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let data_sender = data::new(
         &mq_conns,
         &url,
+        None,
         config::DEF_MQ_PERSISTENT,
         Arc::new(TestHandler {}),
     )?;
@@ -335,6 +350,7 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
         amqp_persistent: config::DEF_MQ_PERSISTENT,
         mqtt_shared_prefix: config::DEF_MQ_SHAREDPREFIX.to_string(),
         client: reqwest::Client::new(),
+        tls_config: None,
         mq_conns,
         application_mgrs: Arc::new(Mutex::new(HashMap::new())),
         network_mgrs: Arc::new(Mutex::new(HashMap::new())),
@@ -433,6 +449,7 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
         mq_conns.clone(),
         &url,
         None,
+        None,
         "unit",
         false,
         Arc::new(TestHandler {}),
@@ -441,6 +458,7 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let app_ctrl = control::new(
         mq_conns.clone(),
         &url,
+        None,
         None,
         "application",
         false,
@@ -451,6 +469,7 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
         mq_conns.clone(),
         &url,
         None,
+        None,
         "network",
         false,
         Arc::new(TestHandler {}),
@@ -459,6 +478,7 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let dev_ctrl = control::new(
         mq_conns.clone(),
         &url,
+        None,
         None,
         "device",
         false,
@@ -469,6 +489,7 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
         mq_conns.clone(),
         &url,
         None,
+        None,
         "device-route",
         false,
         Arc::new(TestHandler {}),
@@ -477,6 +498,7 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let netr_ctrl = control::new(
         mq_conns.clone(),
         &url,
+        None,
         None,
         "network-route",
         false,
@@ -493,6 +515,7 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
         amqp_persistent: config::DEF_MQ_PERSISTENT,
         mqtt_shared_prefix: config::DEF_MQ_SHAREDPREFIX.to_string(),
         client: reqwest::Client::new(),
+        tls_config: None,
         mq_conns,
         application_mgrs: Arc::new(Mutex::new(HashMap::new())),
         network_mgrs: Arc::new(Mutex::new(HashMap::new())),

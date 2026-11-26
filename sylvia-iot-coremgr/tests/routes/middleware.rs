@@ -467,22 +467,16 @@ fn create_data_recv_queue(state: &mut TestState, data_host: &'static str) -> Res
         if let Err(e) = runtime.block_on(async { emqx::before_add_superuser().await }) {
             println!("create EMQX superuser error: {}", e);
         }
-        let opts = MqttConnectionOptions {
-            uri: data_host.to_string(),
-            ..Default::default()
-        };
+        let opts = MqttConnectionOptions::new(data_host.to_string());
         let mut conn = MqttConnection::new(opts)?;
         if let Err(e) = conn.connect() {
             return Err(format!("create MQTT data recv connection error: {}", e));
         }
         state.mq_conn = Some(Connection::Mqtt(conn.clone(), Arc::new(Mutex::new(0))));
-        let opts = MqttQueueOptions {
-            name: "coremgr.data".to_string(),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let opts = MqttQueueOptions::new("coremgr.data".to_string())
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut q = Queue::new(QueueOptions::Mqtt(opts, &conn))?;
         q.set_msg_handler(Arc::new(TestHandler::new()));
         if let Err(e) = q.connect() {
@@ -490,22 +484,16 @@ fn create_data_recv_queue(state: &mut TestState, data_host: &'static str) -> Res
         }
         state.data_queue = Some(q);
     } else {
-        let opts = AmqpConnectionOptions {
-            uri: data_host.to_string(),
-            ..Default::default()
-        };
+        let opts = AmqpConnectionOptions::new(data_host.to_string());
         let mut conn = AmqpConnection::new(opts)?;
         if let Err(e) = conn.connect() {
             return Err(format!("create AMQP data recv connection error: {}", e));
         }
         state.mq_conn = Some(Connection::Amqp(conn.clone(), Arc::new(Mutex::new(0))));
-        let opts = AmqpQueueOptions {
-            name: "coremgr.data".to_string(),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let opts = AmqpQueueOptions::new("coremgr.data".to_string())
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut q = Queue::new(QueueOptions::Amqp(opts, &conn))?;
         q.set_msg_handler(Arc::new(TestHandler::new()));
         if let Err(e) = q.connect() {

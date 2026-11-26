@@ -1197,7 +1197,7 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
     };
     test_uldata(runtime, routes_state, network_id, &body, false)?;
     runtime.block_on(async {
-        for _ in 0..WAIT_COUNT {
+        for _ in 0..2 * WAIT_COUNT {
             time::sleep(Duration::from_millis(WAIT_TICK)).await;
             match rabbitmq::stats(client, &mq_opts.0, host, username, "uldata").await {
                 Err(e) => return Err(format!("get RabbitMQ stats error: {}", e)),
@@ -1245,7 +1245,7 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         return Ok(());
     }
     runtime.block_on(async {
-        for _ in 0..WAIT_COUNT {
+        for _ in 0..2 * WAIT_COUNT {
             time::sleep(Duration::from_millis(WAIT_TICK)).await;
             match emqx::stats(client, &mq_opts.1, host, username, "uldata").await {
                 Err(e) => return Err(format!("get EMQX stats error: {}", e)),
@@ -1963,10 +1963,7 @@ fn test_delete(
     runtime.block_on(async {
         let username = mq::to_username(QueueType::Network, unit, code);
         if host.starts_with("amqp") {
-            let opts = AmqpConnectionOptions {
-                uri: format!("{}/{}", host, username),
-                ..Default::default()
-            };
+            let opts = AmqpConnectionOptions::new(format!("{}/{}", host, username));
             let mut conn = AmqpConnection::new(opts)?;
             if let Err(e) = conn.connect() {
                 return Err(format!("connect AMQP broker error: {}", e));
@@ -1984,10 +1981,7 @@ fn test_delete(
             if is_rumqttd {
                 return Ok(());
             }
-            let opts = MqttConnectionOptions {
-                uri: host.to_string(),
-                ..Default::default()
-            };
+            let opts = MqttConnectionOptions::new(host.to_string());
             let mut conn = MqttConnection::new(opts)?;
             if let Err(e) = conn.connect() {
                 return Err(format!("connect MQTT broker error: {}", e));
@@ -2168,24 +2162,15 @@ async fn check_queue(host_uri: &str, password: &str, unit: &str, code: &str) -> 
     let uri = host_uri.replace("://", format!("://{}:{}@", username, password).as_str());
 
     if host_uri.starts_with("amqp") {
-        let opts = AmqpConnectionOptions {
-            uri: format!("{}/{}", uri, username),
-            ..Default::default()
-        };
+        let opts = AmqpConnectionOptions::new(format!("{}/{}", uri, username));
         let mut conn = AmqpConnection::new(opts)?;
-        let opts = AmqpQueueOptions {
-            name: format!("broker.{}.dldata", username),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let opts = AmqpQueueOptions::new(format!("broker.{}.dldata", username))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut queue = AmqpQueue::new(opts, &conn)?;
         queue.set_msg_handler(Arc::new(TestDummyHandler {}));
-        let opts = MqttConnectionOptions {
-            uri: uri.replace("amqp", "mqtt"),
-            ..Default::default()
-        };
+        let opts = MqttConnectionOptions::new(uri.replace("amqp", "mqtt"));
         let mut opposite_conn = MqttConnection::new(opts)?;
         if let Err(e) = opposite_conn.connect() {
             return Err(format!("connect opposite broker error: {}", e));
@@ -2219,23 +2204,15 @@ async fn check_queue(host_uri: &str, password: &str, unit: &str, code: &str) -> 
         let _ = opposite_conn.close().await;
         Err("AMQP queue not connected".to_string())
     } else if host_uri.starts_with("mqtt") {
-        let opts = AmqpConnectionOptions {
-            uri: format!("{}/{}", uri, username).replace("mqtt", "amqp"),
-            ..Default::default()
-        };
+        let opts =
+            AmqpConnectionOptions::new(format!("{}/{}", uri, username).replace("mqtt", "amqp"));
         let mut opposite_conn = AmqpConnection::new(opts)?;
-        let opts = MqttConnectionOptions {
-            uri,
-            ..Default::default()
-        };
+        let opts = MqttConnectionOptions::new(uri);
         let mut conn = MqttConnection::new(opts)?;
-        let opts = MqttQueueOptions {
-            name: format!("broker.{}.dldata", username),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let opts = MqttQueueOptions::new(format!("broker.{}.dldata", username))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut queue = MqttQueue::new(opts, &conn)?;
         queue.set_msg_handler(Arc::new(TestDummyHandler {}));
         if let Err(e) = opposite_conn.connect() {

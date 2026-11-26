@@ -16,6 +16,7 @@ use axum::{
 };
 use jiff::Timestamp;
 use log::{debug, error, info, warn};
+use rustls::ClientConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{self, Map, Value};
 use tokio::time;
@@ -304,6 +305,7 @@ pub async fn init(state: &AppState, ctrl_conf: &CfgCtrl) -> Result<(), Box<dyn S
                 prefetch: Some(state.amqp_prefetch),
                 persistent: state.amqp_persistent,
                 shared_prefix: Some(state.mqtt_shared_prefix.clone()),
+                tls_config: state.tls_config.clone(),
             };
             let handler = MgrHandler {
                 model: state.model.clone(),
@@ -333,6 +335,7 @@ pub async fn init(state: &AppState, ctrl_conf: &CfgCtrl) -> Result<(), Box<dyn S
 /// Create control channel sender queue.
 pub fn new_ctrl_sender(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
+    tls_config: Option<Arc<ClientConfig>>,
     config: &CfgCtrl,
     cache: Option<Arc<dyn Cache>>,
 ) -> Result<Arc<Mutex<Queue>>, Box<dyn StdError>> {
@@ -352,6 +355,7 @@ pub fn new_ctrl_sender(
     match mq::control::new(
         conn_pool.clone(),
         &url,
+        tls_config,
         config.prefetch,
         CTRL_QUEUE_NAME,
         false,
@@ -390,6 +394,7 @@ pub fn new_ctrl_receiver(state: &AppState, config: &CfgCtrl) -> Result<Queue, Bo
     match mq::control::new(
         state.mq_conns.clone(),
         &url,
+        state.tls_config.clone(),
         config.prefetch,
         CTRL_QUEUE_NAME,
         true,
@@ -1163,6 +1168,7 @@ async fn add_manager(
         prefetch: Some(state.amqp_prefetch),
         persistent: state.amqp_persistent,
         shared_prefix: Some(state.mqtt_shared_prefix.clone()),
+        tls_config: state.tls_config.clone(),
     };
     let msg = SendCtrlMsg::AddManager {
         operation: CtrlMsgOp::ADD_MANAGER.to_string(),

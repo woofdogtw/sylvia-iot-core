@@ -321,6 +321,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
         data::new(
             &routes_state.mq_conns,
             &url,
+            None,
             config::DEF_MQ_PERSISTENT,
             handler,
         )
@@ -943,10 +944,7 @@ fn create_connections(state: &mut TestState) -> Result<TestResources, String> {
     let host = state.data_ch_host.as_ref().unwrap();
     if host.starts_with("mqtt") {
         // Create connection.
-        let mut conn = MqttConnection::new(MqttConnectionOptions {
-            uri: host.to_string(),
-            ..Default::default()
-        })?;
+        let mut conn = MqttConnection::new(MqttConnectionOptions::new(host.to_string()))?;
         if let Err(e) = conn.connect() {
             return Err(format!("new connection error: {}", e));
         }
@@ -954,13 +952,10 @@ fn create_connections(state: &mut TestState) -> Result<TestResources, String> {
 
         // Create data channel receive queue.
         let opts = QueueOptions::Mqtt(
-            MqttQueueOptions {
-                name: "broker.data".to_string(),
-                is_recv: true,
-                reliable: true,
-                broadcast: false,
-                ..Default::default()
-            },
+            MqttQueueOptions::new("broker.data".to_string())
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
             &conn,
         );
         let data_recv_handler = TestHandler::new();
@@ -974,16 +969,13 @@ fn create_connections(state: &mut TestState) -> Result<TestResources, String> {
 
         // Create application/network side send queues.
         let mut routing_queues: Vec<Box<dyn GmqQueue>> = vec![];
-        let mut opts = MqttQueueOptions {
-            name: format!(
-                "broker.network.{}.{}.dldata-result",
-                UNIT_CODE, NET_CODE_PRV
-            ),
-            is_recv: false,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let mut opts = MqttQueueOptions::new(format!(
+            "broker.network.{}.{}.dldata-result",
+            UNIT_CODE, NET_CODE_PRV
+        ))
+        .is_recv(false)
+        .reliable(true)
+        .broadcast(false);
         let mut net_dldata_result = Queue::new(QueueOptions::Mqtt(opts.clone(), &conn))?;
         net_dldata_result.set_handler(Arc::new(AppNetConsumerHandler { result_queue: None }));
         if let Err(e) = net_dldata_result.connect() {
@@ -1091,10 +1083,7 @@ fn create_connections(state: &mut TestState) -> Result<TestResources, String> {
         })
     } else {
         // Create connection.
-        let mut conn = AmqpConnection::new(AmqpConnectionOptions {
-            uri: host.to_string(),
-            ..Default::default()
-        })?;
+        let mut conn = AmqpConnection::new(AmqpConnectionOptions::new(host.to_string()))?;
         if let Err(e) = conn.connect() {
             return Err(format!("new connection error: {}", e));
         }
@@ -1102,13 +1091,10 @@ fn create_connections(state: &mut TestState) -> Result<TestResources, String> {
 
         // Create data channel receive queue.
         let opts = QueueOptions::Amqp(
-            AmqpQueueOptions {
-                name: "broker.data".to_string(),
-                is_recv: true,
-                reliable: true,
-                broadcast: false,
-                ..Default::default()
-            },
+            AmqpQueueOptions::new("broker.data".to_string())
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
             &conn,
         );
         let data_recv_handler = TestHandler::new();
@@ -1122,16 +1108,13 @@ fn create_connections(state: &mut TestState) -> Result<TestResources, String> {
 
         // Create application/network side send queues.
         let mut routing_queues: Vec<Box<dyn GmqQueue>> = vec![];
-        let mut opts = AmqpQueueOptions {
-            name: format!(
-                "broker.network.{}.{}.dldata-result",
-                UNIT_CODE, NET_CODE_PRV
-            ),
-            is_recv: false,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let mut opts = AmqpQueueOptions::new(format!(
+            "broker.network.{}.{}.dldata-result",
+            UNIT_CODE, NET_CODE_PRV
+        ))
+        .is_recv(false)
+        .reliable(true)
+        .broadcast(false);
         let mut net_dldata_result = Queue::new(QueueOptions::Amqp(opts.clone(), &conn))?;
         net_dldata_result.set_handler(Arc::new(AppNetConsumerHandler { result_queue: None }));
         if let Err(e) = net_dldata_result.connect() {

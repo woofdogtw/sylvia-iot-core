@@ -1030,30 +1030,21 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
 
         // Step 2,3.
-        let q_opts = MqttConnectionOptions {
-            uri: format!("mqtt://{}:{}@{}", user, pass, host),
-            ..Default::default()
-        };
+        let q_opts = MqttConnectionOptions::new(format!("mqtt://{}:{}@{}", user, pass, host));
         let mut conn = MqttConnection::new(q_opts)?;
         if let Err(e) = conn.connect() {
             return Err(format!("connect correct error: {}", e));
         }
-        let q_opts = MqttQueueOptions {
-            name: format!("broker.{}.uldata", user),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let q_opts = MqttQueueOptions::new(format!("broker.{}.uldata", user))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut queue = MqttQueue::new(q_opts, &conn)?;
         queue.set_msg_handler(Arc::new(TestDummyHandler {}));
-        let q_opts = MqttQueueOptions {
-            name: format!("test.{}.dldata", user),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let q_opts = MqttQueueOptions::new(format!("test.{}.dldata", user))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut wrong_queue = MqttQueue::new(q_opts, &conn)?;
         wrong_queue.set_msg_handler(Arc::new(TestDummyHandler {}));
         if let Err(e) = queue.connect() {

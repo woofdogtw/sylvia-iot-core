@@ -176,10 +176,7 @@ fn init_config() -> Result<Config> {
 
 async fn create_net_queue(config: &Config) -> Result<Queue> {
     let mut queue = if config.net_host.starts_with("amqp") {
-        let opts = AmqpConnectionOptions {
-            uri: config.net_host.clone(),
-            ..Default::default()
-        };
+        let opts = AmqpConnectionOptions::new(config.net_host.clone());
         let mut conn = match AmqpConnection::new(opts) {
             Err(e) => return Err(IoError::new(ErrorKind::ConnectionRefused, e)),
             Ok(conn) => conn,
@@ -188,13 +185,10 @@ async fn create_net_queue(config: &Config) -> Result<Queue> {
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let opts = QueueOptions::Amqp(
-            AmqpQueueOptions {
-                name: config.net_queue.clone(),
-                is_recv: false,
-                reliable: true,
-                broadcast: false,
-                ..Default::default()
-            },
+            AmqpQueueOptions::new(config.net_queue.clone())
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
             &conn,
         );
         match Queue::new(opts) {
@@ -202,10 +196,7 @@ async fn create_net_queue(config: &Config) -> Result<Queue> {
             Ok(queue) => queue,
         }
     } else if config.net_host.starts_with("mqtt") {
-        let opts = MqttConnectionOptions {
-            uri: config.net_host.clone(),
-            ..Default::default()
-        };
+        let opts = MqttConnectionOptions::new(config.net_host.clone());
         let mut conn = match MqttConnection::new(opts) {
             Err(e) => return Err(IoError::new(ErrorKind::ConnectionRefused, e)),
             Ok(conn) => conn,
@@ -214,13 +205,10 @@ async fn create_net_queue(config: &Config) -> Result<Queue> {
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let opts = QueueOptions::Mqtt(
-            MqttQueueOptions {
-                name: config.net_queue.clone(),
-                is_recv: false,
-                reliable: true,
-                broadcast: false,
-                ..Default::default()
-            },
+            MqttQueueOptions::new(config.net_queue.clone())
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
             &conn,
         );
         match Queue::new(opts) {
@@ -249,10 +237,7 @@ async fn create_net_queue(config: &Config) -> Result<Queue> {
 
 async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)> {
     let mut queue = if config.app_host.starts_with("amqp") {
-        let opts = AmqpConnectionOptions {
-            uri: config.app_host.clone(),
-            ..Default::default()
-        };
+        let opts = AmqpConnectionOptions::new(config.app_host.clone());
         let mut conn = match AmqpConnection::new(opts) {
             Err(e) => return Err(IoError::new(ErrorKind::ConnectionRefused, e)),
             Ok(conn) => conn,
@@ -261,14 +246,11 @@ async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let opts = QueueOptions::Amqp(
-            AmqpQueueOptions {
-                name: config.app_queue.clone(),
-                is_recv: true,
-                reliable: true,
-                broadcast: false,
-                prefetch: 100,
-                ..Default::default()
-            },
+            AmqpQueueOptions::new(config.app_queue.clone())
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false)
+                .prefetch(100),
             &conn,
         );
         match Queue::new(opts) {
@@ -276,10 +258,7 @@ async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)
             Ok(queue) => queue,
         }
     } else if config.app_host.starts_with("mqtt") {
-        let opts = MqttConnectionOptions {
-            uri: config.app_host.clone(),
-            ..Default::default()
-        };
+        let opts = MqttConnectionOptions::new(config.app_host.clone());
         let mut conn = match MqttConnection::new(opts) {
             Err(e) => return Err(IoError::new(ErrorKind::ConnectionRefused, e)),
             Ok(conn) => conn,
@@ -288,13 +267,10 @@ async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let opts = QueueOptions::Mqtt(
-            MqttQueueOptions {
-                name: config.app_queue.clone(),
-                is_recv: true,
-                reliable: true,
-                broadcast: false,
-                ..Default::default()
-            },
+            MqttQueueOptions::new(config.app_queue.clone())
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
             &conn,
         );
         match Queue::new(opts) {

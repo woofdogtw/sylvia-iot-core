@@ -8,12 +8,12 @@ use async_trait::async_trait;
 use laboratory::{SpecContext, expect};
 use tokio::{net::TcpListener, time};
 
+use super::{STATE, TestState};
+use crate::tls;
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions,
     connection::{EventHandler, GmqConnection, Status},
 };
-
-use super::{STATE, TestState};
 
 struct TestConnectHandler {
     pub recv_connected: Arc<Mutex<bool>>,
@@ -91,29 +91,21 @@ pub fn new_default(_context: &mut SpecContext<TestState>) -> Result<(), String> 
 
 /// Test zero value options.
 pub fn new_zero(_context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let opts = AmqpConnectionOptions {
-        uri: "amqp://localhost/".to_string(),
-        connect_timeout_millis: 0,
-        reconnect_millis: 0,
-    };
+    let opts = AmqpConnectionOptions::new("amqp://localhost/".to_string())
+        .connect_timeout_millis(0)
+        .reconnect_millis(0);
     let conn = AmqpConnection::new(opts);
     expect(conn.is_ok()).to_equal(true)
 }
 
 /// Test options with wrong values.
 pub fn new_wrong_opts(_context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let opts = AmqpConnectionOptions {
-        uri: "amq://localhost".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpConnectionOptions::new("amq://localhost".to_string());
     let conn = AmqpConnection::new(opts);
     expect(conn.is_err()).to_equal(true)?;
 
     // The error message must not contain the password.
-    let opts = AmqpConnectionOptions {
-        uri: "amqp:user:secret@localhost".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpConnectionOptions::new("amqp:user:secret@localhost".to_string());
     match AmqpConnection::new(opts) {
         Err(e) => {
             if e.contains("secret") {
@@ -236,12 +228,9 @@ pub fn connect_timeout(context: &mut SpecContext<TestState>) -> Result<(), Strin
         }
     });
 
-    let opts = AmqpConnectionOptions {
-        uri: format!("amqp://127.0.0.1:{}", port),
-        connect_timeout_millis: 1000,
-        reconnect_millis: 1000,
-        ..Default::default()
-    };
+    let opts = AmqpConnectionOptions::new(format!("amqp://127.0.0.1:{}", port))
+        .connect_timeout_millis(1000)
+        .reconnect_millis(1000);
     let mut conn = match AmqpConnection::new(opts) {
         Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
         Ok(conn) => conn,
@@ -291,12 +280,9 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
         }
     });
 
-    let opts = AmqpConnectionOptions {
-        uri: format!("amqp://127.0.0.1:{}", port),
-        connect_timeout_millis: 1000,
-        reconnect_millis: 2000,
-        ..Default::default()
-    };
+    let opts = AmqpConnectionOptions::new(format!("amqp://127.0.0.1:{}", port))
+        .connect_timeout_millis(1000)
+        .reconnect_millis(2000);
     let mut conn = match AmqpConnection::new(opts) {
         Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
         Ok(conn) => conn,
@@ -354,10 +340,7 @@ pub fn connect_ipv6(context: &mut SpecContext<TestState>) -> Result<(), String> 
         }
     });
 
-    let opts = AmqpConnectionOptions {
-        uri: format!("amqp://[::1]:{}", port),
-        ..Default::default()
-    };
+    let opts = AmqpConnectionOptions::new(format!("amqp://[::1]:{}", port));
     let mut conn = match AmqpConnection::new(opts) {
         Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
         Ok(conn) => conn,
@@ -382,6 +365,42 @@ pub fn connect_ipv6(context: &mut SpecContext<TestState>) -> Result<(), String> 
     });
     server.abort();
     result
+}
+
+/// Test connecting with TLS configurations.
+pub fn connect_tls(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let ca = Some(tls::ca_config()?);
+    let insecure = Some(tls::insecure_config()?);
+    // The test certificate does not contain 127.0.0.2.
+    let cases = [
+        ("amqps://localhost", None, false),
+        ("amqps://localhost", ca.clone(), true),
+        ("amqps://127.0.0.2", ca, false),
+        ("amqps://127.0.0.2", insecure, true),
+    ];
+    for (i, (uri, tls, connected)) in cases.into_iter().enumerate() {
+        let opts = AmqpConnectionOptions::new(uri).tls_config(tls);
+        let mut conn = match AmqpConnection::new(opts) {
+            Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+            Ok(conn) => conn,
+        };
+        state.conn.push(Box::new(conn.clone()));
+        let conn: &mut dyn GmqConnection = &mut conn;
+        if let Err(e) = conn.connect() {
+            return Err(format!("GmqConnection::connect() error: {}", e));
+        }
+        let result = match connected {
+            false => state.runtime.block_on(wait_not_connected(conn)),
+            true => state.runtime.block_on(wait_connected(conn)),
+        };
+        if let Err(e) = result {
+            return Err(format!("case {} ({}): {}", i, uri, e));
+        }
+    }
+    Ok(())
 }
 
 /// Test remove handlers.
@@ -514,4 +533,15 @@ async fn wait_connected(conn: &dyn GmqConnection) -> Result<(), String> {
         retry = retry - 1;
     }
     Err("not connected".to_string())
+}
+
+/// To check the connection is not connected for 2 seconds.
+async fn wait_not_connected(conn: &dyn GmqConnection) -> Result<(), String> {
+    for _ in 0..200 {
+        time::sleep(Duration::from_millis(10)).await;
+        if conn.status() == Status::Connected {
+            return Err("unexpected connected".to_string());
+        }
+    }
+    Ok(())
 }

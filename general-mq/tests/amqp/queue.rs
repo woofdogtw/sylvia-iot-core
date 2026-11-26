@@ -145,11 +145,7 @@ pub fn new_default(_context: &mut SpecContext<TestState>) -> Result<(), String> 
         Ok(conn) => conn,
     };
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reconnect_millis: 0,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).reconnect_millis(0);
     let queue = AmqpQueue::new(opts, &conn);
     expect(queue.is_ok()).to_equal(true)
 }
@@ -161,26 +157,17 @@ pub fn new_wrong_opts(_context: &mut SpecContext<TestState>) -> Result<(), Strin
         Ok(conn) => conn,
     };
 
-    let opts = AmqpQueueOptions {
-        name: "".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("".to_string());
     let queue = AmqpQueue::new(opts, &conn);
     expect(queue.is_err()).to_equal(true)?;
 
-    let opts = AmqpQueueOptions {
-        name: "A@".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("A@".to_string());
     let queue = AmqpQueue::new(opts, &conn);
     expect(queue.is_err()).to_equal(true)?;
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        prefetch: 0,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string())
+        .is_recv(true)
+        .prefetch(0);
     let queue = AmqpQueue::new(opts, &conn);
     expect(queue.is_err()).to_equal(true)
 }
@@ -192,10 +179,7 @@ pub fn properties(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         Ok(conn) => conn,
     };
 
-    let opts = AmqpQueueOptions {
-        name: "name-send".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name-send".to_string());
     let queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -208,11 +192,7 @@ pub fn properties(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         return Err("send queue status not Closed".to_string());
     }
 
-    let opts = AmqpQueueOptions {
-        name: "name-recv".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name-recv".to_string()).is_recv(true);
     let queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -238,11 +218,7 @@ pub fn connect_no_handler(context: &mut SpecContext<TestState>) -> Result<(), St
         Ok(conn) => conn,
     };
     state.conn = vec![Box::new(conn.clone())];
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -306,11 +282,7 @@ pub fn connect_after_connect(context: &mut SpecContext<TestState>) -> Result<(),
         Ok(conn) => conn,
     };
     state.conn = vec![Box::new(conn.clone())];
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -336,11 +308,7 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
         Ok(conn) => conn,
     };
     state.conn = vec![Box::new(conn.clone())];
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reconnect_millis: 3000,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).reconnect_millis(3000);
     let mut queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -506,11 +474,7 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
         Ok(conn) => conn,
     };
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() recv error: {}", e)),
         Ok(q) => q,
@@ -528,11 +492,7 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
         Ok(()) => return Err("send to recv queue should error".to_string()),
     }
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: false,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).is_recv(false);
     let queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() send error: {}", e)),
         Ok(q) => q,
@@ -556,11 +516,7 @@ pub fn mq_new_default(_context: &mut SpecContext<TestState>) -> Result<(), Strin
     };
 
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            reconnect_millis: 0,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).reconnect_millis(0),
         &conn,
     );
     let queue = Queue::new(opts);
@@ -574,33 +530,18 @@ pub fn mq_new_wrong_opts(_context: &mut SpecContext<TestState>) -> Result<(), St
         Ok(conn) => conn,
     };
 
-    let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "".to_string(),
-            ..Default::default()
-        },
-        &conn,
-    );
+    let opts = QueueOptions::Amqp(AmqpQueueOptions::new("".to_string()), &conn);
+    let queue = Queue::new(opts);
+    expect(queue.is_err()).to_equal(true)?;
+
+    let opts = QueueOptions::Amqp(AmqpQueueOptions::new("A@".to_string()), &conn);
     let queue = Queue::new(opts);
     expect(queue.is_err()).to_equal(true)?;
 
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "A@".to_string(),
-            ..Default::default()
-        },
-        &conn,
-    );
-    let queue = Queue::new(opts);
-    expect(queue.is_err()).to_equal(true)?;
-
-    let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            prefetch: 0,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string())
+            .is_recv(true)
+            .prefetch(0),
         &conn,
     );
     let queue = Queue::new(opts);
@@ -614,13 +555,7 @@ pub fn mq_properties(_context: &mut SpecContext<TestState>) -> Result<(), String
         Ok(conn) => conn,
     };
 
-    let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name-send".to_string(),
-            ..Default::default()
-        },
-        &conn,
-    );
+    let opts = QueueOptions::Amqp(AmqpQueueOptions::new("name-send".to_string()), &conn);
     let queue = match Queue::new(opts) {
         Err(e) => return Err(format!("Queue::new() error: {}", e)),
         Ok(q) => q,
@@ -634,11 +569,7 @@ pub fn mq_properties(_context: &mut SpecContext<TestState>) -> Result<(), String
     }
 
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name-recv".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name-recv".to_string()).is_recv(true),
         &conn,
     );
     let queue = match Queue::new(opts) {
@@ -667,11 +598,7 @@ pub fn mq_connect_no_handler(context: &mut SpecContext<TestState>) -> Result<(),
     };
     state.conn = vec![Box::new(conn.clone())];
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -738,11 +665,7 @@ pub fn mq_connect_after_connect(context: &mut SpecContext<TestState>) -> Result<
     };
     state.conn = vec![Box::new(conn.clone())];
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -895,11 +818,7 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
     };
 
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -920,11 +839,7 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
     }
 
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: false,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).is_recv(false),
         &conn,
     );
     let queue = match Queue::new(opts) {
@@ -1004,10 +919,7 @@ pub fn data_unicast_1to1(context: &mut SpecContext<TestState>) -> Result<(), Str
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string());
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1070,10 +982,7 @@ pub fn data_unicast_1to3(context: &mut SpecContext<TestState>) -> Result<(), Str
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string());
     let handlers = create_msg_rsc(state, &mut resources, &opts, 3)?;
 
     for queue in resources.queues.iter() {
@@ -1168,11 +1077,7 @@ pub fn data_broadcast_1to1(context: &mut SpecContext<TestState>) -> Result<(), S
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        broadcast: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).broadcast(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1235,11 +1140,7 @@ pub fn data_broadcast_1to3(context: &mut SpecContext<TestState>) -> Result<(), S
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        broadcast: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).broadcast(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 3)?;
 
     for queue in resources.queues.iter() {
@@ -1334,11 +1235,7 @@ pub fn data_reliable(context: &mut SpecContext<TestState>) -> Result<(), String>
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reliable: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).reliable(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1437,11 +1334,7 @@ pub fn data_best_effort(context: &mut SpecContext<TestState>) -> Result<(), Stri
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reliable: false,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).reliable(false);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1539,12 +1432,9 @@ pub fn data_persistent(context: &mut SpecContext<TestState>) -> Result<(), Strin
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reliable: true,
-        persistent: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string())
+        .reliable(true)
+        .persistent(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1642,11 +1532,7 @@ pub fn data_nack(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reliable: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).reliable(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1728,11 +1614,7 @@ fn create_conn_rsc(
     };
     state.conn = vec![Box::new(conn.clone())];
     resources.conn = vec![Box::new(conn.clone())];
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -1772,11 +1654,7 @@ fn mq_create_conn_rsc(
     state.conn = vec![Box::new(conn.clone())];
     resources.conn = vec![Box::new(conn.clone())];
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {

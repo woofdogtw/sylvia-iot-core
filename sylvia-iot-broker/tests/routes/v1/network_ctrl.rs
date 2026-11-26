@@ -189,24 +189,20 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
 
     // Create connections and queues for receiving network control messages.
     let mut test_conns: Vec<Box<dyn GmqConnection>> = vec![];
-    let mut amqp_conn = match AmqpConnection::new(AmqpConnectionOptions {
-        uri: TEST_AMQP_HOST_URI.to_string(),
-        ..Default::default()
-    }) {
-        Err(e) => panic!("new AMQP connection error: {}", e),
-        Ok(conn) => conn,
-    };
+    let mut amqp_conn =
+        match AmqpConnection::new(AmqpConnectionOptions::new(TEST_AMQP_HOST_URI.to_string())) {
+            Err(e) => panic!("new AMQP connection error: {}", e),
+            Ok(conn) => conn,
+        };
     if let Err(e) = amqp_conn.connect() {
         panic!("connect AMQP connection error: {}", e);
     }
     test_conns.push(Box::new(amqp_conn.clone()));
-    let mut mqtt_conn = match MqttConnection::new(MqttConnectionOptions {
-        uri: TEST_MQTT_HOST_URI.to_string(),
-        ..Default::default()
-    }) {
-        Err(e) => panic!("new MQTT connection error: {}", e),
-        Ok(conn) => conn,
-    };
+    let mut mqtt_conn =
+        match MqttConnection::new(MqttConnectionOptions::new(TEST_MQTT_HOST_URI.to_string())) {
+            Err(e) => panic!("new MQTT connection error: {}", e),
+            Ok(conn) => conn,
+        };
     if let Err(e) = mqtt_conn.connect() {
         panic!("connect MQTT connection error: {}", e);
     }
@@ -214,13 +210,13 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     state.test_conns = Some(test_conns);
     let dummy_handler = Arc::new(NetCtrlHandler::new()); // only used for receive unexpected messages.
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: format!("broker.network.{}.{}.ctrl", UNIT_CODE, NET_CODE_PRV),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new(format!(
+            "broker.network.{}.{}.ctrl",
+            UNIT_CODE, NET_CODE_PRV
+        ))
+        .is_recv(true)
+        .reliable(true)
+        .broadcast(false),
         &amqp_conn,
     );
     let mut q = match Queue::new(opts) {
@@ -233,13 +229,10 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     }
     state.netctrl_queue_amqp = Some(q);
     let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: format!("broker.network.{}.{}.ctrl", "_", NET_CODE_PUB),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        },
+        MqttQueueOptions::new(format!("broker.network.{}.{}.ctrl", "_", NET_CODE_PUB))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false),
         &mqtt_conn,
     );
     let mut q = match Queue::new(opts) {

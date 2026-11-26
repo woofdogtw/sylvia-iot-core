@@ -29,21 +29,29 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 
 ## 共同設定
 
-| JSON5             | 命令列參數        | 環境變數              | 預設值    | 說明 |
-| -                 | -                 | -                     | -         | - |
-| log.level         | log.level         | LOG_LEVEL             | info      | Log 等級。參照範例 |
-| log.style         | log.style         | LOG_STYLE             | json      | Log 樣式。參照範例 |
-| server.httpPort   | log.httpport      | SERVER_HTTP_PORT      | 1080      | HTTP 監聽連接埠 |
-| server.httpsPort  | log.httpsport     | SERVER_HTTPS_PORT     | 1443      | HTTPS 監聽連接埠 |
-| server.cacertFile | log.cacertfile    | SERVER_CACERT_FILE    |           | HTTPS 根憑證擋位置 |
-| server.certFile   | log.certfile      | SERVER_CERT_FILE      |           | HTTPS 憑證擋位置 |
-| server.keyFile    | log.keyfile       | SERVER_KEY_FILE       |           | HTTPS 私鑰位置 |
-| server.staticPath | log.static        | SERVER_STATIC_PATH    |           | 靜態檔案目錄位置 |
+| JSON5                 | 命令列參數            | 環境變數               | 預設值 | 說明 |
+| -                     | -                     | -                      | -      | - |
+| log.level             | log.level             | LOG_LEVEL              | info   | Log 等級。參照範例 |
+| log.style             | log.style             | LOG_STYLE              | json   | Log 樣式。參照範例 |
+| server.httpPort       | log.httpport          | SERVER_HTTP_PORT       | 1080   | HTTP 監聽連接埠 |
+| server.httpsPort      | log.httpsport         | SERVER_HTTPS_PORT      | 1443   | HTTPS 監聽連接埠 |
+| server.cacertFile     | log.cacertfile        | SERVER_CACERT_FILE     |        | HTTPS 根憑證擋位置 |
+| server.certFile       | log.certfile          | SERVER_CERT_FILE       |        | HTTPS 憑證擋位置 |
+| server.keyFile        | log.keyfile           | SERVER_KEY_FILE        |        | HTTPS 私鑰位置 |
+| server.staticPath     | log.static            | SERVER_STATIC_PATH     |        | 靜態檔案目錄位置 |
+| client.connectTimeout | client.connecttimeout | CLIENT_CONNECT_TIMEOUT | 10000  | HTTP 和訊息佇列用戶端的連線逾時（毫秒） |
+| client.readTimeout    | client.readtimeout    | CLIENT_READ_TIMEOUT    | 30000  | HTTP 用戶端兩次讀取之間的閒置逾時（毫秒） |
+| client.cacertFile     | client.cacertfile     | CLIENT_CACERT_FILE     |        | HTTP 和訊息佇列用戶端信任的 CA 憑證檔位置 |
+| client.insecure       | client.insecure       | CLIENT_INSECURE        | false  | HTTP 和訊息佇列用戶端跳過伺服器憑證驗證 |
 
 ### 詳細說明
 
 - 目前還未使用根憑證。
 - 必須同時使用憑證和私鑰才能啟用 HTTPS 服務。
+- `client` 套用在所有服務的 HTTP 用戶端（例如呼叫 auth、broker 的 API）和訊息佇列連線（`amqps`、`mqtts`）。
+    - `client.cacertFile` 是 PEM 檔，除了系統的 CA 憑證之外，也信任檔案裡的憑證。用於自簽憑證。
+    - `client.insecure` 會跳過所有伺服器憑證的驗證，**只用於開發和測試**。
+    - 沒有設定 `client.cacertFile` 和 `client.insecure` 時，用戶端使用預設的憑證驗證方式。
 
 ## API Scopes
 
@@ -200,9 +208,13 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 | coremgr.mq.rabbitmq.ttl               | coremgr.mq.rabbitmq.ttl               | COREMGR_MQ_RABBITMQ_TTL               |                               | RabbitMQ 預設佇列訊息存活長度（秒） |
 | coremgr.mq.rabbitmq.length            | coremgr.mq.rabbitmq.length            | COREMGR_MQ_RABBITMQ_LENGTH            |                               | RabbitMQ 預設佇列訊息最多個數 |
 | coremgr.mq.rabbitmq.hosts             | coremgr.mq.rabbitmq.hosts             | COREMGR_MQ_RABBITMQ_HOSTS             |                               | unit 可使用的 RabbitMQ 主機 |
+| coremgr.mq.rabbitmq.apiScheme         | coremgr.mq.rabbitmq.apischeme         | COREMGR_MQ_RABBITMQ_APISCHEME         | http                          | RabbitMQ 管理 API 的 scheme（`http` 或 `https`） |
+| coremgr.mq.rabbitmq.apiPort           | coremgr.mq.rabbitmq.apiport           | COREMGR_MQ_RABBITMQ_APIPORT           | 15672                         | RabbitMQ 管理 API 連接埠 |
 | coremgr.mq.emqx.apiKey                | coremgr.mq.emqx.apikey                | COREMGR_MQ_EMQX_APIKEY                |                               | EMQX 管理 API key |
 | coremgr.mq.emqx.apiSecret             | coremgr.mq.emqx.apisecret             | COREMGR_MQ_EMQX_APISECRET             |                               | EMQX 管理 API secret |
 | coremgr.mq.emqx.hosts                 | coremgr.mq.emqx.hosts                 | COREMGR_MQ_EMQX_HOSTS                 |                               | unit 可使用的 EMQX 主機 |
+| coremgr.mq.emqx.apiScheme             | coremgr.mq.emqx.apischeme             | COREMGR_MQ_EMQX_APISCHEME             | http                          | EMQX 管理 API 的 scheme（`http` 或 `https`） |
+| coremgr.mq.emqx.apiPort               | coremgr.mq.emqx.apiport               | COREMGR_MQ_EMQX_APIPORT               | 18083                         | EMQX 管理 API 連接埠 |
 | coremgr.mq.rumqttd.mqttPort           | coremgr.mq.rumqttd.mqtt-port          | COREMGR_MQ_RUMQTTD_MQTT_PORT          | 1883                          | rumqttd MQTT 連接埠 |
 | coremgr.mq.rumqttd.mqttsPort          | coremgr.mq.rumqttd.mqtts-port         | COREMGR_MQ_RUMQTTD_MQTTS_PORT         | 8883                          | rumqttd MQTTS 連接埠 |
 | coremgr.mq.rumqttd.consolePort        | coremgr.mq.rumqttd.console-port       | COREMGR_MQ_RUMQTTD_CONSOLE_PORT       | 18083                         | rumqttd 管理 API 連接埠 |

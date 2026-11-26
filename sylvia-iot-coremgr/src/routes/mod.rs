@@ -10,13 +10,14 @@ use async_trait::async_trait;
 use axum::Router;
 use log::{error, info, warn};
 use reqwest;
+use rustls::ClientConfig;
 use url::Url;
 
 use general_mq::{
     Queue,
     queue::{EventHandler as QueueEventHandler, GmqQueue, Message, MessageHandler, Status},
 };
-use sylvia_iot_corelib::constants::MqEngine;
+use sylvia_iot_corelib::{client_config, constants::MqEngine};
 
 use crate::libs::{
     config::{self, Config, MqHost},
@@ -133,8 +134,12 @@ impl MessageHandler for DataSenderHandler {
 pub async fn new_state(
     scope_path: &'static str,
     conf: &Config,
+    client_conf: &client_config::Config,
 ) -> Result<State, Box<dyn StdError>> {
     let conf = config::apply_default(conf);
+    let client_conf = client_config::apply_default(client_conf);
+    let tls_config = client_config::tls_config(&client_conf)?;
+    let client = client_config::http_client(&client_conf, tls_config.as_deref())?;
     let auth_base = conf.auth.as_ref().unwrap().clone();
     let broker_base = conf.broker.as_ref().unwrap().clone();
     let mq_engine = conf.mq.as_ref().unwrap().engine.as_ref().unwrap();
@@ -145,6 +150,8 @@ pub async fn new_state(
             password: rabbitmq.password.as_ref().unwrap().clone(),
             ttl: rabbitmq.ttl,
             length: rabbitmq.length,
+            api_scheme: rabbitmq.api_scheme.as_ref().unwrap().clone(),
+            api_port: rabbitmq.api_port.unwrap(),
         })
     };
     let amqp_hosts = {
@@ -158,6 +165,8 @@ pub async fn new_state(
             let state = MqttState::Emqx(EmqxOpts {
                 api_key: emqx.api_key.as_ref().unwrap().clone(),
                 api_secret: emqx.api_secret.as_ref().unwrap().clone(),
+                api_scheme: emqx.api_scheme.as_ref().unwrap().clone(),
+                api_port: emqx.api_port.unwrap(),
             });
             (state, check_mq_hosts("emqx", &emqx.hosts)?)
         }
@@ -168,7 +177,7 @@ pub async fn new_state(
         None => None,
         Some(conf) => match conf.url.as_ref() {
             None => None,
-            Some(_) => Some(new_data_sender(&mq_conns, conf)?),
+            Some(_) => Some(new_data_sender(&mq_conns, tls_config, conf)?),
         },
     };
     let state = State {
@@ -178,7 +187,7 @@ pub async fn new_state(
         },
         auth_base,
         broker_base,
-        client: reqwest::Client::new(),
+        client,
         amqp,
         mqtt,
         mq_hosts: MqHosts {
@@ -313,6 +322,7 @@ fn normalize_mq_host(host: &str) -> Option<String> {
 /// Create data channel sender queue.
 fn new_data_sender(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
+    tls_config: Option<Arc<ClientConfig>>,
     config: &config::CoremgrData,
 ) -> Result<Queue, Box<dyn StdError>> {
     let url = match config.url.as_ref() {
@@ -332,7 +342,13 @@ fn new_data_sender(
         Some(persistent) => persistent,
     };
 
-    match mq::data::new(conn_pool, &url, persistent, Arc::new(DataSenderHandler {})) {
+    match mq::data::new(
+        conn_pool,
+        &url,
+        tls_config,
+        persistent,
+        Arc::new(DataSenderHandler {}),
+    ) {
         Err(e) => Err(Box::new(IoError::new(ErrorKind::InvalidInput, e))),
         Ok(q) => Ok(q),
     }

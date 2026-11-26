@@ -2,13 +2,25 @@ use laboratory::{LabResult, describe};
 
 mod libs;
 
-use libs::{err, http, logger, role, server_config, strings, timestamp, version};
+use libs::{client_config, err, http, logger, role, server_config, strings, timestamp, version};
 
 pub struct TestState;
 
 #[test]
 pub fn integration_test() -> LabResult {
     describe("full test", |context| {
+        context.describe("client_config", |context| {
+            context.it("apply_default", client_config::apply_default);
+            context.it("reg_args", client_config::reg_args);
+            context.it("read_args", client_config::read_args);
+            context.it("tls_config", client_config::tls_config);
+            context.it("http_client with TLS", client_config::http_client_tls);
+            context.it(
+                "http_client with read timeout",
+                client_config::http_client_timeout,
+            );
+        });
+
         context.describe("err", |context| {
             context.it("to_json", err::to_json);
             context.it("ErrResp::fmt", err::fmt);

@@ -1,3 +1,4 @@
+pub use sylvia_iot_corelib::client_config;
 pub use sylvia_iot_corelib::err;
 pub use sylvia_iot_corelib::http;
 pub use sylvia_iot_corelib::logger;
