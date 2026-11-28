@@ -561,6 +561,28 @@ pub fn get_policies(context: &mut SpecContext<TestState>) -> Result<(), String> 
                 }
             }
         }
+        // Only one of TTL and length.
+        let dataset = [
+            (None, Some(30), Some(0), Some(30)),
+            (Some(40), Some(0), Some(40), Some(0)),
+        ];
+        for (ttl, length, expect_ttl, expect_length) in dataset {
+            let policies = rabbitmq::BrokerPolicies { ttl, length };
+            if let Err(e) = rabbitmq::put_policies(client, opts, host, user, &policies).await {
+                return Err(format!("put_policies {:?} {:?} error: {}", ttl, length, e));
+            }
+            match rabbitmq::get_policies(client, opts, host, user).await {
+                Err(e) => return Err(format!("get_policies {:?} {:?} error: {}", ttl, length, e)),
+                Ok(value) => {
+                    if value.ttl != expect_ttl || value.length != expect_length {
+                        return Err(format!(
+                            "get {:?} {:?}, not {:?} {:?}",
+                            value.ttl, value.length, expect_ttl, expect_length
+                        ));
+                    }
+                }
+            }
+        }
         let policies = rabbitmq::BrokerPolicies {
             ttl: Some(0),
             length: Some(0),

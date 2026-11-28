@@ -37,8 +37,13 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
             "POST /oauth2/token with client credentials",
             api::post_token_client,
         );
+        context.it(
+            "POST /oauth2/token with invalid Basic headers",
+            api::post_token_basic_auth,
+        );
         context.it("POST /oauth2/refresh", api::post_refresh);
         context.it("middleware with API scopes", api::middleware_api_scope);
+        context.it("middleware with invalid tokens", api::middleware_invalid);
 
         context
             .before_all(move |state| {
@@ -102,6 +107,12 @@ fn before_all_dataset(runtime: &Runtime, model: &dyn Model) {
         client.redirect_uris = vec![":://".to_string()];
         if let Err(e) = model.client().add(&client).await {
             println!("add client bad-redirect error: {}", e);
+        }
+
+        let mut client = create_client("bad-scope", "dev", Some("bad-scope".to_string()));
+        client.scopes = vec!["bad\"scope".to_string()];
+        if let Err(e) = model.client().add(&client).await {
+            println!("add client bad-scope error: {}", e);
         }
     });
 }

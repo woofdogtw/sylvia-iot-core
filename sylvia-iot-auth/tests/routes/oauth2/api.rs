@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use axum::{
     Router,
+    body::Bytes,
     http::{HeaderValue, Method, StatusCode, header},
     response::IntoResponse,
     routing,
@@ -986,6 +987,40 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 expect(user.password.as_str()).to_equal(hash.as_str())?;
             }
         }
+    }
+
+    // Disabled or expired users cannot log in with the correct password.
+    let dataset = [
+        UserUpdates {
+            disabled_at: Some(Some(Timestamp::now())),
+            ..Default::default()
+        },
+        UserUpdates {
+            disabled_at: Some(None),
+            expired_at: Some(Some(Timestamp::now())),
+            ..Default::default()
+        },
+    ];
+    for updates in dataset.iter() {
+        if let Err(e) = runtime.block_on(async { model.user().update("legacy", updates).await }) {
+            return Err(format!("update user error: {}", e));
+        }
+        test_post_login(
+            runtime,
+            routes_state,
+            Some(&params),
+            None,
+            ("legacy", "legacy"),
+            StatusCode::BAD_REQUEST,
+            INVALID_AUTH,
+        )?;
+    }
+    let updates = UserUpdates {
+        expired_at: Some(None),
+        ..Default::default()
+    };
+    if let Err(e) = runtime.block_on(async { model.user().update("legacy", &updates).await }) {
+        return Err(format!("update user error: {}", e));
     }
 
     // Tokens of disabled or expired users are invalid.
@@ -2389,4 +2424,205 @@ fn test_post_refresh(
 
 async fn dummy_handler() -> impl IntoResponse {
     StatusCode::NO_CONTENT
+}
+
+/// Test `POST /oauth2/token` with invalid Basic Authorization headers.
+pub fn post_token_basic_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+
+    let app = Router::new().merge(routes::new_service(&routes_state));
+    let server = TestServer::new(app);
+    let params = request::PostTokenClientRequest {
+        grant_type: "client_credentials".to_string(),
+        scope: None,
+    };
+    let basic = HeaderValue::from_static("Basic cHJpdmF0ZTpwcml2YXRl");
+    let dataset: Vec<(Vec<HeaderValue>, StatusCode)> = vec![
+        // Not visible ASCII characters.
+        (
+            vec![HeaderValue::from_bytes(b"Basic \xff").unwrap()],
+            StatusCode::BAD_REQUEST,
+        ),
+        // Multiple headers.
+        (vec![basic.clone(), basic.clone()], StatusCode::BAD_REQUEST),
+        (
+            vec![HeaderValue::from_static("Bearer token")],
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            vec![HeaderValue::from_static("Basic")],
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            vec![HeaderValue::from_static("Basic !!!!")],
+            StatusCode::BAD_REQUEST,
+        ),
+        // `test` without the password.
+        (
+            vec![HeaderValue::from_static("Basic dGVzdA==")],
+            StatusCode::BAD_REQUEST,
+        ),
+        // The user is not UTF-8 (`\xff:a`).
+        (
+            vec![HeaderValue::from_static("Basic /zph")],
+            StatusCode::BAD_REQUEST,
+        ),
+        // `test:` without padding is decoded, but the client is invalid.
+        (
+            vec![HeaderValue::from_static("Basic dGVzdDo")],
+            StatusCode::UNAUTHORIZED,
+        ),
+        // `nonexist:pass` with a nonexistent client.
+        (
+            vec![HeaderValue::from_static("Basic bm9uZXhpc3Q6cGFzcw==")],
+            StatusCode::UNAUTHORIZED,
+        ),
+        // `bad-scope:bad-scope` with an invalid scope of the client.
+        (
+            vec![HeaderValue::from_static(
+                "Basic YmFkLXNjb3BlOmJhZC1zY29wZQ==",
+            )],
+            StatusCode::UNAUTHORIZED,
+        ),
+        // `a\0:b` with a NUL character in the user.
+        (
+            vec![HeaderValue::from_static("Basic YQA6Yg==")],
+            StatusCode::BAD_REQUEST,
+        ),
+    ];
+    // The built-in redirect path.
+    let resp = runtime.block_on(async { server.get("/auth/oauth2/redirect").await });
+    expect(resp.status_code()).to_equal(StatusCode::OK)?;
+
+    for (headers, expect_status) in dataset {
+        let mut req = server.post("/auth/oauth2/token");
+        for header in headers.iter() {
+            req = req.add_header(header::AUTHORIZATION, header.clone());
+        }
+        let resp = runtime.block_on(async { req.form(&params).await });
+        if resp.status_code() != expect_status {
+            return Err(format!(
+                "header {:?} response {} not {}",
+                headers,
+                resp.status_code(),
+                expect_status
+            ));
+        }
+    }
+
+    // NUL characters in the query or the form body.
+    let uris = [
+        "/auth/oauth2/auth?state=a%00b",
+        "/auth/oauth2/login?state=a%00b",
+        "/auth/oauth2/authorize?state=a%00b",
+    ];
+    for uri in uris {
+        let resp = runtime.block_on(async { server.get(uri).await });
+        if resp.status_code() != StatusCode::BAD_REQUEST {
+            return Err(format!("GET {} response {}", uri, resp.status_code()));
+        }
+    }
+    let params = request::PostTokenClientRequest {
+        grant_type: "client_credentials".to_string(),
+        scope: Some("a\0b".to_string()),
+    };
+    let req = server
+        .post("/auth/oauth2/token")
+        .add_header(header::AUTHORIZATION, basic.clone());
+    let resp = runtime.block_on(async { req.form(&params).await });
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    let req = server
+        .post("/auth/oauth2/login")
+        .content_type("application/x-www-form-urlencoded")
+        .bytes(Bytes::from_static(b"account=a\0b&password=pass"));
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    let req = server
+        .post("/auth/oauth2/refresh")
+        .add_header(header::AUTHORIZATION, basic.clone())
+        .content_type("application/x-www-form-urlencoded")
+        .bytes(Bytes::from_static(
+            b"grant_type=refresh_token&refresh_token=a%00b",
+        ));
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    let req = server
+        .post("/auth/oauth2/authorize")
+        .content_type("application/x-www-form-urlencoded")
+        .bytes(Bytes::from_static(b"state=a%00b"));
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+
+    // The body exceeds the default limit (2 MiB).
+    let req = server
+        .post("/auth/oauth2/login")
+        .content_type("application/x-www-form-urlencoded")
+        .bytes(Bytes::from(vec![b'a'; 3 * 1024 * 1024]));
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)
+}
+
+/// Test the middleware with tokens of nonexistent users or clients, and invalid headers.
+pub fn middleware_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let model = state.routes_state.as_ref().unwrap().model.clone();
+    let runtime = state.runtime.as_ref().unwrap();
+
+    let now = Timestamp::now();
+    let tokens = [
+        ("token_no_user", "no-user", "public"),
+        ("token_no_client", "dev", "no-client"),
+    ];
+    for (token, user_id, client_id) in tokens {
+        let access = AccessToken {
+            access_token: token.to_string(),
+            refresh_token: None,
+            expires_at: now + SignedDuration::from_hours(1),
+            scope: None,
+            client_id: client_id.to_string(),
+            redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+            user_id: user_id.to_string(),
+        };
+        if let Err(e) = runtime.block_on(async { model.access_token().add(&access).await }) {
+            return Err(format!("add access token {} error: {}", token, e));
+        }
+    }
+
+    let app = Router::new()
+        .route("/", routing::get(dummy_handler))
+        .layer(AuthService::new(&model, HashMap::new()));
+    let server = TestServer::new(app);
+    let dataset = [
+        (
+            HeaderValue::from_static("Bearer token_no_user"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            HeaderValue::from_static("Bearer token_no_client"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            HeaderValue::from_bytes(b"Bearer \xff").unwrap(),
+            StatusCode::BAD_REQUEST,
+        ),
+    ];
+    for (header, expect_status) in dataset {
+        let req = server
+            .get("/")
+            .add_header(header::AUTHORIZATION, header.clone());
+        let resp = runtime.block_on(async { req.await });
+        if resp.status_code() != expect_status {
+            return Err(format!(
+                "header {:?} status {} not {}",
+                header,
+                resp.status_code(),
+                expect_status
+            ));
+        }
+    }
+    Ok(())
 }

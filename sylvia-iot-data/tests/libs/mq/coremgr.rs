@@ -468,6 +468,20 @@ pub fn operation_wrong(context: &mut SpecContext<TestState>) -> Result<(), Strin
             return Err(format!("send wrong res_time error: {}", e));
         }
 
+        content.res_time = strings::time_str(&now);
+        content.path = "/a\0b".to_string();
+        let data = SendDataMsg::CmOpData {
+            kind: "operation".to_string(),
+            data: content,
+        };
+        let payload = match serde_json::to_vec(&data) {
+            Err(e) => return Err(format!("marshal NUL error: {}", e)),
+            Ok(payload) => payload,
+        };
+        if let Err(e) = send_queue.send_msg(payload).await {
+            return Err(format!("send NUL error: {}", e));
+        }
+
         Ok(())
     })
 }

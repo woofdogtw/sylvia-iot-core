@@ -850,6 +850,8 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
         Err(_) => (),
         Ok(()) => return Err("send to not-connected queue should error".to_string()),
     }
+    expect(queue.check_msg_size(0).is_ok()).to_equal(true)?;
+    expect(queue.check_msg_size(3 * 1024 * 1024).is_err()).to_equal(true)?;
 
     // The default maximum packet size is 1 MiB.
     match state
@@ -1430,6 +1432,49 @@ pub fn data_best_effort(context: &mut SpecContext<TestState>) -> Result<(), Stri
             retry = retry - 1;
         }
         Ok(())
+    })
+}
+
+/// Test `nack()`, which does nothing for MQTT.
+pub fn data_nack(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let mut resources = Resources::default();
+
+    let opts = MqttQueueOptions::new("name".to_string()).reliable(true);
+    let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
+
+    for queue in resources.queues.iter() {
+        state
+            .runtime
+            .block_on(wait_connected(queue.as_ref(), RETRY_10MS))?;
+    }
+
+    let handler = match handlers.get(0) {
+        None => return Err(format!("should have a handler")),
+        Some(handler) => handler,
+    };
+
+    state.runtime.block_on(async move {
+        {
+            *handler.use_nack.lock().unwrap() = true;
+        }
+        let queue = match resources.queues.get_mut(0) {
+            None => return Err(format!("should have send queue")),
+            Some(q) => q,
+        };
+        if let Err(e) = queue.send_msg(b"1".to_vec()).await {
+            return Err(format!("send 1 error: {}", e));
+        }
+        for _ in 0..150 {
+            time::sleep(Duration::from_millis(10)).await;
+            if handler.nack_messages.lock().unwrap().len() == 1 {
+                let msg = get_message(handler.nack_messages.lock().unwrap().as_slice(), 0)?;
+                expect(msg.as_str()).to_equal("1")?;
+                return expect(handler.nack_errors.lock().unwrap().len()).to_equal(0);
+            }
+        }
+        Err(format!("cannot receive 1 for nack"))
     })
 }
 

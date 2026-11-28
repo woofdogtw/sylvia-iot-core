@@ -280,6 +280,11 @@ pub fn post_admin_invalid_param(context: &mut SpecContext<TestState>) -> Result<
     body.insert("account".to_string(), Value::String("account".to_string()));
     body.insert("password".to_string(), Value::String("pass".to_string()));
     body.insert("info".to_string(), Value::Object(info));
+    test_post_admin_invalid_param(runtime, &routes_state, token.as_str(), Some(&body))?;
+
+    let mut body = Map::<String, Value>::new();
+    body.insert("account".to_string(), Value::String("a\0b".to_string()));
+    body.insert("password".to_string(), Value::String("pass".to_string()));
     test_post_admin_invalid_param(runtime, &routes_state, token.as_str(), Some(&body))
 }
 
@@ -988,6 +993,10 @@ pub fn get_admin_list_invalid_param(context: &mut SpecContext<TestState>) -> Res
 
     let mut query = Map::<String, Value>::new();
     query.insert("sort".to_string(), Value::String("a:asc".to_string()));
+    test_get_list_invalid_param(runtime, &routes_state, token.as_str(), uri, &query)?;
+
+    let mut query = Map::<String, Value>::new();
+    query.insert("contains".to_string(), Value::String("\0".to_string()));
     test_get_list_invalid_param(runtime, &routes_state, token.as_str(), uri, &query)
 }
 

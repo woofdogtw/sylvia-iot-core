@@ -62,6 +62,8 @@ jobs:
           command: >
             LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw"
             cargo test -p $PROJ --test integration_test -- --nocapture
+      - name: Run doc test
+        run: cargo test -p $PROJ --doc
       - name: Collect coverage
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
@@ -121,6 +123,8 @@ jobs:
           command: >
             LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw"
             cargo test -p $PROJ --test integration_test -- --nocapture
+      - name: Run doc test
+        run: cargo test -p $PROJ --doc
       - name: Collect coverage
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
@@ -188,6 +192,8 @@ jobs:
           command: >
             LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw"
             cargo test -p $PROJ --test integration_test -- --nocapture
+      - name: Run doc test
+        run: cargo test -p $PROJ --doc
       - name: Collect coverage
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
@@ -238,6 +244,8 @@ jobs:
           command: >
             LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw"
             cargo test -p $PROJ --test integration_test -- --nocapture
+      - name: Run doc test
+        run: cargo test -p $PROJ --doc
       - name: Collect coverage
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
@@ -307,6 +315,8 @@ jobs:
           command: >
             LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw"
             cargo test -p $PROJ --test integration_test -- --nocapture
+      - name: Run doc test
+        run: cargo test -p $PROJ --doc
       - name: Collect coverage
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
@@ -387,6 +397,8 @@ jobs:
           command: >
             LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw"
             cargo test -p $PROJ --test integration_test -- --nocapture
+      - name: Run doc test
+        run: cargo test -p $PROJ --doc
       - name: Collect coverage
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
@@ -450,6 +462,8 @@ jobs:
           command: >
             LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw"
             cargo test -p $PROJ --test integration_test -- --nocapture
+      - name: Run doc test
+        run: cargo test -p $PROJ --doc
       - name: Collect coverage
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")

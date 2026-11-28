@@ -108,7 +108,15 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(conf.key_file.is_some()).to_equal(true)?;
     expect(conf.key_file.as_ref().unwrap().as_str()).to_equal("key2")?;
     expect(conf.static_path.is_some()).to_equal(true)?;
-    expect(conf.static_path.as_ref().unwrap().as_str()).to_equal("static2")
+    expect(conf.static_path.as_ref().unwrap().as_str()).to_equal("static2")?;
+
+    // Invalid ports of environment variables.
+    let args = server_config::reg_args(Command::new("test")).get_matches_from(vec!["test"]);
+    set_env_var("SERVER_HTTP_PORT", "port");
+    set_env_var("SERVER_HTTPS_PORT", "port");
+    let conf = server_config::read_args(&args);
+    expect(conf.http_port).to_equal(Some(server_config::DEF_HTTP_PORT))?;
+    expect(conf.https_port).to_equal(Some(server_config::DEF_HTTPS_PORT))
 }
 
 /// Test [`server_config::apply_default`].

@@ -1097,24 +1097,37 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
         if let Err(e) = queue_send.send_msg(payload).await {
             return Err(format!("send DlData 8 error: {}", e));
         }
+        let send_data9 = AppDlData {
+            correlation_id: "9".to_string(),
+            device_id: Some("a\0b".to_string()),
+            data: "00".to_string(),
+            ..Default::default()
+        };
+        let payload = match serde_json::to_vec(&send_data9) {
+            Err(e) => return Err(format!("generate payload 9 error: {}", e)),
+            Ok(data) => data,
+        };
+        if let Err(e) = queue_send.send_msg(payload).await {
+            return Err(format!("send DlData 9 error: {}", e));
+        }
 
         for _ in 0..WAIT_COUNT {
-            if queue_handler.recv_data_resp.lock().unwrap().len() < 9 {
+            if queue_handler.recv_data_resp.lock().unwrap().len() < 10 {
                 time::sleep(Duration::from_millis(WAIT_TICK)).await;
                 continue;
             }
         }
-        if queue_handler.recv_data_resp.lock().unwrap().len() < 9 {
+        if queue_handler.recv_data_resp.lock().unwrap().len() < 10 {
             return Err(format!(
                 "receive {} dldata-resp",
                 queue_handler.recv_data_resp.lock().unwrap().len()
             ));
         }
 
-        for i in 0..9 {
+        for i in 0..10 {
             let resp = { queue_handler.recv_data_resp.lock().unwrap().pop() };
             match resp {
-                None => return Err(format!("only receive {}/9 data", i)),
+                None => return Err(format!("only receive {}/10 data", i)),
                 Some(resp) => expect(resp.error).equals(Some("err_param".to_string()))?,
             }
         }

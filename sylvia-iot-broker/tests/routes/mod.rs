@@ -52,6 +52,11 @@ pub const STATE: &'static str = "routes";
 pub fn suite() -> Suite<TestState> {
     describe("routes", |context| {
         context.it("new_state", fn_new_state);
+        context.it("new_state with an empty scope", fn_new_state_empty_scope);
+        context.it(
+            "new_ctrl_senders and new_data_sender errors",
+            fn_new_sender_errors,
+        );
         context.it("new_service", fn_new_service);
         context.it("new_service with API scopes", fn_api_scopes);
         context.before_all(|state| {
@@ -230,6 +235,96 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
     };
     runtime.block_on(async { clear_state(&mut rstate).await });
     expect(rstate.scope_path).to_equal("scope")
+}
+
+fn fn_new_state_empty_scope(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+
+    let conf = Config {
+        ..Default::default()
+    };
+    let mut rstate =
+        match runtime.block_on(async { routes::new_state("", &conf, &Default::default()).await }) {
+            Err(e) => return Err(format!("default config error: {}", e)),
+            Ok(state) => state,
+        };
+    runtime.block_on(async { clear_state(&mut rstate).await });
+    expect(rstate.scope_path).to_equal("/")
+}
+
+fn fn_new_sender_errors(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+
+    // The control channels with an empty URL, an invalid URL and an unsupported scheme one by one.
+    let ok = || {
+        Some(config::BrokerCtrl {
+            url: Some("amqp://localhost".to_string()),
+            prefetch: None,
+        })
+    };
+    for bad_url in [None, Some(":://"), Some("http://localhost")] {
+        for i in 0..6 {
+            let mut chs = [ok(), ok(), ok(), ok(), ok(), ok()];
+            chs[i] = Some(config::BrokerCtrl {
+                url: bad_url.map(|v| v.to_string()),
+                prefetch: None,
+            });
+            let [
+                unit,
+                application,
+                network,
+                device,
+                device_route,
+                network_route,
+            ] = chs;
+            let ch_conf = config::MqChannels {
+                unit,
+                application,
+                network,
+                device,
+                device_route,
+                network_route,
+                data: None,
+            };
+            let mq_conns = Arc::new(Mutex::new(HashMap::new()));
+            let is_err = runtime.block_on(async {
+                let result = routes::new_ctrl_senders(&mq_conns, None, &ch_conf, None);
+                let conns: Vec<Connection> =
+                    { mq_conns.lock().unwrap().values().cloned().collect() };
+                for conn in conns {
+                    let _ = match conn {
+                        Connection::Amqp(mut conn, _) => conn.close().await,
+                        Connection::Mqtt(mut conn, _) => conn.close().await,
+                    };
+                }
+                result.is_err()
+            });
+            if !is_err {
+                return Err(format!(
+                    "new_ctrl_senders() with {:?} of channel {} should error",
+                    bad_url, i
+                ));
+            }
+        }
+    }
+
+    // The data channel with an empty URL, an invalid URL and an unsupported scheme.
+    let urls = [None, Some(":://"), Some("http://localhost")];
+    for url in urls {
+        let conf = config::BrokerData {
+            url: url.map(|v| v.to_string()),
+            persistent: None,
+        };
+        let mq_conns = Arc::new(Mutex::new(HashMap::new()));
+        if routes::new_data_sender(&mq_conns, None, &conf).is_ok() {
+            return Err(format!("new_data_sender() with {:?} should error", url));
+        }
+    }
+    Ok(())
 }
 
 fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {

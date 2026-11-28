@@ -650,6 +650,18 @@ pub fn uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
         if let Err(e) = queue_send.send_msg(payload).await {
             return Err(format!("send UlData 4 error: {}", e));
         }
+        let send_data5 = NetUlData {
+            time: "2022-01-02T03:04:05Z".to_string(),
+            network_addr: "a\0b".to_string(),
+            ..Default::default()
+        };
+        let payload = match serde_json::to_vec(&send_data5) {
+            Err(e) => return Err(format!("generate payload 5 error: {}", e)),
+            Ok(data) => data,
+        };
+        if let Err(e) = queue_send.send_msg(payload).await {
+            return Err(format!("send UlData 5 error: {}", e));
+        }
         time::sleep(Duration::from_secs(1)).await;
         expect(handler.recv_uldata.lock().unwrap().len()).equals(0)?;
 
@@ -1072,6 +1084,17 @@ pub fn dldata_result_wrong(context: &mut SpecContext<TestState>) -> Result<(), S
         };
         if let Err(e) = queue_send.send_msg(payload).await {
             return Err(format!("send DlDataResult 2 error: {}", e));
+        }
+        let send_data3 = NetDlDataResult {
+            data_id: "a\0b".to_string(),
+            ..Default::default()
+        };
+        let payload = match serde_json::to_vec(&send_data3) {
+            Err(e) => return Err(format!("generate payload 3 error: {}", e)),
+            Ok(data) => data,
+        };
+        if let Err(e) = queue_send.send_msg(payload).await {
+            return Err(format!("send DlDataResult 3 error: {}", e));
         }
         time::sleep(Duration::from_secs(1)).await;
         expect(handler.recv_dldata_result.lock().unwrap().len()).equals(0)?;

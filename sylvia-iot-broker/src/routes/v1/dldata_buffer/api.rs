@@ -320,26 +320,31 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
             let mut args = args.split(",");
             let mut sort_cond = vec![];
             while let Some(arg) = args.next() {
-                let mut cond = arg.split(":");
-                let key = match cond.next() {
-                    None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
-                    Some(field) => match field {
-                        "application" => SortKey::ApplicationCode,
-                        "created" => SortKey::CreatedAt,
-                        "expired" => SortKey::ExpiredAt,
-                        _ => {
-                            return Err(ErrResp::ErrParam(Some(format!(
-                                "invalid sort key {}",
-                                field
-                            ))));
-                        }
-                    },
+                let (field, asc) = match arg.split_once(':') {
+                    None => (arg, None),
+                    Some((field, asc)) => (field, Some(asc)),
                 };
-                let asc = match cond.next() {
+                let key = match field {
+                    "application" => SortKey::ApplicationCode,
+                    "created" => SortKey::CreatedAt,
+                    "expired" => SortKey::ExpiredAt,
+                    _ => {
+                        return Err(ErrResp::ErrParam(Some(format!(
+                            "invalid sort key {}",
+                            field
+                        ))));
+                    }
+                };
+                let asc = match asc {
                     None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
                     Some(asc) => match asc {
                         "asc" => true,
                         "desc" => false,
+                        _ if asc.contains(':') => {
+                            return Err(ErrResp::ErrParam(Some(
+                                "invalid sort condition".to_string(),
+                            )));
+                        }
                         _ => {
                             return Err(ErrResp::ErrParam(Some(format!(
                                 "invalid sort asc {}",
@@ -348,11 +353,6 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
                         }
                     },
                 };
-                if cond.next().is_some() {
-                    return Err(ErrResp::ErrParam(Some(
-                        "invalid sort condition".to_string(),
-                    )));
-                }
                 sort_cond.push(SortCond { key, asc });
             }
             Ok(sort_cond)

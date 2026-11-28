@@ -974,6 +974,18 @@ pub fn count(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
     expect(count).to_equal(0)
 }
 
+/// Test `count()` with the NUL character, which is ignored by MongoDB.
+pub fn count_nul(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
+    let cond = ListQueryCond {
+        name_contains: Some("\0"),
+        ..Default::default()
+    };
+    match runtime.block_on(async { model.count(&cond).await }) {
+        Err(e) => Err(format!("count NUL result error: {}", e)),
+        Ok(_) => Ok(()),
+    }
+}
+
 /// Test `list()`.
 pub fn list(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
     let now = timestamp::now_ms();

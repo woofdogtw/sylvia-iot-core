@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use regex::Regex;
 
 /// Queue status.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Status {
     /// The queue is closing.
     Closing,
@@ -87,14 +87,6 @@ pub trait EventHandler: Send + Sync {
 pub trait MessageHandler: Send + Sync {
     /// Triggered for new incoming [`Message`]s.
     async fn on_message(&self, queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>);
-}
-
-impl Copy for Status {}
-
-impl Clone for Status {
-    fn clone(&self) -> Status {
-        *self
-    }
 }
 
 /// To validate the queue name.

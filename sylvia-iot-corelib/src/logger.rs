@@ -51,13 +51,13 @@ pub struct LoggerMiddleware<S> {
 
 /// The log4rs encoder for JSON format.
 #[derive(Debug)]
-struct JsonEncoder {
+pub struct JsonEncoder {
     _proj_name: String,
 }
 
 /// The log4rs encoder for log4j format.
 #[derive(Debug)]
-struct Log4jEncoder {
+pub struct Log4jEncoder {
     _proj_name: String,
 }
 
@@ -295,14 +295,14 @@ pub fn init(proj_name: &str, conf: &Config) {
     let json_encoder = ConsoleAppender::builder()
         .encoder(Box::new(JsonEncoder::new(proj_name)))
         .build();
-    let _ = log4rs::init_config(
-        log4rs::Config::builder()
-            .appender(Appender::builder().build("log4j", Box::new(log4j_encoder)))
-            .appender(Appender::builder().build("json", Box::new(json_encoder)))
-            .build(Root::builder().appender(style).build(level))
-            .unwrap(),
-    )
-    .unwrap();
+    let config = log4rs::Config::builder()
+        .appender(Appender::builder().build("log4j", Box::new(log4j_encoder)))
+        .appender(Appender::builder().build("json", Box::new(json_encoder)))
+        .build(Root::builder().appender(style).build(level))
+        .unwrap();
+    if let Err(e) = log4rs::init_config(config) {
+        eprintln!("init logger error: {}", e);
+    }
 }
 
 /// To register Clap arguments.
@@ -341,14 +341,7 @@ pub fn read_args(args: &ArgMatches) -> Config {
                     _ => None,
                 },
             },
-            Some(v) => match v.as_str() {
-                "off" => Some("off".to_string()),
-                "error" => Some("error".to_string()),
-                "warn" => Some("warn".to_string()),
-                "info" => Some("info".to_string()),
-                "debug" => Some("debug".to_string()),
-                _ => None,
-            },
+            Some(v) => Some(v.clone()),
         },
         style: match args.get_one::<String>("log.style") {
             None => match env::var("LOG_STYLE") {
@@ -359,11 +352,7 @@ pub fn read_args(args: &ArgMatches) -> Config {
                     _ => None,
                 },
             },
-            Some(v) => match v.as_str() {
-                STYLE_JSON => Some(STYLE_JSON.to_string()),
-                STYLE_LOG4J => Some(STYLE_LOG4J.to_string()),
-                _ => None,
-            },
+            Some(v) => Some(v.clone()),
         },
     })
 }

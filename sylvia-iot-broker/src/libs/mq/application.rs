@@ -352,6 +352,14 @@ fn parse_dldata_msg(msg: &[u8]) -> Result<DlData, DlDataResp> {
         Ok(data) => data,
     };
 
+    if strings::json_has_nul(msg) {
+        return Err(DlDataResp {
+            correlation_id: data.correlation_id.clone(),
+            error: Some(err::E_PARAM.to_string()),
+            message: Some("NUL character is not allowed".to_string()),
+            ..Default::default()
+        });
+    }
     if data.correlation_id.len() == 0 {
         return Err(DlDataResp {
             correlation_id: data.correlation_id.clone(),

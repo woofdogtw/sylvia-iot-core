@@ -758,6 +758,28 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     })?;
     let application_id = info.application_id.as_str();
 
+    // The broker rejects the empty `info` key after the resources of the new host are created.
+    let mut bad_info = Map::<String, Value>::new();
+    bad_info.insert("".to_string(), Value::String("value".to_string()));
+    let param = PatchApplication {
+        data: PatchApplicationData {
+            host_uri: Some(format!("amqp://{}", host)),
+            name: None,
+            info: Some(bad_info),
+            ttl: None,
+            length: None,
+            password: Some("password".to_string()),
+        },
+    };
+    let req = server
+        .patch(format!("/coremgr/api/v1/application/{}", application_id).as_str())
+        .add_header(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
+        )
+        .json(&param);
+    test_invalid_param(runtime, req, "err_param")?;
+
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: Some(format!("amqp://{}", host)),

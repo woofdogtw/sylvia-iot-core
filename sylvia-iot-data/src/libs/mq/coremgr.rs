@@ -18,6 +18,7 @@ use general_mq::{
     Queue,
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
 };
+use sylvia_iot_corelib::strings;
 
 use super::{super::config::DataData as DataMqConfig, Connection, new_data_queue};
 use crate::models::{Model, coremgr_opdata::CoremgrOpData};
@@ -108,6 +109,13 @@ impl MessageHandler for DataHandler {
         const FN_NAME: &'static str = "DataHandler::on_message";
         let queue_name = queue.name();
 
+        if strings::json_has_nul(msg.payload()) {
+            warn!("[{}] {} NUL character", FN_NAME, queue_name);
+            if let Err(e) = msg.ack().await {
+                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
+            }
+            return;
+        }
         let data_msg = match serde_json::from_slice::<RecvDataMsg>(msg.payload()) {
             Err(e) => {
                 let src_str: String = String::from_utf8_lossy(msg.payload()).into();

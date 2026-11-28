@@ -211,8 +211,15 @@ pub fn del(context: &mut SpecContext<TestState>) -> Result<(), String> {
     match runtime.block_on(async { authorization_code::get(pool, &code.code).await }) {
         Err(e) => return Err(e.to_string()),
         Ok(code) => match code {
-            None => return Ok(()),
+            None => (),
             Some(_) => return Err("delete code fail".to_string()),
         },
     };
+
+    // Do nothing without the code.
+    let cond = QueryCond::default();
+    match runtime.block_on(async { authorization_code::del(pool, &cond).await }) {
+        Err(e) => Err(format!("del without code error: {}", e)),
+        Ok(()) => Ok(()),
+    }
 }

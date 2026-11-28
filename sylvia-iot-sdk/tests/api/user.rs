@@ -1,9 +1,12 @@
 use laboratory::{SpecContext, Suite, describe, expect};
 
 use sylvia_iot_auth::models::{Model, user::QueryCond};
-use sylvia_iot_sdk::api::{
-    http::{Client as SdkClient, ClientOptions},
-    user as userapi,
+use sylvia_iot_sdk::{
+    api::{
+        http::{Client as SdkClient, ClientOptions, Error},
+        user as userapi,
+    },
+    util::err,
 };
 
 use super::{CLIENT_ID, CLIENT_SECRET, STATE, USER_ID, after_all_fn, before_all_fn};
@@ -73,7 +76,20 @@ fn test_get_err(context: &mut SpecContext<TestState>) -> Result<(), String> {
         let mut client = SdkClient::new(opts)?;
 
         let result = userapi::get(&mut client).await;
-        expect(result.is_err()).to_equal(true)
+        expect(result.is_err()).to_equal(true)?;
+
+        // The response body of the error is not JSON.
+        let opts = ClientOptions::new(
+            crate::TEST_AUTH_BASE.to_string(),
+            format!("{}/not-exist", crate::TEST_COREMGR_BASE),
+            CLIENT_ID.to_string(),
+            CLIENT_SECRET.to_string(),
+        );
+        let mut client = SdkClient::new(opts)?;
+        match userapi::get(&mut client).await {
+            Err(Error::Sylvia(e)) => expect(e.code.as_str()).to_equal(err::E_UNKNOWN),
+            _ => Err("get from a wrong path should be an unknown error".to_string()),
+        }
     })?;
     Ok(())
 }

@@ -868,7 +868,7 @@ pub fn network_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
         content.time = "2022-20-28T00:00:00Z".to_string();
         let data = SendDataMsg::NetUlData {
             kind: "network-uldata".to_string(),
-            data: content,
+            data: content.clone(),
         };
         let payload = match serde_json::to_vec(&data) {
             Err(e) => return Err(format!("marshal wrong time error: {}", e)),
@@ -876,6 +876,20 @@ pub fn network_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
         };
         if let Err(e) = send_queue.send_msg(payload).await {
             return Err(format!("send wrong time error: {}", e));
+        }
+
+        content.time = strings::time_str(&now);
+        content.network_addr = "a\0b".to_string();
+        let data = SendDataMsg::NetUlData {
+            kind: "network-uldata".to_string(),
+            data: content,
+        };
+        let payload = match serde_json::to_vec(&data) {
+            Err(e) => return Err(format!("marshal NUL error: {}", e)),
+            Ok(payload) => payload,
+        };
+        if let Err(e) = send_queue.send_msg(payload).await {
+            return Err(format!("send NUL error: {}", e));
         }
 
         Ok(())

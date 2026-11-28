@@ -263,6 +263,13 @@ impl MessageHandler for MgrMqEventHandler {
         const FN_NAME: &'static str = "NetworkMgr.on_message";
 
         let queue_name = queue.name();
+        if strings::json_has_nul(msg.payload()) {
+            warn!("[{}] NUL character from {}", FN_NAME, queue_name);
+            if let Err(e) = msg.ack().await {
+                error!("[{}] ACK message error: {}", FN_NAME, e);
+            }
+            return;
+        }
         if queue_name.cmp(self.mgr.uldata.lock().unwrap().name()) == Ordering::Equal {
             let data = match serde_json::from_slice::<UlData>(msg.payload()) {
                 Err(_) => {

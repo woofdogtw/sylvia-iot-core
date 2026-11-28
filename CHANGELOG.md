@@ -9,6 +9,7 @@
 - **general-mq**: Add `tls_config` to `AmqpConnectionOptions` and `MqttConnectionOptions`.
 - **sylvia-iot-corelib**: Add the `timestamp` module with `now_ms()` (the current time with milliseconds precision), `from_millis()` (milliseconds to `jiff::Timestamp`) and `serialize()` (serde serializer with the format of `strings::time_str()`).
 - **sylvia-iot-corelib**: Add the `client_config` module (the top level `client` configuration) for timeouts, CA certificates and skipping certificate verification of HTTP and message queue clients.
+- **sylvia-iot-corelib**: Add `strings::json_has_nul()` to check NUL characters in JSON.
 - **sylvia-iot-coremgr**: Add `apiScheme` and `apiPort` of RabbitMQ and EMQX management APIs.
 - **sylvia-iot-sdk**: Re-export `client_config` and `timestamp` of **sylvia-iot-corelib** in `util`.
 
@@ -16,13 +17,19 @@
 
 - Replace `chrono` with `jiff` 1.0. **sylvia-iot-auth** keeps `chrono` only for the interfaces of `oxide-auth`.
 - Reduce data copies of message queue paths in **general-mq**, **sylvia-iot-broker**, **sylvia-iot-coremgr** and **sylvia-iot-sdk**.
+- Add tests to improve the coverage, and run doc tests in CI.
 - **general-mq**: Options are `#[non_exhaustive]` with `new()` and setters. `Error` is `#[non_exhaustive]`.
+- **sylvia-iot-corelib**: `logger::JsonEncoder` and `logger::Log4jEncoder` are public. `logger::init()` prints the error instead of panicking when a logger has been set.
 - **sylvia-iot-sdk**: `mq::Options` and `api::http::ClientOptions` are `#[non_exhaustive]` with `new()` and setters. `api::http::Error` and `mq::DataMqStatus` are `#[non_exhaustive]`. `api::http::Client::new()` returns `Result`.
 
 ### Fixed
 
 - **sylvia-iot-corelib**: Fix doc tests.
+- **sylvia-iot-corelib**: `http::Json`, `http::Path` and `http::Query` reject NUL characters with `err_param`. SQLite statements were truncated at NUL characters and responded 503.
 - **sylvia-iot-auth**: Fix doc tests.
+- **sylvia-iot-auth**: OAuth2 APIs reject NUL characters in queries, forms and Basic authentication users.
+- **sylvia-iot-broker**: Drop network messages with NUL characters, and respond `err_param` to application downlink data with NUL characters. Database errors of these messages caused NACK and redelivery endlessly.
+- **sylvia-iot-data**: Drop messages with NUL characters. Database errors of these messages caused NACK and redelivery endlessly.
 - **sylvia-iot-sdk**: Fix doc tests.
 
 ## 0.4.8 - 2026-11-22

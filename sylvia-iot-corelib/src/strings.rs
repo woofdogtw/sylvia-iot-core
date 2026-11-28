@@ -62,6 +62,22 @@ pub fn is_uri(uri: &str) -> bool {
     Url::parse(uri).is_ok()
 }
 
+/// To check if the JSON contains the `\u0000` escape of a NUL character.
+pub fn json_has_nul(json: &[u8]) -> bool {
+    let mut i = 0;
+    while i < json.len() {
+        if json[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        if json[i + 1..].starts_with(b"u0000") {
+            return true;
+        }
+        i += 2;
+    }
+    false
+}
+
 /// To hash the password with PBKDF2-HMAC-SHA256 in `$pbkdf2-sha256$i=[rounds]$[hex]` format.
 ///
 /// **Note**: this takes a long time, please use async utility to call this function.

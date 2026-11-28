@@ -132,6 +132,10 @@ pub fn get_count_invalid_param(context: &mut SpecContext<TestState>) -> Result<(
     test_get_400(runtime, routes_state, TOKEN_MEMBER, uri, &query, code)?;
 
     let mut query = Map::<String, Value>::new();
+    query.insert("unit".to_string(), Value::String("a\0b".to_string()));
+    test_get_400(runtime, routes_state, TOKEN_MANAGER, uri, &query, code)?;
+
+    let mut query = Map::<String, Value>::new();
     query.insert("unit".to_string(), Value::String(UNIT_OWNER.to_string()));
     query.insert("tstart".to_string(), Value::String("0".to_string()));
     test_get_400(runtime, routes_state, TOKEN_MANAGER, uri, &query, code)?;
@@ -749,6 +753,10 @@ pub fn get_list_invalid_param(context: &mut SpecContext<TestState>) -> Result<()
     query.insert("unit".to_string(), Value::String("".to_string()));
     test_get_400(runtime, routes_state, TOKEN_OWNER, uri, &query, code)?;
     test_get_400(runtime, routes_state, TOKEN_MEMBER, uri, &query, code)?;
+
+    let mut query = Map::<String, Value>::new();
+    query.insert("unit".to_string(), Value::String("a\0b".to_string()));
+    test_get_400(runtime, routes_state, TOKEN_MANAGER, uri, &query, code)?;
 
     let mut query = Map::<String, Value>::new();
     query.insert("unit".to_string(), Value::String(UNIT_OWNER.to_string()));

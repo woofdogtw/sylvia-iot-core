@@ -58,6 +58,8 @@ pub fn suite() -> Suite<TestState> {
 
             context.it("send_msg() with error conditions", queue::send_error);
 
+            context.it("connect() with declare errors", queue::declare_error);
+
             context.after_each(clear_state);
         });
 

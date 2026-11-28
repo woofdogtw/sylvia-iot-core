@@ -102,7 +102,25 @@ pub fn add(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 Some(token) => token,
             },
         };
-    expect(get_token).to_equal(token)
+    expect(get_token).to_equal(token)?;
+
+    // Without the scope.
+    let token = RefreshToken {
+        refresh_token: "token_add_none".to_string(),
+        expires_at: timestamp::now_ms(),
+        scope: None,
+        client_id: "client_id_add".to_string(),
+        redirect_uri: "redirect_uri_add".to_string(),
+        user_id: "user_id_add".to_string(),
+    };
+    let get_token = runtime.block_on(async {
+        refresh_token::add(pool, &token).await?;
+        refresh_token::get(pool, &token.refresh_token).await
+    });
+    match get_token {
+        Err(e) => Err(format!("add/get none error: {}", e)),
+        Ok(get_token) => expect(get_token).to_equal(Some(token)),
+    }
 }
 
 /// Test del().
@@ -133,8 +151,15 @@ pub fn del(context: &mut SpecContext<TestState>) -> Result<(), String> {
     match runtime.block_on(async { refresh_token::get(pool, &token.refresh_token).await }) {
         Err(e) => return Err(e.to_string()),
         Ok(token) => match token {
-            None => return Ok(()),
+            None => (),
             Some(_) => return Err("delete token fail".to_string()),
         },
     };
+
+    // Do nothing without the refresh token.
+    let cond = QueryCond::default();
+    match runtime.block_on(async { refresh_token::del(pool, &cond).await }) {
+        Err(e) => Err(format!("del without token error: {}", e)),
+        Ok(()) => Ok(()),
+    }
 }

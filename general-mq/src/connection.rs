@@ -5,7 +5,7 @@ use std::{error::Error as StdError, sync::Arc};
 use async_trait::async_trait;
 
 /// Connection status.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Status {
     /// The connection is closing.
     Closing,
@@ -53,12 +53,4 @@ pub trait EventHandler: Send + Sync {
 
     /// Triggered by [`Status`].
     async fn on_status(&self, handler_id: String, conn: Arc<dyn GmqConnection>, status: Status);
-}
-
-impl Copy for Status {}
-
-impl Clone for Status {
-    fn clone(&self) -> Status {
-        *self
-    }
 }

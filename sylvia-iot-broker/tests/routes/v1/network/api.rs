@@ -255,6 +255,17 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             info: Some(info),
         },
     };
+    test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
+
+    let param = request::PostNetwork {
+        data: request::PostNetworkData {
+            code: "code".to_string(),
+            unit_id: Some("manager".to_string()),
+            host_uri: "amqp://host".to_string(),
+            name: Some("a\0b".to_string()),
+            info: None,
+        },
+    };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))
 }
 
@@ -415,7 +426,11 @@ pub fn get_count_invalid_param(context: &mut SpecContext<TestState>) -> Result<(
 
     let mut query = Map::<String, Value>::new();
     query.insert("unit".to_string(), Value::String("".to_string()));
-    test_get_400(runtime, routes_state, TOKEN_OWNER, uri, &query, code)
+    test_get_400(runtime, routes_state, TOKEN_OWNER, uri, &query, code)?;
+
+    let mut query = Map::<String, Value>::new();
+    query.insert("contains".to_string(), Value::String("\0".to_string()));
+    test_get_400(runtime, routes_state, TOKEN_MANAGER, uri, &query, code)
 }
 
 pub fn get_count_invalid_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -895,6 +910,10 @@ pub fn get_list_invalid_param(context: &mut SpecContext<TestState>) -> Result<()
 
     let mut query = Map::<String, Value>::new();
     query.insert("sort".to_string(), Value::String("a:asc".to_string()));
+    test_get_400(runtime, &routes_state, TOKEN_MANAGER, uri, &query, code)?;
+
+    let mut query = Map::<String, Value>::new();
+    query.insert("contains".to_string(), Value::String("\0".to_string()));
     test_get_400(runtime, &routes_state, TOKEN_MANAGER, uri, &query, code)
 }
 

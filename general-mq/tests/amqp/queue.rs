@@ -7,6 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use laboratory::{SpecContext, expect};
+use reqwest::{Method, StatusCode, header};
 use tokio::{task, time};
 
 use general_mq::{
@@ -45,6 +46,10 @@ struct TestReconnectHandler {
     pub recv_connecting: Arc<Mutex<bool>>,
 }
 
+struct TestErrorHandler {
+    pub errors: Arc<Mutex<Vec<String>>>,
+}
+
 #[derive(Clone)]
 struct TestRecvMsgHandler {
     pub recv_messages: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -73,6 +78,16 @@ impl EventHandler for TestConnectHandler {
             *self.recv_queue_name.lock().unwrap() = queue.name().to_string();
         }
     }
+}
+
+#[async_trait]
+impl EventHandler for TestErrorHandler {
+    async fn on_error(&self, queue: Arc<dyn GmqQueue>, err: Box<dyn StdError + Send + Sync>) {
+        let msg = format!("{}: {}", queue.name(), err);
+        self.errors.lock().unwrap().push(msg);
+    }
+
+    async fn on_status(&self, _queue: Arc<dyn GmqQueue>, _status: Status) {}
 }
 
 #[async_trait]
@@ -508,6 +523,87 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
     Ok(())
 }
 
+/// Test declaring an exchange and a queue that conflict with existing ones.
+pub fn declare_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    const EXCHANGE: &'static str = "conflict.exchange";
+    const QUEUE: &'static str = "conflict.queue";
+    state.runtime.block_on(async {
+        put_rabbitmq_rsc(
+            "exchanges",
+            EXCHANGE,
+            r#"{"type":"direct","durable":false}"#,
+        )
+        .await?;
+        put_rabbitmq_rsc(
+            "queues",
+            QUEUE,
+            r#"{"durable":true,"arguments":{"x-max-length":10}}"#,
+        )
+        .await
+    })?;
+
+    let mut conn = match AmqpConnection::new(AmqpConnectionOptions::default()) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let handler = Arc::new(TestErrorHandler {
+        errors: Arc::new(Mutex::new(vec![])),
+    });
+    // The fanout exchange conflicts with the direct one, and the queue without arguments conflicts
+    // with the one with `x-max-length`.
+    let opts = [
+        AmqpQueueOptions::new(EXCHANGE)
+            .is_recv(true)
+            .broadcast(true),
+        AmqpQueueOptions::new(QUEUE).is_recv(false),
+    ];
+    for opts in opts {
+        let mut queue = match AmqpQueue::new(opts, &conn) {
+            Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
+            Ok(q) => q,
+        };
+        queue.set_handler(handler.clone());
+        queue.set_msg_handler(Arc::new(TestDummyMsgHandler {}));
+        if let Err(e) = queue.connect() {
+            return Err(format!("GmqQueue::connect() error: {}", e));
+        }
+        state.queues.push(Box::new(queue));
+    }
+    if let Err(e) = conn.connect() {
+        return Err(format!("GmqConnection::connect() error: {}", e));
+    }
+
+    let result = state.runtime.block_on(async {
+        for _ in 0..RETRY_10MS {
+            time::sleep(Duration::from_millis(10)).await;
+            let errors = handler.errors.lock().unwrap().clone();
+            let exchange = errors.iter().any(|e| e.starts_with(EXCHANGE));
+            let queue = errors.iter().any(|e| e.starts_with(QUEUE));
+            if exchange && queue {
+                return Ok(());
+            }
+        }
+        Err(format!(
+            "declare errors not received: {:?}",
+            handler.errors.lock().unwrap()
+        ))
+    });
+    for queue in state.queues.iter() {
+        if queue.status() == Status::Connected {
+            return Err(format!("queue {} should not be connected", queue.name()));
+        }
+    }
+    let _ = state.runtime.block_on(async {
+        delete_rabbitmq_rsc("exchanges", EXCHANGE).await?;
+        delete_rabbitmq_rsc("queues", QUEUE).await
+    });
+    result
+}
+
 /// Test default options.
 pub fn mq_new_default(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = match AmqpConnection::new(AmqpConnectionOptions::default()) {
@@ -853,6 +949,7 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
         Err(_) => (),
         Ok(()) => return Err("send to not-connected queue should error".to_string()),
     }
+    expect(queue.check_msg_size(0).is_ok()).to_equal(true)?;
 
     Ok(())
 }
@@ -1758,4 +1855,33 @@ fn get_message(messages: &[Vec<u8>], index: usize) -> Result<String, String> {
             Ok(msg) => Ok(msg.to_string()),
         },
     }
+}
+
+/// To create a RabbitMQ resource with the management API.
+async fn put_rabbitmq_rsc(kind: &str, name: &str, body: &'static str) -> Result<(), String> {
+    let uri = format!("http://localhost:15672/api/{}/%2f/{}", kind, name);
+    let resp = reqwest::Client::new()
+        .request(Method::PUT, uri)
+        .basic_auth("guest", Some("guest"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("put {} {} error: {}", kind, name, e))?;
+    match resp.status() {
+        StatusCode::CREATED | StatusCode::NO_CONTENT => Ok(()),
+        status => Err(format!("put {} {} with status: {}", kind, name, status)),
+    }
+}
+
+/// To delete a RabbitMQ resource with the management API.
+async fn delete_rabbitmq_rsc(kind: &str, name: &str) -> Result<(), String> {
+    let uri = format!("http://localhost:15672/api/{}/%2f/{}", kind, name);
+    reqwest::Client::new()
+        .request(Method::DELETE, uri)
+        .basic_auth("guest", Some("guest"))
+        .send()
+        .await
+        .map_err(|e| format!("delete {} {} error: {}", kind, name, e))?;
+    Ok(())
 }

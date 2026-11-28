@@ -39,7 +39,7 @@ pub enum Connection {
 }
 
 /// Manager status.
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum MgrStatus {
     /// One or more queues are not connected.
     NotReady,
@@ -97,14 +97,6 @@ pub const MAX_DATA_MSG_SIZE: usize = 1024 * 1024 - 16 * 1024;
 
 /// The default prefetch value for AMQP.
 const DEF_PREFETCH: u16 = 100;
-
-impl Copy for MgrStatus {}
-
-impl Clone for MgrStatus {
-    fn clone(&self) -> MgrStatus {
-        *self
-    }
-}
 
 /// Utility function to get the message queue connection instance. A new connection will be created
 /// if the host does not exist.

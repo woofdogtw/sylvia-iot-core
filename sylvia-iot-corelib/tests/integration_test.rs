@@ -39,6 +39,9 @@ pub fn integration_test() -> LabResult {
             context.it("reg_args", logger::reg_args);
             context.it("read_args", logger::read_args);
             context.it("logger_layer", logger::logger_layer);
+            context.it("logger_layer with remote", logger::logger_layer_remote);
+            context.it("init", logger::init);
+            context.it("JsonEncoder and Log4jEncoder", logger::encoders);
         });
 
         context.describe("role", |context| {
@@ -57,6 +60,7 @@ pub fn integration_test() -> LabResult {
             context.it("is_code", strings::is_code);
             context.it("is_scope", strings::is_scope);
             context.it("is_uri", strings::is_uri);
+            context.it("json_has_nul", strings::json_has_nul);
             context.it("password_hash", strings::password_hash);
             context.it("password_verify", strings::password_verify);
             context.it("password_need_rehash", strings::password_need_rehash);

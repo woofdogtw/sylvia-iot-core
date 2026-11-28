@@ -1,6 +1,10 @@
 use laboratory::{SpecContext, expect};
 
-use sylvia_iot_auth::models::redis::conn::{self, Options};
+use sylvia_iot_auth::models::redis::{
+    access_token, authorization_code,
+    conn::{self, Options},
+    refresh_token,
+};
 
 use super::{STATE, TestState, get_test_db_path};
 
@@ -17,5 +21,26 @@ pub fn conn(context: &mut SpecContext<TestState>) -> Result<(), String> {
         .await
     });
     expect(result.is_ok()).to_equal(true)?;
-    Ok(())
+
+    // The models and their initialization.
+    let opts = Options {
+        url: get_test_db_path().to_string(),
+    };
+    runtime.block_on(async {
+        let conn = conn::connect(&opts).await.map_err(|e| e.to_string())?;
+        access_token::Model::new(&opts)
+            .await
+            .map_err(|e| e.to_string())?;
+        access_token::init(&conn).await.map_err(|e| e.to_string())?;
+        authorization_code::Model::new(&opts)
+            .await
+            .map_err(|e| e.to_string())?;
+        authorization_code::init(&conn)
+            .await
+            .map_err(|e| e.to_string())?;
+        refresh_token::Model::new(&opts)
+            .await
+            .map_err(|e| e.to_string())?;
+        refresh_token::init(&conn).await.map_err(|e| e.to_string())
+    })
 }

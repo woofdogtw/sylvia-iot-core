@@ -46,7 +46,21 @@ pub fn get_count(context: &mut SpecContext<TestState>) -> Result<(), String> {
     param.user = Some("user_id2".to_string());
     test_get_count(runtime, routes_state, TOKEN_MANAGER, Some(&param), 1)?;
     test_get_count(runtime, routes_state, TOKEN_OWNER, Some(&param), 3)?;
-    test_get_count(runtime, routes_state, TOKEN_MEMBER, Some(&param), 0)
+    test_get_count(runtime, routes_state, TOKEN_MEMBER, Some(&param), 0)?;
+
+    // The time ranges cover all data.
+    let param = request::GetCount {
+        tfield: Some("res".to_string()),
+        tstart: Some(0),
+        ..Default::default()
+    };
+    test_get_count(runtime, routes_state, TOKEN_MANAGER, Some(&param), 5)?;
+    let param = request::GetCount {
+        tfield: Some("req".to_string()),
+        tend: Some((now + SignedDuration::from_hours(24)).as_millisecond()),
+        ..Default::default()
+    };
+    test_get_count(runtime, routes_state, TOKEN_MANAGER, Some(&param), 5)
 }
 
 pub fn get_count_not_exist_user(context: &mut SpecContext<TestState>) -> Result<(), String> {

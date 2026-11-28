@@ -48,6 +48,19 @@ const PASSWORD_HASH: &'static str =
 const PASSWORD_HASH_LEGACY: &'static str =
     "5ec02b91a4b59c6f59dd5fbe4ca649ece4fa8568cdb8ba36cf41426e8805522b";
 
+/// Test [`strings::json_has_nul`].
+pub fn json_has_nul(_context: &mut SpecContext<TestState>) -> Result<(), String> {
+    expect(strings::json_has_nul(br#"{"a":"b"}"#)).to_equal(false)?;
+    expect(strings::json_has_nul(br#"{"a":"\u0000"}"#)).to_equal(true)?;
+    expect(strings::json_has_nul(br#"{"\u0000":"b"}"#)).to_equal(true)?;
+    expect(strings::json_has_nul(br#"{"a":"\\u0000"}"#)).to_equal(false)?;
+    expect(strings::json_has_nul(br#"{"a":"\\\u0000"}"#)).to_equal(true)?;
+    expect(strings::json_has_nul(br#"{"a":"\u00001"}"#)).to_equal(true)?;
+    expect(strings::json_has_nul(br#"{"a":"\u0001"}"#)).to_equal(false)?;
+    expect(strings::json_has_nul(b"\\")).to_equal(false)?;
+    expect(strings::json_has_nul(b"")).to_equal(false)
+}
+
 /// Test [`strings::password_hash`].
 pub fn password_hash(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(strings::password_hash("password", "salt")).to_equal(PASSWORD_HASH.to_string())

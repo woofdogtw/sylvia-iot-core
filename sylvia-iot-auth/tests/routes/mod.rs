@@ -135,14 +135,14 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }),
         ..Default::default()
     };
-    let state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let state = match runtime.block_on(async { routes::new_state("", &conf).await }) {
         Err(e) => return Err(format!("test config error: {}", e)),
         Ok(state) => match runtime.block_on(async { state.model.close().await }) {
             Err(e) => return Err(format!("disconnect test model error: {}", e)),
             Ok(_) => state,
         },
     };
-    expect(state.scope_path).to_equal("scope")
+    expect(state.scope_path).to_equal("/")
 }
 
 fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {

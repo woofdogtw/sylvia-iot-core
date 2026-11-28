@@ -6,6 +6,7 @@ use tokio::{runtime::Runtime, task};
 use general_mq::{connection::GmqConnection, queue::GmqQueue};
 
 mod amqp;
+mod error;
 mod mqtt;
 mod tls;
 
@@ -21,6 +22,7 @@ pub const STATE: &'static str = "general_mq";
 async fn integration_test() -> LabResult {
     let handle = task::spawn_blocking(|| {
         describe("function test", |context| {
+            context.describe_import(error::suite());
             context.describe_import(amqp::suite());
             context.describe_import(mqtt::suite());
         })

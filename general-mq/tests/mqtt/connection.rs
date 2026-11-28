@@ -86,6 +86,13 @@ impl EventHandler for TestCloseHandler {
 /// Test default options.
 pub fn new_default(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = MqttConnection::new(MqttConnectionOptions::default());
+    expect(conn.is_ok()).to_equal(true)?;
+
+    // Use the default host `localhost` without the host.
+    let conn = MqttConnection::new(MqttConnectionOptions::new("mqtt:/"));
+    expect(conn.is_ok()).to_equal(true)?;
+
+    let conn = MqttConnection::new(MqttConnectionOptions::new("mqtt://127.0.0.1"));
     expect(conn.is_ok()).to_equal(true)
 }
 
@@ -120,6 +127,11 @@ pub fn new_wrong_opts(_context: &mut SpecContext<TestState>) -> Result<(), Strin
         }
         Ok(_) => return Err("URI without // should error".to_string()),
     }
+
+    // Invalid UTF-8 percent-encoding.
+    let opts = MqttConnectionOptions::new("mqtt://%FF@localhost".to_string());
+    let conn = MqttConnection::new(opts);
+    expect(conn.is_err()).to_equal(true)?;
 
     // rumqttc cannot use IPv6 addresses for TLS.
     let opts = MqttConnectionOptions::new("mqtts://[::1]".to_string());

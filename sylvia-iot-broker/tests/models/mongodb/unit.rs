@@ -531,7 +531,8 @@ pub fn count(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
     let model = state.mongodb.as_ref().unwrap().unit();
 
-    common_test::count(runtime, model)
+    common_test::count(runtime, model)?;
+    common_test::count_nul(runtime, model)
 }
 
 /// Test `list()`.
