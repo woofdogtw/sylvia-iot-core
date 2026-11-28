@@ -163,21 +163,21 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 | broker.cache.memory.device                | broker.cache.memory.device                | BROKER_CACHE_MEMORY_DEVICE                | 1,000,000                     | Memory 對裝置的快取數量 |
 | broker.cache.memory.deviceRoute           | broker.cache.memory.device-route          | BROKER_CACHE_MEMORY_DEVICE_ROUTE          | 1,000,000                     | Memory 對裝置路由的快取數量 |
 | broker.cache.memory.networkRoute          | broker.cache.memory.network-route         | BROKER_CACHE_MEMORY_NETWORK_ROUTE         | 1,000,000                     | Memory 對網路路由的快取數量 |
-| broker.mq.prefetch                        | broker.mq.prefetch                        | BROKER_MQ_PREFETCH                        | 100                           | AMQP 消費者最大同時消費的數量 |
+| broker.mq.prefetch                        | broker.mq.prefetch                        | BROKER_MQ_PREFETCH                        | 100                           | AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mq.persistent                      | broker.mq.persistent                      | BROKER_MQ_PERSISTENT                      | false                         | AMQP 產生者使用持久性傳送 |
 | broker.mq.sharedPrefix                    | broker.mq.sharedprefix                    | BROKER_MQ_SHAREDPREFIX                    | $share/sylvia-iot-broker/     | MQTT shared subscription 的前綴 |
 | broker.mqChannels.unit.url                | broker.mq-channels.unit.url               | BROKER_MQCHANNELS_UNIT_URL                | amqp://localhost              | 單位的控制訊息位址 |
-| broker.mqChannels.unit.prefetch           | broker.mq-channels.unit.prefetch          | BROKER_MQCHANNELS_UNIT_PREFETCH           | 100                           | 單位的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.unit.prefetch           | broker.mq-channels.unit.prefetch          | BROKER_MQCHANNELS_UNIT_PREFETCH           | 100                           | 單位的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.application.url         | broker.mq-channels.application.url        | BROKER_MQCHANNELS_APPLICATION_URL         | amqp://localhost              | 應用的控制訊息位址 |
-| broker.mqChannels.application.prefetch    | broker.mq-channels.application.prefetch   | BROKER_MQCHANNELS_APPLICATION_PREFETCH    | 100                           | 應用的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.application.prefetch    | broker.mq-channels.application.prefetch   | BROKER_MQCHANNELS_APPLICATION_PREFETCH    | 100                           | 應用的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.network.url             | broker.mq-channels.network.url            | BROKER_MQCHANNELS_NETWORK_URL             | amqp://localhost              | 單位的控制訊息位址 |
-| broker.mqChannels.network.prefetch        | broker.mq-channels.network.prefetch       | BROKER_MQCHANNELS_NETWORK_PREFETCH        | 100                           | 單位的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.network.prefetch        | broker.mq-channels.network.prefetch       | BROKER_MQCHANNELS_NETWORK_PREFETCH        | 100                           | 單位的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.device.url              | broker.mq-channels.device.url             | BROKER_MQCHANNELS_DEVICE_URL              | amqp://localhost              | 裝置的控制訊息位址 |
-| broker.mqChannels.device.prefetch         | broker.mq-channels.device.prefetch        | BROKER_MQCHANNELS_DEVICE_PREFETCH         | 100                           | 裝置的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.device.prefetch         | broker.mq-channels.device.prefetch        | BROKER_MQCHANNELS_DEVICE_PREFETCH         | 100                           | 裝置的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.deviceRoute.url         | broker.mq-channels.device-route.url       | BROKER_MQCHANNELS_DEVICE_ROUTE_URL        | amqp://localhost              | 裝置路由的控制訊息位址 |
-| broker.mqChannels.deviceRoute.prefetch    | broker.mq-channels.device-route.prefetch  | BROKER_MQCHANNELS_DEVICE_ROUTE_PREFETCH   | 100                           | 裝置路由的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.deviceRoute.prefetch    | broker.mq-channels.device-route.prefetch  | BROKER_MQCHANNELS_DEVICE_ROUTE_PREFETCH   | 100                           | 裝置路由的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.networkRoute.url        | broker.mq-channels.network-route.url      | BROKER_MQCHANNELS_NETWORK_ROUTE_URL       | amqp://localhost              | 網路路由的控制訊息位址 |
-| broker.mqChannels.networkRoute.prefetch   | broker.mq-channels.network-route.prefetch | BROKER_MQCHANNELS_NETWORK_ROUTE_PREFETCH  | 100                           | 網路路由的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.networkRoute.prefetch   | broker.mq-channels.network-route.prefetch | BROKER_MQCHANNELS_NETWORK_ROUTE_PREFETCH  | 100                           | 網路路由的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.data.url                | broker.mq-channels.data.url               | BROKER_MQCHANNELS_DATA_URL                |                               | 資料訊息位址 |
 | broker.mqChannels.data.persistent         | broker.mq-channels.data.persistent        | BROKER_MQCHANNELS_DATA_PERSISTENT         | false                         | 資料訊息使用持久性傳送 |
 | broker.db.apiScopes                       | broker.api-scopes                         | BROKER_API_SCOPES                         |                               | API 權限設定 |
@@ -192,6 +192,7 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
     - **data** 是 **資料訊息（data channel message）**，將所有資料記錄到 **sylvia-iot-data** 模組中。
         - 不指定參數（或是 JSON5 設定 **null**）就會不儲存任何資料。
         - 相關訊息請見 [**資料流**](../arch/flow.md) 章節。
+    - **prefetch** 是 AMQP 的 prefetch，也是 MQTT 的 receive maximum，代表尚未確認（ack）的訊息數量上限。MQTT 的 receive maximum 是連線的設定，因此相同位址且相同 prefetch 的 channel 會共用同一條連線與額度，prefetch 不同則會使用不同的連線。實際的值也可能受到訊息佇列伺服器的限制，例如 EMQX 的 `max_inflight`。
 
 - API scopes: 請參考**認證服務**的說明。
 
@@ -270,8 +271,13 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 | data.db.mongodb.poolSize              | data.db.mongodb.poolsize              | DATA_DB_MONGODB_POOLSIZE              |                               | MongoDB 最大連線數量 |
 | data.db.sqlite.path                   | data.db.sqlite.path                   | DATA_DB_SQLITE_PATH                   | data.db                       | SQLite 檔案位置 |
 | data.mqChannels.broker.url            | data.mq-channels.broker.url           | DATA_MQCHANNELS_BROKER_URL            | amqp://localhost              | 資料訊息位址 |
-| data.mqChannels.broker.prefetch       | data.mq-channels.broker.prefetch      | DATA_MQCHANNELS_BROKER_PREFETCH       | 100                           | 資料訊息 AMQP 消費者最大同時消費的數量 |
+| data.mqChannels.broker.prefetch       | data.mq-channels.broker.prefetch      | DATA_MQCHANNELS_BROKER_PREFETCH       | 100                           | 資料訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | data.mqChannels.broker.sharedPrefix   | data.mq-channels.broker.sharedprefix  | DATA_MQCHANNELS_BROKER_SHAREDPREFIX   | $share/sylvia-iot-data/       | MQTT shared subscription 的前綴 |
 | data.mqChannels.coremgr.url           | data.mq-channels.coremgr.url          | DATA_MQCHANNELS_COREMGR_URL           | amqp://localhost              | 資料訊息位址 |
-| data.mqChannels.coremgr.prefetch      | data.mq-channels.coremgr.prefetch     | DATA_MQCHANNELS_COREMGR_PREFETCH      | 100                           | 資料訊息 AMQP 消費者最大同時消費的數量 |
+| data.mqChannels.coremgr.prefetch      | data.mq-channels.coremgr.prefetch     | DATA_MQCHANNELS_COREMGR_PREFETCH      | 100                           | 資料訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | data.mqChannels.coremgr.sharedPrefix  | data.mq-channels.coremgr.sharedprefix | DATA_MQCHANNELS_COREMGR_SHAREDPREFIX  | $share/sylvia-iot-data/       | MQTT shared subscription 的前綴 |
+
+### 詳細說明
+
+- MQ channels:
+    - **prefetch**：請參考**消息代理服務**的說明。

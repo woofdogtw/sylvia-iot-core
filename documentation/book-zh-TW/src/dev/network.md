@@ -19,8 +19,10 @@
         - ttl: 產生 network 時決定
         - max-length: 產生 network 時決定
     - MQTT 屬性：
+        - 協定版本：5
         - QoS: Broker 端為 1
-        - clean session: Broker 端為 true
+        - clean start: Broker 端為 true
+        - 服務端請使用 MQTT 5 連線。coremgr 內建的 rumqttd 只接受 MQTT 5 連線。
 - 在 [**資料流**](../arch/flow.md) 章節有提到，網路服務在處理下行資料時需要保留 `dataId`，以便後續回報結果。
     - 對於未回報的下行資料，對 Broker 沒有影響。
         - 目前只保留一天。如沒有回報則永遠呈現未回報狀態。

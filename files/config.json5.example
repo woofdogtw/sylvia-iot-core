@@ -71,7 +71,7 @@
             },
         },
         "mq": {
-            "prefetch": 100,                            // AMQP prefetch
+            "prefetch": 100,                            // AMQP prefetch, MQTT receive maximum
             "persistent": false,                        // AMQP persistent
             "sharedPrefix": "$share/sylvia-iot-broker/",// MQTT shared subscription prefix
         },
@@ -201,12 +201,12 @@
         "mqChannels": {
             "broker": {                             // broker.data queue
                 "url": "amqp://localhost",
-                "prefetch": 100,                            // AMQP prefetch
+                "prefetch": 100,                            // AMQP prefetch, MQTT receive maximum
                 "sharedPrefix": "$share/sylvia-iot-data/",  // MQTT shared subscription prefix
             },
             "coremgr": {                            // coremgr.data queue
                 "url": "amqp://localhost",
-                "prefetch": 100,                            // AMQP prefetch
+                "prefetch": 100,                            // AMQP prefetch, MQTT receive maximum
                 "sharedPrefix": "$share/sylvia-iot-data/",  // MQTT shared subscription prefix
             },
         },

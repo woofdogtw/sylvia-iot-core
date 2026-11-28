@@ -32,13 +32,13 @@ pub fn start_rumqttd(
             max_segment_count: 10,
             ..Default::default()
         },
-        v4: Some(HashMap::new()),
+        v5: Some(HashMap::new()),
         console: Some(console_setting),
         ..Default::default()
     };
     {
-        if let Some(v4) = config.v4.as_mut() {
-            v4.insert(
+        if let Some(v5) = config.v5.as_mut() {
+            v5.insert(
                 "mqtt".to_string(),
                 ServerSettings {
                     name: "mqtt".to_string(),
@@ -66,8 +66,8 @@ pub fn start_rumqttd(
     if let Some(cacert_file) = server_conf.cacert_file.as_ref() {
         if let Some(cert_file) = server_conf.cert_file.as_ref() {
             if let Some(key_file) = server_conf.key_file.as_ref() {
-                if let Some(v4) = config.v4.as_mut() {
-                    v4.insert(
+                if let Some(v5) = config.v5.as_mut() {
+                    v5.insert(
                         "mqtts".to_string(),
                         ServerSettings {
                             name: "mqtts".to_string(),

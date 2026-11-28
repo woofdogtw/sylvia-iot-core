@@ -1,7 +1,7 @@
 //! General purposed interfaces for message queues. Now we provide the following implementations:
 //!
 //! - AMQP 0-9-1
-//! - MQTT
+//! - MQTT 5
 //!
 //! By using these classes, you can configure queues with the following properties:
 //!
@@ -13,8 +13,11 @@
 //! - MQTT uses **shared queues** to implement unicast.
 //! - AMQP uses **confirm channels** to implement reliable publish, and MQTT uses **QoS 1** to
 //!   implement reliable publish/subscribe.
-//! - The AMQP reliable `send_msg()` waits for the publisher confirm. Unicast messages that cannot be
-//!   routed to a queue return an error.
+//! - The reliable `send_msg()` waits for the AMQP publisher confirm or the MQTT PUBACK. Unicast
+//!   messages that cannot be routed to a receiver return an error.
+//! - Receivers **MUST** call `ack()` or `nack()` for every message. The broker stops sending
+//!   messages after reaching the AMQP `prefetch` or the MQTT `receive_maximum` of unacknowledged
+//!   messages.
 //!
 //! # Relationships of Connections and Queues
 //!
@@ -87,6 +90,11 @@ use queue::{EventHandler, GmqQueue, MessageHandler, Status};
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Error {
+    /// The confirm of a reliable queue is not received in time or the connection is closed. The
+    /// message may have been delivered.
+    ConfirmTimeout,
+    /// The broker rejected the message of a reliable queue.
+    Nacked,
     /// The queue does not have [`MessageHandler`].
     NoMsgHandler,
     /// The connection is not connected or the queue (topic) is not
@@ -94,12 +102,7 @@ pub enum Error {
     NotConnected,
     /// The queue is a receiver that cannot send messages.
     QueueIsReceiver,
-    /// The confirm of a reliable queue is not received in time or the channel is closed (AMQP
-    /// only). The message may have been delivered.
-    ConfirmTimeout,
-    /// The broker rejected the message of a reliable queue (AMQP only).
-    Nacked,
-    /// No queue can receive the message of a reliable unicast queue (AMQP only).
+    /// No receiver can receive the message of a reliable unicast queue.
     Unroutable,
     /// The message exceeds the maximum packet size of the connection (MQTT only).
     PacketTooLarge,
@@ -123,11 +126,11 @@ pub(crate) const ID_SIZE: usize = 24;
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match *self {
+            Error::ConfirmTimeout => write!(f, "confirm timeout"),
+            Error::Nacked => write!(f, "message nacked"),
             Error::NoMsgHandler => write!(f, "no message handler"),
             Error::NotConnected => write!(f, "not connected"),
             Error::QueueIsReceiver => write!(f, "this queue is a receiver"),
-            Error::ConfirmTimeout => write!(f, "confirm timeout"),
-            Error::Nacked => write!(f, "message nacked"),
             Error::Unroutable => write!(f, "message unroutable"),
             Error::PacketTooLarge => write!(f, "packet too large"),
         }

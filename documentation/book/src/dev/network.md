@@ -22,8 +22,11 @@ timing of queues and related data.
         - ttl: determined when generating the network
         - max-length: determined when generating the network
     - MQTT properties:
+        - protocol version: 5
         - QoS: 1 at the Broker side
-        - clean session: true at the Broker side
+        - clean start: true at the Broker side
+        - Services should connect with MQTT 5. The rumqttd embedded in coremgr only accepts MQTT 5
+          connections.
 - In the [**Data Flow**](../arch/flow.md) section, it is mentioned that network services need to
   retain `dataId` while processing downlink data for subsequent result reporting.
     - For unreported downlink data, it has no impact on the Broker.

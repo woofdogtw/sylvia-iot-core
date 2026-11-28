@@ -12,7 +12,7 @@ use tokio::{task, time};
 use general_mq::{
     Error as GmqError, MqttConnection, MqttConnectionOptions, MqttQueue, MqttQueueOptions, Queue,
     QueueOptions,
-    connection::GmqConnection,
+    connection::{GmqConnection, Status as ConnStatus},
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
     randomstring,
 };
@@ -45,6 +45,11 @@ struct TestCloseHandler {
 struct TestReconnectHandler {
     pub connected_count: Arc<Mutex<usize>>,
     pub recv_connecting: Arc<Mutex<bool>>,
+}
+
+#[derive(Clone)]
+struct TestHoldMsgHandler {
+    pub messages: Arc<Mutex<Vec<Box<dyn Message>>>>,
 }
 
 #[derive(Clone)]
@@ -140,6 +145,13 @@ impl MessageHandler for TestRecvMsgHandler {
     }
 }
 
+#[async_trait]
+impl MessageHandler for TestHoldMsgHandler {
+    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
+        self.messages.lock().unwrap().push(msg);
+    }
+}
+
 /// Test default options.
 pub fn new_default(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = match MqttConnection::new(MqttConnectionOptions::default()) {
@@ -147,7 +159,9 @@ pub fn new_default(_context: &mut SpecContext<TestState>) -> Result<(), String> 
         Ok(conn) => conn,
     };
 
-    let opts = MqttQueueOptions::new("name".to_string()).reconnect_millis(0);
+    let opts = MqttQueueOptions::new("name".to_string())
+        .reconnect_millis(0)
+        .confirm_timeout_millis(0);
     let queue = MqttQueue::new(opts, &conn);
     expect(queue.is_ok()).to_equal(true)
 }
@@ -1479,6 +1493,113 @@ pub fn data_nack(context: &mut SpecContext<TestState>) -> Result<(), String> {
 }
 
 /// Test sending messages with the packet size limit.
+/// Test that the broker stops sending messages after reaching the receive maximum until the
+/// receiver acknowledges messages.
+pub fn data_receive_maximum(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let name = "receive-max";
+    let conn_opts =
+        MqttConnectionOptions::default().client_id(Some(format!("sender-{}", randomstring(8))));
+    let mut send_conn = match MqttConnection::new(conn_opts) {
+        Err(e) => return Err(format!("MqttConnection::new() send error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn.push(Box::new(send_conn.clone()));
+    let conn_opts = MqttConnectionOptions::default()
+        .client_id(Some(format!("receiver-{}", randomstring(8))))
+        .receive_maximum(1);
+    let mut recv_conn = match MqttConnection::new(conn_opts) {
+        Err(e) => return Err(format!("MqttConnection::new() recv error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn.push(Box::new(recv_conn.clone()));
+
+    let opts = MqttQueueOptions::new(name).reliable(true).broadcast(true);
+    let mut send_queue = match MqttQueue::new(opts.clone(), &send_conn) {
+        Err(e) => return Err(format!("MqttQueue::new() send error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(send_queue.clone()));
+    let mut recv_queue = match MqttQueue::new(opts.is_recv(true), &recv_conn) {
+        Err(e) => return Err(format!("MqttQueue::new() recv error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(recv_queue.clone()));
+    let handler = TestHoldMsgHandler {
+        messages: Arc::new(Mutex::new(vec![])),
+    };
+    recv_queue.set_msg_handler(Arc::new(handler.clone()));
+
+    if let Err(e) = send_conn.connect() {
+        return Err(format!("GmqConnection::connect() send error: {}", e));
+    }
+    if let Err(e) = recv_conn.connect() {
+        return Err(format!("GmqConnection::connect() recv error: {}", e));
+    }
+    if let Err(e) = send_queue.connect() {
+        return Err(format!("GmqQueue::connect() send error: {}", e));
+    }
+    if let Err(e) = recv_queue.connect() {
+        return Err(format!("GmqQueue::connect() recv error: {}", e));
+    }
+
+    state.runtime.block_on(async move {
+        wait_connected(&send_queue, RETRY_10MS).await?;
+        wait_connected(&recv_queue, RETRY_10MS).await?;
+
+        for payload in ["1", "2"] {
+            if let Err(e) = send_queue.send_msg(payload.as_bytes().to_vec()).await {
+                return Err(format!("send {} error: {}", payload, e));
+            }
+        }
+
+        // Only the first message is received before acknowledging.
+        time::sleep(Duration::from_millis(500)).await;
+        let first = {
+            let mut messages = handler.messages.lock().unwrap();
+            if messages.len() != 1 {
+                return Err(format!("should receive 1 message, not {}", messages.len()));
+            }
+            messages.remove(0)
+        };
+        expect(first.payload()).to_equal(b"1".as_slice())?;
+        if let Err(e) = first.ack().await {
+            return Err(format!("ack 1 error: {}", e));
+        }
+        // Acknowledging again is skipped and does not close the connection.
+        if let Err(e) = first.ack().await {
+            return Err(format!("ack 1 again error: {}", e));
+        }
+
+        let mut second = None;
+        for _ in 0..150 {
+            time::sleep(Duration::from_millis(10)).await;
+            let mut messages = handler.messages.lock().unwrap();
+            if messages.len() > 0 {
+                second = Some(messages.remove(0));
+                break;
+            }
+        }
+        let second = match second {
+            None => return Err("cannot receive 2".to_string()),
+            Some(second) => second,
+        };
+        expect(second.payload()).to_equal(b"2".as_slice())?;
+        expect(recv_conn.status()).to_equal(ConnStatus::Connected)?;
+
+        // Acknowledging after closing the connection is skipped.
+        if let Err(e) = recv_conn.close().await {
+            return Err(format!("close recv connection error: {}", e));
+        }
+        if let Err(e) = second.ack().await {
+            return Err(format!("ack 2 after closing error: {}", e));
+        }
+        Ok(())
+    })
+}
+
 pub fn data_packet_size(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
@@ -1546,9 +1667,9 @@ pub fn data_packet_size(context: &mut SpecContext<TestState>) -> Result<(), Stri
         return Err(format!("GmqQueue::connect() recv error: {}", e));
     }
 
-    // Fixed header (1 byte) + Remaining Length (2 bytes) + topic length (2 bytes) + topic, and the
-    // packet identifier (2 bytes) for QoS 1.
-    let qos0_payload_len = MAX_PACKET_SIZE - 3 - 2 - name.len();
+    // Fixed header (1 byte) + Remaining Length (2 bytes) + topic length (2 bytes) + topic +
+    // properties length (1 byte), and the packet identifier (2 bytes) for QoS 1.
+    let qos0_payload_len = MAX_PACKET_SIZE - 3 - 2 - name.len() - 1;
     let qos1_payload_len = qos0_payload_len - 2;
 
     state.runtime.block_on(async move {

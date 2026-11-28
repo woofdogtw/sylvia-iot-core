@@ -750,6 +750,7 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             return Err(format!("send data3 error: {}", e));
         }
 
+        // The handler NACKs the first message, and MQTT cannot requeue it.
         let expect_count = match mq_engine {
             MqEngine::RABBITMQ => 3,
             _ => 2,
@@ -1273,10 +1274,7 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
             return Err(format!("send data6 error: {}", e));
         }
 
-        let expect_count = match mq_engine {
-            MqEngine::RABBITMQ => 6,
-            _ => 5,
-        };
+        let expect_count = 6;
         for _ in 0..WAIT_COUNT {
             let count = { mgr_handler.recv_ctrl.lock().unwrap().len() };
             if count < expect_count {
@@ -1338,17 +1336,14 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
             }
         }
         expect(
-            recv_dev_add_bulk
+            recv_dev_add
+                && recv_dev_add_bulk
                 && recv_dev_add_range
                 && recv_dev_del
                 && recv_dev_del_bulk
                 && recv_dev_del_range,
         )
         .to_equal(true)?;
-        match mq_engine {
-            MqEngine::RABBITMQ => expect(recv_dev_add).to_equal(true)?,
-            _ => expect(recv_dev_add).to_equal(false)?,
-        }
 
         Ok(())
     })?;

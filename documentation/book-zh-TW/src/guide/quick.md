@@ -223,22 +223,24 @@ DEV_ID=$(./sylvia-iot-coremgr-cli -f config.json5 device add -u $UNIT_ID --netid
 sudo apt -y install mosquitto-clients
 ```
 
+> rumqttd 只接受 MQTT 5 連線，所以以下指令都使用 `-V 5`。
+
 開啟一個 shell 訂閱應用主題（格式為 `broker.application.[單位代碼].[應用代碼].uldata`）：
 
 ```shell
-mosquitto_sub -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
+mosquitto_sub -V 5 -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
 ```
 
 開啟另一個 shell 模擬網路系統傳送裝置資料（主題格式為 `broker.network.[單位代碼].[網路代碼].uldata`）：
 
 ```shell
-mosquitto_pub -u test-net-mqtt -P password -t broker.network.demo.test-net-mqtt.uldata -m '{"time":"2023-07-08T06:55:02.000Z","networkAddr":"01000461","data":"74657374"}'
+mosquitto_pub -V 5 -u test-net-mqtt -P password -t broker.network.demo.test-net-mqtt.uldata -m '{"time":"2023-07-08T06:55:02.000Z","networkAddr":"01000461","data":"74657374"}'
 ```
 
 這時您應該會在訂閱的 shell 看到如下畫面（內容可能有些不同）：
 
 ```
-$ mosquitto_sub -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
+$ mosquitto_sub -V 5 -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
 {"dataId":"1688799672075-iJ4YQeQ5Lyv4","time":"2023-07-08T06:55:02.000Z","pub":"2023-07-08T07:01:12.075Z","deviceId":"1688798563252-aWcZVRML","networkId":"1688798370824-RwAbBDFh","networkCode":"test-net-mqtt","networkAddr":"01000461","isPublic":true,"profile":"","data":"74657374"}
 ```
 

@@ -86,6 +86,7 @@ pub fn suite() -> Suite<TestState> {
             context.it_skip("reliable", queue::data_reliable);
             context.it("best effort", queue::data_best_effort);
             context.it("nack", queue::data_nack);
+            context.it("receive maximum", queue::data_receive_maximum);
             context.it("packet size limit", queue::data_packet_size);
 
             context.after_each(clear_state);

@@ -19,9 +19,12 @@
 - Reduce data copies of message queue paths in **general-mq**, **sylvia-iot-broker**, **sylvia-iot-coremgr** and **sylvia-iot-sdk**.
 - Add tests to improve the coverage, and run doc tests in CI.
 - SQLite models of **sylvia-iot-auth**, **sylvia-iot-broker** and **sylvia-iot-data** bind values as parameters with `sqlx::QueryBuilder` instead of quoting them into SQL statements. Remove the `sql-builder` dependency.
+- `prefetch` of **sylvia-iot-broker**, **sylvia-iot-data** and **sylvia-iot-sdk** is also the MQTT receive maximum. MQTT queues with the same URL and `prefetch` share one connection.
 - **general-mq**: Options are `#[non_exhaustive]` with `new()` and setters. `Error` is `#[non_exhaustive]`.
 - **general-mq**: `send_msg()` of reliable AMQP queues waits for publisher confirms (`confirm_timeout_millis`, default 10 seconds) and returns `Error::Nacked`, `Error::Unroutable` or `Error::ConfirmTimeout`. Only unicast messages are mandatory.
+- **general-mq**: MQTT uses MQTT 5 with `rumqttc-v5-next` instead of MQTT 3.1.1 with `rumqttc`. The broker must support MQTT 5. MQTT receivers acknowledge messages in `ack()` and `nack()` instead of before handling them, and the new `receive_maximum` limits unacknowledged messages. `send_msg()` of reliable MQTT queues waits for PUBACK with `confirm_timeout_millis`, and receivers check SUBACK.
 - **sylvia-iot-corelib**: `logger::JsonEncoder` and `logger::Log4jEncoder` are public. `logger::init()` prints the error instead of panicking when a logger has been set.
+- **sylvia-iot-coremgr**: The embedded rumqttd listens to MQTT 5 instead of MQTT 3.1.1.
 - **sylvia-iot-sdk**: `mq::Options` and `api::http::ClientOptions` are `#[non_exhaustive]` with `new()` and setters. `api::http::Error` and `mq::DataMqStatus` are `#[non_exhaustive]`. `api::http::Client::new()` returns `Result`.
 
 ### Fixed

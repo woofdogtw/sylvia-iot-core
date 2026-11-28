@@ -15,7 +15,7 @@ use super::{Connection, get_connection};
 
 const QUEUE_PREFIX: &'static str = "broker.ctrl";
 
-/// The default prefetch value for AMQP.
+/// The default prefetch value for AMQP and the receive maximum for MQTT.
 const DEF_PREFETCH: u16 = 100;
 
 /// To create a broadcast queue for a function to send or receive control messages.
@@ -33,7 +33,7 @@ pub fn new(
         return Err("`func_name` cannot be empty for control queue".to_string());
     }
 
-    let conn = get_connection(&conn_pool, host_uri, tls_config)?;
+    let conn = get_connection(&conn_pool, host_uri, tls_config, prefetch)?;
     let mut queue = match conn {
         Connection::Amqp(conn, counter) => {
             let prefetch = match prefetch {

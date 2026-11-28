@@ -1,11 +1,17 @@
 use std::{
     error::Error as StdError,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use async_trait::async_trait;
-use rumqttc::{ClientError as RumqttError, Publish, QoS};
+use rumqttc::{
+    AsyncClient as RumqttConnection, ClientError as RumqttError, PubAckReason, Publish,
+    PublishOptions, PublishResult, QoS,
+};
 use tokio::{
     task::{self, JoinHandle},
     time,
@@ -29,8 +35,6 @@ pub struct MqttQueue {
     topic: Arc<str>,
     /// The associated [`crate::MqttConnection`].
     conn: Arc<MqttConnection>,
-    /// Maximum packet size in bytes of the associated connection.
-    max_packet_size: usize,
     /// Queue status.
     status: Arc<Mutex<Status>>,
     /// The event handler.
@@ -63,16 +67,30 @@ pub struct MqttQueueOptions {
     pub reconnect_millis: u64,
     /// Used for `broadcast=false`.
     pub shared_prefix: Option<String>,
+    /// Time in milliseconds to wait for the PUBACK of a reliable sender.
+    ///
+    /// Default or zero value is `10000`.
+    pub confirm_timeout_millis: u64,
 }
 
 /// The MQTT [`Message`] implementation.
 pub struct MqttMessage {
+    /// The associated [`crate::MqttConnection`].
+    conn: Arc<MqttConnection>,
+    /// The client that receives the packet to send the acknowledgement.
+    client: RumqttConnection,
     /// Hold the [`rumqttc::Publish`] instance.
     packet: Publish,
+    /// The broker session generation when receiving the packet.
+    session_gen: u64,
+    /// The packet has been acknowledged.
+    acked: AtomicBool,
 }
 
 /// Default reconnect time in milliseconds.
 const DEF_RECONN_TIME_MS: u64 = 1000;
+/// Default PUBACK timeout in milliseconds.
+const DEF_CONFIRM_TIMEOUT_MS: u64 = 10000;
 
 impl MqttQueue {
     /// Create a queue instance.
@@ -90,13 +108,15 @@ impl MqttQueue {
         if opts.reconnect_millis == 0 {
             opts.reconnect_millis = DEF_RECONN_TIME_MS;
         }
+        if opts.confirm_timeout_millis == 0 {
+            opts.confirm_timeout_millis = DEF_CONFIRM_TIMEOUT_MS;
+        }
         let topic = gen_topic(&opts);
 
         Ok(MqttQueue {
             opts: Arc::new(opts),
             topic: Arc::from(topic),
             conn: Arc::new(conn.clone()),
-            max_packet_size: conn.opts.max_packet_size,
             status: Arc::new(Mutex::new(Status::Closed)),
             handler: Arc::new(Mutex::new(None)),
             msg_handler: Arc::new(Mutex::new(None)),
@@ -108,7 +128,8 @@ impl MqttQueue {
     /// used before spawning a task to send the message.
     pub fn check_msg_size(&self, payload_len: usize) -> Result<(), Error> {
         let topic_len = self.topic().len();
-        match publish_packet_size(topic_len, payload_len, self.qos()) > self.max_packet_size {
+        let max = self.conn.max_outgoing_size();
+        match publish_packet_size(topic_len, payload_len, self.qos()) > max {
             false => Ok(()),
             true => Err(Error::PacketTooLarge),
         }
@@ -243,22 +264,51 @@ impl GmqQueue for MqttQueue {
             Some(raw_conn) => raw_conn,
         };
 
-        raw_conn
-            .publish(self.topic(), self.qos(), false, payload)
+        if !self.opts.reliable {
+            raw_conn
+                .publish(self.topic(), payload, PublishOptions::new(self.qos()))
+                .await?;
+            return Ok(());
+        }
+
+        let notice = raw_conn
+            .publish_tracked(self.topic(), payload, PublishOptions::new(self.qos()))
             .await?;
-        Ok(())
+        let timeout = Duration::from_millis(self.opts.confirm_timeout_millis);
+        let reason = match time::timeout(timeout, notice.wait_async()).await {
+            Err(_) | Ok(Err(_)) => return Err(Box::new(Error::ConfirmTimeout)),
+            Ok(Ok(PublishResult::Qos1(puback))) => puback.reason,
+            Ok(Ok(_)) => return Ok(()),
+        };
+        match reason {
+            PubAckReason::Success => Ok(()),
+            // Broadcast messages without receivers are not errors.
+            PubAckReason::NoMatchingSubscribers if self.opts.broadcast => Ok(()),
+            PubAckReason::NoMatchingSubscribers => Err(Box::new(Error::Unroutable)),
+            _ => Err(Box::new(Error::Nacked)),
+        }
     }
 }
 
 impl PacketHandler for MqttQueue {
-    fn on_publish(&self, packet: Publish) {
-        if let Some(handler) = self.msg_handler() {
-            let this = Arc::new(self.clone());
-            task::spawn(async move {
-                handler
-                    .on_message(this, Box::new(MqttMessage::new(packet)))
-                    .await;
-            });
+    fn on_publish(&self, client: RumqttConnection, packet: Publish) {
+        match self.msg_handler() {
+            None => {
+                let _ = client.try_ack(&packet);
+            }
+            Some(handler) => {
+                let this = Arc::new(self.clone());
+                let message = MqttMessage {
+                    conn: self.conn.clone(),
+                    client,
+                    packet,
+                    session_gen: self.conn.session_gen(),
+                    acked: AtomicBool::new(false),
+                };
+                task::spawn(async move {
+                    handler.on_message(this, Box::new(message)).await;
+                });
+            }
         }
     }
 }
@@ -301,6 +351,12 @@ impl MqttQueueOptions {
         self.shared_prefix = value;
         self
     }
+
+    /// Set the time in milliseconds to wait for the PUBACK of a reliable sender.
+    pub fn confirm_timeout_millis(mut self, value: u64) -> Self {
+        self.confirm_timeout_millis = value;
+        self
+    }
 }
 
 impl Default for MqttQueueOptions {
@@ -312,14 +368,8 @@ impl Default for MqttQueueOptions {
             broadcast: false,
             reconnect_millis: DEF_RECONN_TIME_MS,
             shared_prefix: None,
+            confirm_timeout_millis: DEF_CONFIRM_TIMEOUT_MS,
         }
-    }
-}
-
-impl MqttMessage {
-    /// Create a message instance.
-    pub fn new(packet: Publish) -> Self {
-        MqttMessage { packet }
     }
 }
 
@@ -330,10 +380,29 @@ impl Message for MqttMessage {
     }
 
     async fn ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
-        Ok(())
+        self.send_ack().await
     }
 
+    /// MQTT has no negative acknowledgement to requeue messages, so this acknowledges and drops the
+    /// message to release the receive quota.
     async fn nack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        self.send_ack().await
+    }
+}
+
+impl MqttMessage {
+    /// To acknowledge the packet once. rumqttc closes the connection for the acknowledgement of a
+    /// packet that is not in the current session, so skip it after the broker starts a new session.
+    async fn send_ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        if self.acked.swap(true, Ordering::Relaxed) {
+            return Ok(());
+        }
+        if self.conn.status() != ConnStatus::Connected
+            || self.conn.session_gen() != self.session_gen
+        {
+            return Ok(());
+        }
+        self.client.ack(&self.packet).await?;
         Ok(())
     }
 }
@@ -356,9 +425,9 @@ fn create_event_loop(queue: &MqttQueue) -> JoinHandle<()> {
                             .add_packet_handler(this.opts.name.as_str(), this.clone());
                         let raw_conn = this.conn.get_raw_connection();
                         if let Some(raw_conn) = raw_conn {
-                            if let Err(e) = raw_conn.subscribe(this.topic(), this.qos()).await {
+                            if let Err(e) = subscribe(&this, &raw_conn).await {
                                 this.conn.remove_packet_handler(this.opts.name.as_str());
-                                this.on_error(Box::new(e));
+                                this.on_error(e);
                                 time::sleep(Duration::from_millis(this.opts.reconnect_millis))
                                     .await;
                                 continue;
@@ -399,7 +468,21 @@ fn create_event_loop(queue: &MqttQueue) -> JoinHandle<()> {
     })
 }
 
-/// To calculate the size of the Publish packet in the same way as rumqttc.
+/// To subscribe the topic and wait for the SUBACK.
+async fn subscribe(
+    queue: &MqttQueue,
+    raw_conn: &RumqttConnection,
+) -> Result<(), Box<dyn StdError + Send + Sync>> {
+    let notice = raw_conn
+        .subscribe_tracked(queue.topic(), queue.qos())
+        .await?;
+    let timeout = Duration::from_millis(queue.conn.connect_timeout_millis());
+    match time::timeout(timeout, notice.wait_completion_async()).await {
+        Err(_) => Err(Box::new(Error::ConfirmTimeout)),
+        Ok(result) => Ok(result?),
+    }
+}
+
 /// To generate the topic of the queue.
 fn gen_topic(opts: &MqttQueueOptions) -> String {
     if opts.is_recv && !opts.broadcast {
@@ -410,10 +493,13 @@ fn gen_topic(opts: &MqttQueueOptions) -> String {
     opts.name.clone()
 }
 
+/// To calculate the size of the Publish packet in the same way as rumqttc.
 fn publish_packet_size(topic_len: usize, payload_len: usize, qos: QoS) -> usize {
-    // Topic length (2 bytes) + topic + packet identifier (QoS > 0) + payload.
+    // Topic length (2 bytes) + topic + packet identifier (QoS > 0) + properties length (1 byte for
+    // no properties) + payload.
     let len = 2
         + topic_len
+        + 1
         + payload_len
         + match qos {
             QoS::AtMostOnce => 0,

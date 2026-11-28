@@ -25,8 +25,8 @@ use general_mq::{
 use crate::util::timestamp;
 
 use super::{
-    Connection, DataMqStatus, MgrStatus, Options, get_connection, new_data_queues,
-    remove_connection, serialize_hex,
+    Connection, DataMqStatus, MgrStatus, Options, conn_key, get_connection, new_data_queues,
+    prefetch_value, remove_connection, serialize_hex,
 };
 
 /// Uplink data from network to broker.
@@ -134,7 +134,7 @@ pub struct NetworkMgr {
 
     // Information for delete connection automatically.
     conn_pool: Arc<Mutex<HashMap<String, Connection>>>,
-    host_uri: String,
+    conn_key: String,
 
     uldata: Arc<Mutex<Queue>>,
     dldata: Arc<Mutex<Queue>>,
@@ -213,7 +213,8 @@ impl NetworkMgr {
         opts: Options,
         handler: Arc<dyn EventHandler>,
     ) -> Result<Self, String> {
-        let conn = get_connection(&conn_pool, host_uri, opts.tls_config.clone())?;
+        let conn = get_connection(&conn_pool, host_uri, opts.tls_config.clone(), opts.prefetch)?;
+        let key = conn_key(host_uri, prefetch_value(opts.prefetch));
 
         let (uldata, dldata, _, dldata_result, ctrl) =
             new_data_queues(&conn, &opts, QUEUE_PREFIX, true)?;
@@ -221,7 +222,7 @@ impl NetworkMgr {
         let mgr = NetworkMgr {
             opts: Arc::new(opts),
             conn_pool,
-            host_uri: host_uri.to_string(),
+            conn_key: key,
             uldata,
             dldata,
             dldata_result,
@@ -311,7 +312,7 @@ impl NetworkMgr {
         let mut q = { self.ctrl.lock().unwrap().clone() };
         q.close().await?;
 
-        remove_connection(&self.conn_pool, &self.host_uri, 4).await
+        remove_connection(&self.conn_pool, &self.conn_key, 4).await
     }
 
     /// Send uplink data to the broker.

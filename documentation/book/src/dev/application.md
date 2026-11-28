@@ -1,6 +1,6 @@
 # Application Services
 
-This chapter provides a brief overview of key points in developing network services, including:
+This chapter provides a brief overview of key points in developing application services, including:
 
 - Data Channel
 - Using the [**SDK**](https://crates.io/crates/sylvia-iot-sdk) to connect channels in Rust
@@ -21,8 +21,11 @@ timing of queues and related data.
         - ttl: determined when generating the application
         - max-length: determined when generating the application
     - MQTT properties:
+        - protocol version: 5
         - QoS: 1 at the Broker side
-        - clean session: true at the Broker side
+        - clean start: true at the Broker side
+        - Services should connect with MQTT 5. The rumqttd embedded in coremgr only accepts MQTT 5
+          connections.
 - In the [**Data Flow**](../arch/flow.md) chapter, it is mentioned that when downlink data is sent
   to the Broker through the `dldata` queue, the Broker will immediately report the result.
     - The `correlationId` is recommended to be unique. If the application service simultaneously

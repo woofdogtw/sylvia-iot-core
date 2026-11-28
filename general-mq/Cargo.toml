@@ -17,7 +17,7 @@ async-trait = "0.1.92"
 lapin = { version = "4.13.0", features = ["rustls"] }
 rand = "0.10.4"
 regex = "1.13.2"
-rumqttc = "0.25.1"
+rumqttc = { package = "rumqttc-v5-next", version = "0.34.0" }
 rustls = { version = "0.23.46", default-features = false }
 tokio = { version = "1.54.1", features = [
     "io-util",

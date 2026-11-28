@@ -491,6 +491,7 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             return Err(format!("send data3 error: {}", e));
         }
 
+        // The handler NACKs the first message, and MQTT cannot requeue it.
         let expect_count = match mq_engine {
             MqEngine::RABBITMQ => 3,
             _ => 2,
@@ -1033,6 +1034,7 @@ pub fn dldata_resp(context: &mut SpecContext<TestState>) -> Result<(), String> {
             return Err(format!("send data3 error: {}", e));
         }
 
+        // The handler NACKs the first message, and MQTT cannot requeue it.
         let expect_count = match mq_engine {
             MqEngine::RABBITMQ => 3,
             _ => 2,
@@ -1286,6 +1288,7 @@ pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String>
             return Err(format!("send data3 error: {}", e));
         }
 
+        // The handler NACKs the first message, and MQTT cannot requeue it.
         let expect_count = match mq_engine {
             MqEngine::RABBITMQ => 3,
             _ => 2,

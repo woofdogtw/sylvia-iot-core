@@ -204,7 +204,7 @@ pub fn reg_args(cmd: Command) -> Command {
     .arg(
         Arg::new("broker.mq.prefetch")
             .long("broker.mq.prefetch")
-            .help("AMQP prefetch")
+            .help("AMQP prefetch and MQTT receive maximum")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(1..=u16::MAX as u64)),
     )
@@ -230,7 +230,7 @@ pub fn reg_args(cmd: Command) -> Command {
     .arg(
         Arg::new("broker.mq-channels.unit.prefetch")
             .long("broker.mq-channels.unit.prefetch")
-            .help("AMQP prefetch for `broker.ctrl.unit` channel")
+            .help("AMQP prefetch and MQTT receive maximum for `broker.ctrl.unit` channel")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(1..=u16::MAX as u64)),
     )
@@ -243,7 +243,7 @@ pub fn reg_args(cmd: Command) -> Command {
     .arg(
         Arg::new("broker.mq-channels.application.prefetch")
             .long("broker.mq-channels.application.prefetch")
-            .help("AMQP prefetch for `broker.ctrl.application` channel")
+            .help("AMQP prefetch and MQTT receive maximum for `broker.ctrl.application` channel")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(1..=u16::MAX as u64)),
     )
@@ -256,7 +256,7 @@ pub fn reg_args(cmd: Command) -> Command {
     .arg(
         Arg::new("broker.mq-channels.network.prefetch")
             .long("broker.mq-channels.network.prefetch")
-            .help("AMQP prefetch for `broker.ctrl.network` channel")
+            .help("AMQP prefetch and MQTT receive maximum for `broker.ctrl.network` channel")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(1..=u16::MAX as u64)),
     )
@@ -269,7 +269,7 @@ pub fn reg_args(cmd: Command) -> Command {
     .arg(
         Arg::new("broker.mq-channels.device.prefetch")
             .long("broker.mq-channels.device.prefetch")
-            .help("AMQP prefetch for `broker.ctrl.device` channel")
+            .help("AMQP prefetch and MQTT receive maximum for `broker.ctrl.device` channel")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(1..=u16::MAX as u64)),
     )
@@ -282,7 +282,7 @@ pub fn reg_args(cmd: Command) -> Command {
     .arg(
         Arg::new("broker.mq-channels.device-route.prefetch")
             .long("broker.mq-channels.device-route.prefetch")
-            .help("AMQP prefetch for `broker.ctrl.device-route` channel")
+            .help("AMQP prefetch and MQTT receive maximum for `broker.ctrl.device-route` channel")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(1..=u16::MAX as u64)),
     )
@@ -295,7 +295,7 @@ pub fn reg_args(cmd: Command) -> Command {
     .arg(
         Arg::new("broker.mq-channels.network-route.prefetch")
             .long("broker.mq-channels.network-route.prefetch")
-            .help("AMQP prefetch for `broker.ctrl.network-route` channel")
+            .help("AMQP prefetch and MQTT receive maximum for `broker.ctrl.network-route` channel")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(1..=u16::MAX as u64)),
     )

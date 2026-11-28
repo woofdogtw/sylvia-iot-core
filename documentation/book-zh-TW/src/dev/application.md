@@ -18,8 +18,10 @@
         - ttl: 產生 network 時決定
         - max-length: 產生 network 時決定
     - MQTT 屬性：
+        - 協定版本：5
         - QoS: Broker 端為 1
-        - clean session: Broker 端為 true
+        - clean start: Broker 端為 true
+        - 服務端請使用 MQTT 5 連線。coremgr 內建的 rumqttd 只接受 MQTT 5 連線。
 - 在 [**資料流**](../arch/flow.md) 章節有提到，下行資料透過 `dldata` 佇列傳送給 Broker 後，Broker 會立即回報結果。
     - `correlationId` 建議唯一。如果應用服務同時發送大量的下行資料，就要靠此 correlation ID 才能追蹤每一筆的傳輸是否有被正確送往網路服務。
     - 如果有成功被處理，將會回應 `dataId`。應用服務可以透過資料 ID 追蹤這筆下行資料在網路服務的處理情形。

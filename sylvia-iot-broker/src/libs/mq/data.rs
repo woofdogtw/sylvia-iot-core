@@ -23,7 +23,7 @@ pub fn new(
     persistent: bool,
     handler: Arc<dyn EventHandler>,
 ) -> Result<Queue, String> {
-    let conn = get_connection(&conn_pool, host_uri, tls_config)?;
+    let conn = get_connection(&conn_pool, host_uri, tls_config, None)?;
     let mut queue = match conn {
         Connection::Amqp(conn, counter) => {
             let opts = QueueOptions::Amqp(

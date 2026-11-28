@@ -68,7 +68,8 @@ pub trait Message: Send + Sync {
 
     /// To requeue the message and the broker will send the message in the future.
     ///
-    /// **Note**: only AMQP or protocols that support requeuing are effective.
+    /// **Note**: only AMQP or protocols that support requeuing are effective. MQTT acknowledges and
+    /// drops the message.
     async fn nack(&self) -> Result<(), Box<dyn StdError + Send + Sync>>;
 }
 

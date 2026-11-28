@@ -75,7 +75,7 @@ pub struct Options {
     pub id: String,
     /// The associated application/network code.
     pub name: String,
-    /// AMQP prefetch option.
+    /// AMQP prefetch option and MQTT receive maximum option.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prefetch: Option<u16>,
     /// AMQP persistent option.
@@ -95,7 +95,7 @@ struct HexDisplay<'a>(&'a [u8]);
 /// Support application/network host schemes.
 pub const SUPPORT_SCHEMES: &'static [&'static str] = &["amqp", "amqps", "mqtt", "mqtts"];
 
-/// The default prefetch value for AMQP.
+/// The default prefetch value for AMQP and the receive maximum for MQTT.
 const DEF_PREFETCH: u16 = 100;
 /// The default persistent value for AMQP.
 const DEF_PERSISTENT: bool = false;
@@ -118,7 +118,7 @@ impl Options {
         }
     }
 
-    /// Set the AMQP prefetch option.
+    /// Set the AMQP prefetch option and the MQTT receive maximum option.
     pub fn prefetch(mut self, value: Option<u16>) -> Self {
         self.prefetch = value;
         self
@@ -157,15 +157,17 @@ impl std::fmt::Display for HexDisplay<'_> {
 }
 
 /// Utility function to get the message queue connection instance. A new connection will be created
-/// if the host does not exist.
+/// if the key (see [`conn_key`]) does not exist.
 fn get_connection(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
     host_uri: &Url,
     tls_config: Option<Arc<ClientConfig>>,
+    prefetch: Option<u16>,
 ) -> Result<Connection, String> {
-    let uri = host_uri.to_string();
+    let prefetch = prefetch_value(prefetch);
+    let key = conn_key(host_uri, prefetch);
     let mut mutex = conn_pool.lock().unwrap();
-    if let Some(conn) = mutex.get(&uri) {
+    if let Some(conn) = mutex.get(&key) {
         return Ok(conn.clone());
     }
 
@@ -175,15 +177,17 @@ fn get_connection(
             let mut conn = AmqpConnection::new(opts)?;
             let _ = conn.connect();
             let conn = Connection::Amqp(conn, Arc::new(Mutex::new(0)));
-            mutex.insert(uri, conn.clone());
+            mutex.insert(key, conn.clone());
             Ok(conn)
         }
         "mqtt" | "mqtts" => {
-            let opts = MqttConnectionOptions::new(host_uri.to_string()).tls_config(tls_config);
+            let opts = MqttConnectionOptions::new(host_uri.to_string())
+                .tls_config(tls_config)
+                .receive_maximum(prefetch);
             let mut conn = MqttConnection::new(opts)?;
             let _ = conn.connect();
             let conn = Connection::Mqtt(conn, Arc::new(Mutex::new(0)));
-            mutex.insert(uri, conn.clone());
+            mutex.insert(key, conn.clone());
             Ok(conn)
         }
         s => Err(format!("unsupport scheme {}", s)),
@@ -193,12 +197,12 @@ fn get_connection(
 /// Utility function to remove connection from the pool if the reference count meet zero.
 async fn remove_connection(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
-    host_uri: &String,
+    key: &String,
     count: isize,
 ) -> Result<(), Box<dyn StdError + Send + Sync>> {
     let conn = {
         let mut mutex = conn_pool.lock().unwrap();
-        match mutex.get(host_uri) {
+        match mutex.get(key) {
             None => return Ok(()),
             Some(conn) => match conn {
                 Connection::Amqp(_, counter) => {
@@ -217,7 +221,7 @@ async fn remove_connection(
                 }
             },
         }
-        mutex.remove(host_uri)
+        mutex.remove(key)
     };
     if let Some(conn) = conn {
         match conn {
@@ -230,6 +234,23 @@ async fn remove_connection(
         }
     }
     Ok(())
+}
+
+/// To get the key of the connection pool. AMQP uses the URL because each queue has its prefetch.
+/// MQTT also uses the prefetch because it is the receive maximum of the whole connection.
+fn conn_key(host_uri: &Url, prefetch: u16) -> String {
+    match host_uri.scheme() {
+        "mqtt" | "mqtts" => format!("{} {}", host_uri, prefetch),
+        _ => host_uri.to_string(),
+    }
+}
+
+/// To get the prefetch value or the default value.
+fn prefetch_value(prefetch: Option<u16>) -> u16 {
+    match prefetch {
+        None | Some(0) => DEF_PREFETCH,
+        Some(prefetch) => prefetch,
+    }
 }
 
 /// The utility function for creating application/network queue. The return tuple contains:
@@ -282,13 +303,7 @@ fn new_data_queues(
 
     match conn {
         Connection::Amqp(conn, _) => {
-            let prefetch = match opts.prefetch {
-                None => DEF_PREFETCH,
-                Some(prefetch) => match prefetch {
-                    0 => DEF_PREFETCH,
-                    _ => prefetch,
-                },
-            };
+            let prefetch = prefetch_value(opts.prefetch);
             let persistent = match opts.persistent {
                 None => DEF_PERSISTENT,
                 Some(persistent) => persistent,
