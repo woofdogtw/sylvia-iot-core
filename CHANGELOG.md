@@ -20,6 +20,7 @@
 - Add tests to improve the coverage, and run doc tests in CI.
 - SQLite models of **sylvia-iot-auth**, **sylvia-iot-broker** and **sylvia-iot-data** bind values as parameters with `sqlx::QueryBuilder` instead of quoting them into SQL statements. Remove the `sql-builder` dependency.
 - **general-mq**: Options are `#[non_exhaustive]` with `new()` and setters. `Error` is `#[non_exhaustive]`.
+- **general-mq**: `send_msg()` of reliable AMQP queues waits for publisher confirms (`confirm_timeout_millis`, default 10 seconds) and returns `Error::Nacked`, `Error::Unroutable` or `Error::ConfirmTimeout`. Only unicast messages are mandatory.
 - **sylvia-iot-corelib**: `logger::JsonEncoder` and `logger::Log4jEncoder` are public. `logger::init()` prints the error instead of panicking when a logger has been set.
 - **sylvia-iot-sdk**: `mq::Options` and `api::http::ClientOptions` are `#[non_exhaustive]` with `new()` and setters. `api::http::Error` and `mq::DataMqStatus` are `#[non_exhaustive]`. `api::http::Client::new()` returns `Result`.
 

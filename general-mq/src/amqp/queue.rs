@@ -1,11 +1,14 @@
 use std::{
+    collections::BTreeMap,
     error::Error as StdError,
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use amqprs::{
-    BasicProperties, Deliver,
+    Ack, BasicProperties, Cancel, CloseChannel, Deliver, FieldName, FieldTable, FieldValue, Nack,
+    Return,
+    callbacks::ChannelCallback,
     channel::{
         BasicAckArguments, BasicConsumeArguments, BasicNackArguments, BasicPublishArguments,
         BasicQosArguments, Channel, ConfirmSelectArguments, ExchangeDeclareArguments, ExchangeType,
@@ -16,6 +19,7 @@ use amqprs::{
 };
 use async_trait::async_trait;
 use tokio::{
+    sync::{Mutex as AsyncMutex, oneshot},
     task::{self, JoinHandle},
     time,
 };
@@ -38,6 +42,8 @@ pub struct AmqpQueue {
     conn: Arc<AmqpConnection>,
     /// Hold the channel instance.
     channel: Arc<Mutex<Option<Channel>>>,
+    /// Hold the publisher confirms of the channel for a reliable sender.
+    confirms: Arc<Mutex<Option<Arc<Confirms>>>>,
     /// Queue status.
     status: Arc<Mutex<Status>>,
     /// The event handler.
@@ -58,7 +64,8 @@ pub struct AmqpQueueOptions {
     pub name: String,
     /// `true` for the receiver and `false` for the sender.
     pub is_recv: bool,
-    /// Reliable by selecting the confirm channel (for publish).
+    /// Reliable by selecting the confirm channel (for publish). `send_msg()` waits for the
+    /// publisher confirm.
     pub reliable: bool,
     /// `true` for broadcast and `false` for unicast.
     pub broadcast: bool,
@@ -72,6 +79,10 @@ pub struct AmqpQueueOptions {
     pub prefetch: u16,
     /// Use persistent delivery mode.
     pub persistent: bool,
+    /// Time in milliseconds to wait for the publisher confirm of a reliable sender.
+    ///
+    /// Default or zero value is `10000`.
+    pub confirm_timeout_millis: u64,
 }
 
 /// The AMQP [`Message`] implementation.
@@ -90,8 +101,34 @@ struct Consumer {
     queue: Arc<AmqpQueue>,
 }
 
+/// Publisher confirms of a channel.
+struct Confirms {
+    /// The delivery tag of the next message. Lock it while publishing to keep the tag order.
+    next_tag: AsyncMutex<u64>,
+    /// The pending confirms by delivery tags. `None` after the channel is closed.
+    pending: Mutex<Option<BTreeMap<u64, PendingConfirm>>>,
+}
+
+/// A pending publisher confirm.
+struct PendingConfirm {
+    /// To send the confirm result.
+    sender: oneshot::Sender<Result<(), Error>>,
+    /// The message is returned as unroutable.
+    returned: bool,
+}
+
+/// The [`amqprs::callbacks::ChannelCallback`] implementation for publisher confirms.
+struct ConfirmCallback {
+    /// The publisher confirms of the channel.
+    confirms: Arc<Confirms>,
+}
+
 /// Default reconnect time in milliseconds.
 const DEF_RECONN_TIME_MS: u64 = 1000;
+/// Default publisher confirm timeout in milliseconds.
+const DEF_CONFIRM_TIMEOUT_MS: u64 = 10000;
+/// The header name of the delivery tag to map returned messages.
+const SEQ_HEADER: &'static str = "gmq-seq";
 
 impl AmqpQueue {
     /// Create a queue instance.
@@ -111,11 +148,15 @@ impl AmqpQueue {
         if opts.reconnect_millis == 0 {
             opts.reconnect_millis = DEF_RECONN_TIME_MS;
         }
+        if opts.confirm_timeout_millis == 0 {
+            opts.confirm_timeout_millis = DEF_CONFIRM_TIMEOUT_MS;
+        }
 
         Ok(AmqpQueue {
             opts: Arc::new(opts),
             conn: Arc::new(conn.clone()),
             channel: Arc::new(Mutex::new(None)),
+            confirms: Arc::new(Mutex::new(None)),
             status: Arc::new(Mutex::new(Status::Closed)),
             handler: Arc::new(Mutex::new(None)),
             msg_handler: Arc::new(Mutex::new(None)),
@@ -208,6 +249,9 @@ impl GmqQueue for AmqpQueue {
         }
 
         let channel = { self.channel.lock().unwrap().take() };
+        if let Some(confirms) = { self.confirms.lock().unwrap().take() } {
+            confirms.close();
+        }
 
         let mut result: Result<(), AmqprsError> = Ok(());
         if let Some(channel) = channel {
@@ -233,23 +277,23 @@ impl GmqQueue for AmqpQueue {
             return Err(Box::new(Error::QueueIsReceiver));
         }
 
-        let channel = {
-            match self.channel.lock().unwrap().as_ref() {
-                None => return Err(Box::new(Error::NotConnected)),
-                Some(channel) => channel.clone(),
-            }
+        let (channel, confirms) = {
+            let channel = match self.channel.lock().unwrap().as_ref() {
+                Some(channel) if channel.is_open() => channel.clone(),
+                _ => return Err(Box::new(Error::NotConnected)),
+            };
+            (channel, self.confirms.lock().unwrap().clone())
         };
 
         let mut prop = BasicProperties::default();
         if self.opts.persistent {
             prop.with_persistence(true);
         }
-        let mut args = match self.opts.reliable {
-            false => BasicPublishArguments::default(),
-            true => BasicPublishArguments {
-                mandatory: true,
-                ..Default::default()
-            },
+        // Broadcast messages without subscribers are not errors, so only unicast is mandatory.
+        let mandatory = self.opts.reliable && !self.opts.broadcast;
+        let mut args = BasicPublishArguments {
+            mandatory,
+            ..Default::default()
         };
         if self.opts.broadcast {
             args.exchange(self.opts.name.clone());
@@ -257,8 +301,42 @@ impl GmqQueue for AmqpQueue {
             args.routing_key(self.opts.name.clone());
         }
 
-        channel.basic_publish(prop, payload, args).await?;
-        Ok(())
+        if !self.opts.reliable {
+            channel.basic_publish(prop, payload, args).await?;
+            return Ok(());
+        }
+        let confirms = match confirms {
+            None => return Err(Box::new(Error::NotConnected)),
+            Some(confirms) => confirms,
+        };
+
+        // Publish in a task so that cancelling this future does not break the delivery tag order.
+        let (sender, receiver) = oneshot::channel();
+        task::spawn(async move {
+            let mut next_tag = confirms.next_tag.lock().await;
+            let tag = *next_tag;
+            if mandatory {
+                let mut headers = FieldTable::new();
+                headers.insert(seq_header(), FieldValue::from(tag.to_string()));
+                prop.with_headers(headers);
+            }
+            if !confirms.add(tag, sender) {
+                return Err(Box::new(Error::NotConnected) as Box<dyn StdError + Send + Sync>);
+            }
+            if let Err(e) = channel.basic_publish(prop, payload, args).await {
+                confirms.remove(tag);
+                return Err(Box::new(e));
+            }
+            *next_tag += 1;
+            Ok(())
+        })
+        .await??;
+
+        let timeout = Duration::from_millis(self.opts.confirm_timeout_millis);
+        match time::timeout(timeout, receiver).await {
+            Err(_) | Ok(Err(_)) => Err(Box::new(Error::ConfirmTimeout)),
+            Ok(Ok(result)) => Ok(result?),
+        }
     }
 }
 
@@ -306,6 +384,12 @@ impl AmqpQueueOptions {
         self.persistent = value;
         self
     }
+
+    /// Set the time in milliseconds to wait for the publisher confirm of a reliable sender.
+    pub fn confirm_timeout_millis(mut self, value: u64) -> Self {
+        self.confirm_timeout_millis = value;
+        self
+    }
 }
 
 impl Default for AmqpQueueOptions {
@@ -318,6 +402,7 @@ impl Default for AmqpQueueOptions {
             reconnect_millis: DEF_RECONN_TIME_MS,
             prefetch: 1,
             persistent: false,
+            confirm_timeout_millis: DEF_CONFIRM_TIMEOUT_MS,
         }
     }
 }
@@ -376,6 +461,121 @@ impl AsyncConsumer for Consumer {
     }
 }
 
+impl Confirms {
+    /// To create an empty instance.
+    fn new() -> Self {
+        Confirms {
+            next_tag: AsyncMutex::new(1),
+            pending: Mutex::new(Some(BTreeMap::new())),
+        }
+    }
+
+    /// To add a pending confirm. Returns `false` if the channel is closed.
+    fn add(&self, tag: u64, sender: oneshot::Sender<Result<(), Error>>) -> bool {
+        let confirm = PendingConfirm {
+            sender,
+            returned: false,
+        };
+        match self.pending.lock().unwrap().as_mut() {
+            None => false,
+            Some(pending) => {
+                pending.insert(tag, confirm);
+                true
+            }
+        }
+    }
+
+    /// To remove a pending confirm.
+    fn remove(&self, tag: u64) {
+        if let Some(pending) = self.pending.lock().unwrap().as_mut() {
+            pending.remove(&tag);
+        }
+    }
+
+    /// To mark a pending confirm as returned.
+    fn set_returned(&self, tag: u64) {
+        let mut pending = self.pending.lock().unwrap();
+        if let Some(confirm) = pending.as_mut().and_then(|pending| pending.get_mut(&tag)) {
+            confirm.returned = true;
+        }
+    }
+
+    /// To resolve the pending confirm of the tag, or all confirms up to the tag with `multiple`.
+    fn resolve(&self, tag: u64, multiple: bool, nacked: bool) {
+        let confirms: Vec<PendingConfirm> = {
+            let mut pending = self.pending.lock().unwrap();
+            let pending = match pending.as_mut() {
+                None => return,
+                Some(pending) => pending,
+            };
+            match multiple {
+                false => pending.remove(&tag).into_iter().collect(),
+                true => {
+                    let rest = pending.split_off(&(tag + 1));
+                    std::mem::replace(pending, rest).into_values().collect()
+                }
+            }
+        };
+        for confirm in confirms {
+            let result = match (nacked, confirm.returned) {
+                (true, _) => Err(Error::Nacked),
+                (false, true) => Err(Error::Unroutable),
+                (false, false) => Ok(()),
+            };
+            let _ = confirm.sender.send(result);
+        }
+    }
+
+    /// To drop all pending confirms and reject new ones. The waiting senders get
+    /// [`Error::ConfirmTimeout`].
+    fn close(&self) {
+        let _ = self.pending.lock().unwrap().take();
+    }
+}
+
+#[async_trait]
+impl ChannelCallback for ConfirmCallback {
+    async fn close(&mut self, _channel: &Channel, _close: CloseChannel) -> Result<(), AmqprsError> {
+        self.confirms.close();
+        Ok(())
+    }
+
+    async fn cancel(&mut self, _channel: &Channel, _cancel: Cancel) -> Result<(), AmqprsError> {
+        Ok(())
+    }
+
+    async fn flow(&mut self, _channel: &Channel, active: bool) -> Result<bool, AmqprsError> {
+        Ok(active)
+    }
+
+    async fn publish_ack(&mut self, _channel: &Channel, ack: Ack) {
+        self.confirms
+            .resolve(ack.delivery_tag(), ack.mutiple(), false);
+    }
+
+    async fn publish_nack(&mut self, _channel: &Channel, nack: Nack) {
+        self.confirms
+            .resolve(nack.delivery_tag(), nack.multiple(), true);
+    }
+
+    async fn publish_return(
+        &mut self,
+        _channel: &Channel,
+        _ret: Return,
+        basic_properties: BasicProperties,
+        _content: Vec<u8>,
+    ) {
+        let tag = basic_properties
+            .headers()
+            .and_then(|headers| headers.get(&seq_header()))
+            .and_then(|value| String::try_from(value.clone()).ok())
+            .and_then(|value| value.parse::<u64>().ok());
+        if let Some(tag) = tag {
+            self.confirms.set_returned(tag);
+        }
+    }
+}
+
 /// To create an event loop runtime task.
 fn create_event_loop(queue: &AmqpQueue) -> JoinHandle<()> {
     let this = Arc::new(queue.clone());
@@ -404,12 +604,25 @@ fn create_event_loop(queue: &AmqpQueue) -> JoinHandle<()> {
                         time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
                         continue;
                     };
+                    let mut confirms = None;
                     if this.opts.reliable {
                         let args = ConfirmSelectArguments::default();
                         if let Err(e) = channel.confirm_select(args).await {
                             this.on_error(Box::new(e));
                             time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
                             continue;
+                        }
+                        if !this.opts.is_recv {
+                            let callback = ConfirmCallback {
+                                confirms: Arc::new(Confirms::new()),
+                            };
+                            confirms = Some(callback.confirms.clone());
+                            if let Err(e) = channel.register_callback(callback).await {
+                                this.on_error(Box::new(e));
+                                time::sleep(Duration::from_millis(this.opts.reconnect_millis))
+                                    .await;
+                                continue;
+                            }
                         }
                     }
 
@@ -513,6 +726,7 @@ fn create_event_loop(queue: &AmqpQueue) -> JoinHandle<()> {
                     }
 
                     {
+                        *this.confirms.lock().unwrap() = confirms;
                         *this.channel.lock().unwrap() = Some(channel);
                         *this.status.lock().unwrap() = Status::Connected;
                     }
@@ -553,6 +767,9 @@ async fn to_disconnected_fn(queue: Arc<AmqpQueue>) {
             return;
         }
         queue.channel.lock().unwrap().take();
+        if let Some(confirms) = queue.confirms.lock().unwrap().take() {
+            confirms.close();
+        }
         *status_mutex = Status::Disconnected;
     }
 
@@ -579,4 +796,9 @@ async fn to_disconnected_fn(queue: Arc<AmqpQueue>) {
             handler.on_status(q, Status::Connecting).await;
         });
     }
+}
+
+/// To get the header name of the delivery tag.
+fn seq_header() -> FieldName {
+    FieldName::try_from(SEQ_HEADER).unwrap()
 }

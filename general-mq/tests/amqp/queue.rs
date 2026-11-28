@@ -11,7 +11,7 @@ use reqwest::{Method, StatusCode, header};
 use tokio::{task, time};
 
 use general_mq::{
-    AmqpConnection, AmqpConnectionOptions, AmqpQueue, AmqpQueueOptions, Queue, QueueOptions,
+    AmqpConnection, AmqpConnectionOptions, AmqpQueue, AmqpQueueOptions, Error, Queue, QueueOptions,
     connection::GmqConnection,
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
 };
@@ -160,7 +160,9 @@ pub fn new_default(_context: &mut SpecContext<TestState>) -> Result<(), String> 
         Ok(conn) => conn,
     };
 
-    let opts = AmqpQueueOptions::new("name".to_string()).reconnect_millis(0);
+    let opts = AmqpQueueOptions::new("name".to_string())
+        .reconnect_millis(0)
+        .confirm_timeout_millis(0);
     let queue = AmqpQueue::new(opts, &conn);
     expect(queue.is_ok()).to_equal(true)
 }
@@ -1698,6 +1700,97 @@ pub fn data_nack(context: &mut SpecContext<TestState>) -> Result<(), String> {
     })
 }
 
+/// Test publisher confirms of a reliable unicast sender.
+pub fn data_confirm(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    const QUEUE: &'static str = "confirm.queue";
+    let opts = AmqpQueueOptions::new(QUEUE).reliable(true);
+    let queue = create_sender_rsc(state, opts)?;
+
+    let result = state.runtime.block_on(async {
+        if let Err(e) = queue.send_msg(b"ack".to_vec()).await {
+            return Err(format!("send ack error: {}", e));
+        }
+
+        // Cancelling a sending should not break the order of delivery tags.
+        let _ = time::timeout(Duration::ZERO, queue.send_msg(b"cancel".to_vec())).await;
+
+        let mut tasks = vec![];
+        for i in 0..50 {
+            let queue = queue.clone();
+            tasks.push(task::spawn(async move {
+                queue.send_msg(i.to_string().into_bytes()).await
+            }));
+        }
+        for task in tasks {
+            match task.await {
+                Err(e) => return Err(format!("join error: {}", e)),
+                Ok(Err(e)) => return Err(format!("send concurrently error: {}", e)),
+                Ok(Ok(())) => (),
+            }
+        }
+
+        delete_rabbitmq_rsc("queues", QUEUE).await?;
+        let result = queue.send_msg(b"unroutable".to_vec()).await;
+        expect_error(result, Error::Unroutable)?;
+
+        put_rabbitmq_rsc(
+            "queues",
+            QUEUE,
+            r#"{"durable":true,"arguments":{"x-max-length":0,"x-overflow":"reject-publish"}}"#,
+        )
+        .await?;
+        let result = queue.send_msg(b"nack".to_vec()).await;
+        expect_error(result, Error::Nacked)
+    });
+    let _ = state.runtime.block_on(delete_rabbitmq_rsc("queues", QUEUE));
+    result
+}
+
+/// Test publisher confirms of a reliable broadcast sender and closing the channel.
+pub fn data_confirm_closed(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    const EXCHANGE: &'static str = "confirm.exchange";
+    let opts = AmqpQueueOptions::new(EXCHANGE)
+        .reliable(true)
+        .broadcast(true);
+    let queue = create_sender_rsc(state, opts)?;
+
+    let result = state.runtime.block_on(async {
+        // Broadcast messages without receivers are not errors.
+        if let Err(e) = queue.send_msg(b"no-receiver".to_vec()).await {
+            return Err(format!("send without receivers error: {}", e));
+        }
+
+        // The broker closes the channel when publishing to a deleted exchange.
+        delete_rabbitmq_rsc("exchanges", EXCHANGE).await?;
+        let result = queue.send_msg(b"closed".to_vec()).await;
+        expect_error(result, Error::ConfirmTimeout)?;
+        let result = queue.send_msg(b"after-closed".to_vec()).await;
+        expect_error(result, Error::NotConnected)?;
+
+        // The queue reconnects with a new channel and declares the exchange again.
+        let mut retry = RETRY_10MS;
+        while retry > 0 && queue.status() == Status::Connected {
+            time::sleep(Duration::from_millis(10)).await;
+            retry = retry - 1;
+        }
+        wait_connected(&queue, RETRY_10MS).await?;
+        if let Err(e) = queue.send_msg(b"reconnected".to_vec()).await {
+            return Err(format!("send after reconnecting error: {}", e));
+        }
+        Ok(())
+    });
+    let _ = state
+        .runtime
+        .block_on(delete_rabbitmq_rsc("exchanges", EXCHANGE));
+    result
+}
+
 /// Create connected (optional) connections/queues for testing connections.
 fn create_conn_rsc(
     state: &mut TestState,
@@ -1836,6 +1929,29 @@ fn create_msg_rsc(
     Ok(ret_handlers)
 }
 
+/// Create a connected sender for testing publisher confirms.
+fn create_sender_rsc(state: &mut TestState, opts: AmqpQueueOptions) -> Result<AmqpQueue, String> {
+    let mut conn = match AmqpConnection::new(AmqpConnectionOptions::default()) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let mut queue = match AmqpQueue::new(opts, &conn) {
+        Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(queue.clone()));
+
+    if let Err(e) = conn.connect() {
+        return Err(format!("GmqConnection::connect() error: {}", e));
+    }
+    if let Err(e) = queue.connect() {
+        return Err(format!("GmqQueue::connect() error: {}", e));
+    }
+    state.runtime.block_on(wait_connected(&queue, RETRY_10MS))?;
+    Ok(queue)
+}
+
 async fn wait_connected(queue: &dyn GmqQueue, mut retry: usize) -> Result<(), String> {
     while retry > 0 {
         time::sleep(Duration::from_millis(10)).await;
@@ -1845,6 +1961,20 @@ async fn wait_connected(queue: &dyn GmqQueue, mut retry: usize) -> Result<(), St
         retry = retry - 1;
     }
     Err("not connected".to_string())
+}
+
+/// To check the error of `send_msg()`.
+fn expect_error(
+    result: Result<(), Box<dyn StdError + Send + Sync>>,
+    expected: Error,
+) -> Result<(), String> {
+    match result {
+        Ok(()) => Err(format!("should be {}", expected)),
+        Err(e) => match e.downcast_ref::<Error>() {
+            Some(e) if e.to_string() == expected.to_string() => Ok(()),
+            _ => Err(format!("should be {}, not {}", expected, e)),
+        },
+    }
 }
 
 fn get_message(messages: &[Vec<u8>], index: usize) -> Result<String, String> {

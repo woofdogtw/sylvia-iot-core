@@ -21,6 +21,8 @@ By using these classes, you can configure queues with the following properties:
 - MQTT uses **shared queues** to implement unicast.
 - AMQP uses **confirm channels** to implement reliable publish, and MQTT uses **QoS 1** to
   implement reliable publish/subscribe.
+- The AMQP reliable `send_msg()` waits for the publisher confirm. Unicast messages that cannot be
+  routed to a queue return an error.
 
 # Relationships of Connections and Queues
 

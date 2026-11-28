@@ -98,6 +98,12 @@ pub fn suite() -> Suite<TestState> {
             context.it("persistent", queue::data_persistent);
             context.it("nack", queue::data_nack);
 
+            context.it("publisher confirms", queue::data_confirm);
+            context.it(
+                "publisher confirms with closed channel",
+                queue::data_confirm_closed,
+            );
+
             context.after_each(clear_state);
         });
 
