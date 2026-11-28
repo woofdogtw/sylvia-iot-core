@@ -1,10 +1,12 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use sql_builder::{SqlBuilder, quote};
-use sqlx::{AssertSqlSafe, SqlitePool};
+use sqlx::SqlitePool;
 
-use super::super::refresh_token::{QueryCond, RefreshToken, RefreshTokenModel};
+use super::{
+    super::refresh_token::{QueryCond, RefreshToken, RefreshTokenModel},
+    Sql,
+};
 use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
@@ -67,9 +69,12 @@ impl RefreshTokenModel for Model {
             refresh_token: Some(refresh_token),
             ..Default::default()
         };
-        let sql = get_query_sql(SqlBuilder::select_from(TABLE_NAME).fields(FIELDS), &cond).sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        get_query_sql(&mut sql, &cond);
 
-        let result: Result<Schema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<Schema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -91,47 +96,38 @@ impl RefreshTokenModel for Model {
     }
 
     async fn add(&self, token: &RefreshToken) -> Result<(), Box<dyn StdError>> {
-        let scope = match token.scope.as_deref() {
-            None => "NULL".to_string(),
-            Some(scope) => quote(scope),
-        };
-        let values = vec![
-            quote(token.refresh_token.as_str()),
-            token.expires_at.as_millisecond().to_string(),
-            scope,
-            quote(token.client_id.as_str()),
-            quote(token.redirect_uri.as_str()),
-            quote(token.user_id.as_str()),
-        ];
-        let sql = SqlBuilder::insert_into(TABLE_NAME)
-            .fields(FIELDS)
-            .values(&values)
-            .sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::insert(TABLE_NAME, FIELDS);
+        sql.builder
+            .push("VALUES (")
+            .separated(",")
+            .push_bind(token.refresh_token.as_str())
+            .push_bind(token.expires_at.as_millisecond())
+            .push_bind(token.scope.as_deref())
+            .push_bind(token.client_id.as_str())
+            .push_bind(token.redirect_uri.as_str())
+            .push_bind(token.user_id.as_str())
+            .push_unseparated(")");
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
     async fn del(&self, cond: &QueryCond) -> Result<(), Box<dyn StdError>> {
-        let sql = get_query_sql(&mut SqlBuilder::delete_from(TABLE_NAME), cond).sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::delete(TABLE_NAME);
+        get_query_sql(&mut sql, cond);
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 }
 
 /// Transforms query conditions to the SQL builder.
-fn get_query_sql<'a>(builder: &'a mut SqlBuilder, cond: &QueryCond<'a>) -> &'a mut SqlBuilder {
+fn get_query_sql(sql: &mut Sql, cond: &QueryCond) {
     if let Some(value) = cond.refresh_token {
-        builder.and_where_eq("refresh_token", quote(value));
+        sql.and_where().push("refresh_token=").push_bind(value);
     }
     if let Some(value) = cond.client_id {
-        builder.and_where_eq("client_id", quote(value));
+        sql.and_where().push("client_id=").push_bind(value);
     }
     if let Some(value) = cond.user_id {
-        builder.and_where_eq("user_id", quote(value));
+        sql.and_where().push("user_id=").push_bind(value);
     }
-    builder
 }

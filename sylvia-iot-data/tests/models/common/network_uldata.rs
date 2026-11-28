@@ -100,6 +100,67 @@ pub fn add_dup(runtime: &Runtime, model: &dyn NetworkUlDataModel) -> Result<(), 
     Ok(())
 }
 
+/// Test `add()`, `list()` and `del()` with special characters.
+pub fn add_special(runtime: &Runtime, model: &dyn NetworkUlDataModel) -> Result<(), String> {
+    // NUL is at the end because SQLite `LIKE` stops at NUL characters.
+    const SPECIAL: &'static str = "a'?\"\\%_);\0b";
+    let now = timestamp::now_ms();
+    let mut extension = Map::<String, Value>::new();
+    extension.insert("key".to_string(), Value::String(SPECIAL.to_string()));
+    let data = NetworkUlData {
+        data_id: format!("data_id_{}", SPECIAL),
+        proc: now,
+        unit_code: Some(format!("unit_code_{}", SPECIAL)),
+        network_code: format!("network_code_{}", SPECIAL),
+        network_addr: format!("network_addr_{}", SPECIAL),
+        unit_id: Some(format!("unit_id_{}", SPECIAL)),
+        device_id: Some(format!("device_id_{}", SPECIAL)),
+        time: now,
+        profile: format!("profile_{}", SPECIAL),
+        data: format!("data_{}", SPECIAL),
+        extension: Some(extension),
+    };
+    if let Err(e) = runtime.block_on(async { model.add(&data).await }) {
+        return Err(format!("model.add() error: {}", e));
+    }
+
+    let cond = ListQueryCond {
+        unit_id: data.unit_id.as_deref(),
+        device_id: data.device_id.as_deref(),
+        network_code: Some(data.network_code.as_str()),
+        network_addr: Some(data.network_addr.as_str()),
+        profile: Some(data.profile.as_str()),
+        ..Default::default()
+    };
+    let opts = ListOptions {
+        cond: &cond,
+        offset: None,
+        limit: None,
+        sort: None,
+        cursor_max: None,
+    };
+    match runtime.block_on(async { model.list(&opts, None).await }) {
+        Err(e) => return Err(format!("model.list() error: {}", e)),
+        Ok((list, _)) => {
+            expect(list.len()).to_equal(1)?;
+            expect(&list[0]).to_equal(&data)?;
+        }
+    }
+
+    let cond = QueryCond {
+        unit_id: data.unit_id.as_deref(),
+        device_id: data.device_id.as_deref(),
+        ..Default::default()
+    };
+    if let Err(e) = runtime.block_on(async { model.del(&cond).await }) {
+        return Err(format!("model.del() error: {}", e));
+    }
+    match runtime.block_on(async { model.count(&ListQueryCond::default()).await }) {
+        Err(e) => Err(format!("model.count() after del error: {}", e)),
+        Ok(count) => expect(count).to_equal(0),
+    }
+}
+
 /// Test `del()` by specifying unit ID.
 pub fn del_by_unit(
     runtime: &Runtime,

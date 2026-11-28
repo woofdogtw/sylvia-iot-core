@@ -2,8 +2,7 @@ use std::{collections::HashMap, error::Error as StdError};
 
 use async_trait::async_trait;
 use laboratory::{SpecContext, expect};
-use sql_builder::{SqlBuilder, quote};
-use sqlx::{AssertSqlSafe, SqlitePool};
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite, SqlitePool};
 
 use sylvia_iot_data::models::{Model, network_uldata::NetworkUlData};
 
@@ -54,7 +53,7 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let conn = state.sqlite.as_ref().unwrap().get_connection();
-    let sql = SqlBuilder::delete_from(TABLE_NAME).sql().unwrap();
+    let sql = format!("DELETE FROM {}", TABLE_NAME);
     let _ = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await });
 }
 
@@ -88,6 +87,16 @@ pub fn add_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = state.sqlite.as_ref().unwrap().network_uldata();
 
     common_test::add_dup(runtime, model)
+}
+
+/// Test `add()`, `list()` and `del()` with special characters.
+pub fn add_special(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.sqlite.as_ref().unwrap().network_uldata();
+
+    common_test::add_special(runtime, model)
 }
 
 /// Test `del()` by specifying unit ID.
@@ -186,14 +195,15 @@ pub fn list_cursor(context: &mut SpecContext<TestState>) -> Result<(), String> {
 #[async_trait]
 impl<'a> common_test::Db for Db<'a> {
     async fn get(&self, data_id: &str) -> Result<Option<NetworkUlData>, Box<dyn StdError>> {
-        let sql = SqlBuilder::select_from(TABLE_NAME)
-            .fields(FIELDS)
-            .and_where_eq("data_id", quote(data_id))
-            .sql()?;
+        let mut builder = QueryBuilder::<Sqlite>::new(format!(
+            "SELECT {} FROM {} WHERE data_id=",
+            FIELDS.join(","),
+            TABLE_NAME
+        ));
+        builder.push_bind(data_id);
 
-        let result: Result<Schema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
-            .fetch_one(self.conn)
-            .await;
+        let result: Result<Schema, sqlx::Error> =
+            builder.build_query_as().fetch_one(self.conn).await;
 
         let row = match result {
             Err(e) => match e {

@@ -4,7 +4,6 @@ use axum::{
 };
 use axum_test::TestServer;
 use mongodb::bson::Document;
-use sql_builder::SqlBuilder;
 use sqlx::{self, AssertSqlSafe};
 use tokio::runtime::Runtime;
 
@@ -63,19 +62,19 @@ pub fn clear_all_data(runtime: &Runtime, state: &TestState) -> () {
     if let Some(model) = state.sqlite.as_ref() {
         runtime.block_on(async {
             let conn = model.get_connection();
-            let sql = SqlBuilder::delete_from(UNIT_NAME).sql().unwrap();
+            let sql = format!("DELETE FROM {}", UNIT_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(APPLICATION_NAME).sql().unwrap();
+            let sql = format!("DELETE FROM {}", APPLICATION_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(NETWORK_NAME).sql().unwrap();
+            let sql = format!("DELETE FROM {}", NETWORK_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(DEVICE_NAME).sql().unwrap();
+            let sql = format!("DELETE FROM {}", DEVICE_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(NETWORK_ROUTE_NAME2).sql().unwrap();
+            let sql = format!("DELETE FROM {}", NETWORK_ROUTE_NAME2);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(DEVICE_ROUTE_NAME2).sql().unwrap();
+            let sql = format!("DELETE FROM {}", DEVICE_ROUTE_NAME2);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(DLDATA_BUFFER_NAME2).sql().unwrap();
+            let sql = format!("DELETE FROM {}", DLDATA_BUFFER_NAME2);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
         });
     }

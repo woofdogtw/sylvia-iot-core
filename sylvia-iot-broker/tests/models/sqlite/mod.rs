@@ -70,6 +70,10 @@ pub fn suite() -> Suite<TestState> {
                 context.it("add()", device::add);
                 context.it("add() with duplicate ID and code", device::add_dup);
                 context.it("add_bulk()", device::add_bulk);
+                context.it(
+                    "add_bulk() with special characters",
+                    device::add_bulk_special,
+                );
                 context.it("del() by device_id", device::del_by_device_id);
                 context.it("del() twice", device::del_twice);
                 context.it("del() by unit_id", device::del_by_unit_id);
@@ -155,6 +159,7 @@ pub fn suite() -> Suite<TestState> {
                 context.it("get() by unit and network", network::get_by_unit_network);
                 context.it("add()", network::add);
                 context.it("add() with duplicate ID and code", network::add_dup);
+                context.it("add() with special characters", network::add_special);
                 context.it("del() by network_id", network::del_by_network_id);
                 context.it("del() twice", network::del_twice);
                 context.it("del() by unit_id", network::del_by_unit_id);

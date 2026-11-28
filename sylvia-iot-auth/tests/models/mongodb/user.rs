@@ -307,6 +307,16 @@ pub fn add_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
     common_test::add_dup(runtime, model)
 }
 
+/// Test `add()`, `get()`, `list()`, `update()` and `del()` with special characters.
+pub fn add_special(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.mongodb.as_ref().unwrap().user();
+
+    common_test::add_special(runtime, model)
+}
+
 /// Test `del()`.
 pub fn del(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();

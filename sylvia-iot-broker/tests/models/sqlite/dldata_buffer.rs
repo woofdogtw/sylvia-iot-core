@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 
 use laboratory::{SpecContext, expect};
-use sql_builder::{SqlBuilder, quote};
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite};
 
 use sylvia_iot_broker::models::Model;
 
@@ -27,7 +26,7 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let conn = state.sqlite.as_ref().unwrap().get_connection();
-    let sql = SqlBuilder::delete_from(TABLE_NAME).sql().unwrap();
+    let sql = format!("DELETE FROM {}", TABLE_NAME);
     let _ = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await });
 }
 
@@ -51,27 +50,25 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = state.sqlite.as_ref().unwrap().dldata_buffer();
 
     let now = timestamp::now_ms();
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("data_id_get"),
-            quote("unit_id_get"),
-            quote("unit_code_get"),
-            quote("application_id_get"),
-            quote("application_code_get"),
-            quote("network_id_get"),
-            quote("network_addr_get"),
-            quote("device_id_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("data_id_get")
+        .push_bind("unit_id_get")
+        .push_bind("unit_code_get")
+        .push_bind("application_id_get")
+        .push_bind("application_code_get")
+        .push_bind("network_id_get")
+        .push_bind("network_addr_get")
+        .push_bind("device_id_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() error: {}", e.to_string()));
     }
 

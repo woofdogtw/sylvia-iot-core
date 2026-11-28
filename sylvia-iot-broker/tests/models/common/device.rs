@@ -220,6 +220,53 @@ pub fn add_bulk(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String
     Ok(())
 }
 
+/// Test `add_bulk()` and `list()` by network addresses with special characters.
+pub fn add_bulk_special(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
+    // NUL is at the end because SQLite `LIKE` stops at NUL characters.
+    const SPECIAL: &'static str = "a'?\"\\%_);\0b";
+    let now = timestamp::now_ms();
+    let mut devices = vec![];
+    for i in 0..2 {
+        devices.push(Device {
+            device_id: format!("device_id{}_{}", i, SPECIAL),
+            unit_id: format!("unit_id_{}", SPECIAL),
+            unit_code: Some(format!("unit_code_{}", SPECIAL)),
+            network_id: format!("network_id_{}", SPECIAL),
+            network_code: format!("network_code_{}", SPECIAL),
+            network_addr: format!("network_addr{}_{}", i, SPECIAL),
+            created_at: now,
+            modified_at: now,
+            profile: format!("profile_{}", SPECIAL),
+            name: format!("name{}_{}", i, SPECIAL),
+            info: Map::<String, Value>::new(),
+        });
+    }
+    if let Err(e) = runtime.block_on(async { model.add_bulk(&devices).await }) {
+        return Err(format!("model.add_bulk() error: {}", e));
+    }
+
+    let addrs: Vec<&str> = devices.iter().map(|x| x.network_addr.as_str()).collect();
+    let cond = ListQueryCond {
+        network_addrs: Some(&addrs),
+        ..Default::default()
+    };
+    let sort = vec![SortCond {
+        key: SortKey::Name,
+        asc: true,
+    }];
+    let opts = ListOptions {
+        cond: &cond,
+        offset: None,
+        limit: None,
+        sort: Some(sort.as_slice()),
+        cursor_max: None,
+    };
+    match runtime.block_on(async { model.list(&opts, None).await }) {
+        Err(e) => Err(format!("model.list() error: {}", e)),
+        Ok((list, _)) => expect(&list).to_equal(&devices),
+    }
+}
+
 /// Test `del()` by specifying a device ID.
 pub fn del_by_device_id(runtime: &Runtime, model: &dyn DeviceModel) -> Result<(), String> {
     let now = timestamp::now_ms();

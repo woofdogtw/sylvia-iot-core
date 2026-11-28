@@ -2,8 +2,7 @@ use std::collections::HashMap;
 
 use jiff::SignedDuration;
 use laboratory::{SpecContext, expect};
-use sql_builder::{SqlBuilder, quote};
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite};
 
 use sylvia_iot_auth::models::{Model, login_session::LoginSession};
 
@@ -23,7 +22,7 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let conn = state.sqlite.as_ref().unwrap().get_connection();
-    let sql = SqlBuilder::delete_from(TABLE_NAME).sql().unwrap();
+    let sql = format!("DELETE FROM {}", TABLE_NAME);
     let _ = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await });
 }
 
@@ -47,22 +46,20 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = state.sqlite.as_ref().unwrap().login_session();
 
     let now = timestamp::now_ms();
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("session_id_get_none"),
-            now.as_millisecond().to_string(),
-            quote("user_id_get"),
-            quote("client_id_get"),
-            quote("http://localhost/redirect"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() none error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("session_id_get_none")
+        .push_bind(now.as_millisecond())
+        .push_bind("user_id_get")
+        .push_bind("client_id_get")
+        .push_bind("http://localhost/redirect")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() none error: {}", e.to_string()));
     }
 
@@ -87,22 +84,20 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(session.client_id).to_equal("client_id_get".to_string())?;
     expect(session.redirect_uri).to_equal("http://localhost/redirect".to_string())?;
 
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("session_id_get_some"),
-            now.as_millisecond().to_string(),
-            quote("user_id_get"),
-            quote("client_id_get"),
-            quote("http://localhost/redirect"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() some error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("session_id_get_some")
+        .push_bind(now.as_millisecond())
+        .push_bind("user_id_get")
+        .push_bind("client_id_get")
+        .push_bind("http://localhost/redirect")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() some error: {}", e.to_string()));
     }
 

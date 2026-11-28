@@ -2,15 +2,14 @@ use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
 use futures::TryStreamExt;
-use sql_builder::{SqlBuilder, quote};
-use sqlx::{AssertSqlSafe, SqlitePool};
+use sqlx::SqlitePool;
 
 use super::{
     super::client::{
         Client, ClientModel, Cursor, ListOptions, ListQueryCond, QueryCond, SortKey,
         UpdateQueryCond, Updates,
     },
-    build_where_like,
+    Sql,
 };
 use sylvia_iot_corelib::timestamp;
 
@@ -95,9 +94,12 @@ impl ClientModel for Model {
     }
 
     async fn count(&self, cond: &ListQueryCond) -> Result<u64, Box<dyn StdError>> {
-        let sql = build_list_where(SqlBuilder::select_from(TABLE_NAME).count("*"), &cond).sql()?;
+        let mut sql = Sql::count(TABLE_NAME);
+        build_list_where(&mut sql, cond);
 
-        let result: Result<CountSchema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<CountSchema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -135,12 +137,15 @@ impl ClientModel for Model {
                 opts.limit = Some(limit - cursor.offset());
             }
         }
-        let mut builder = SqlBuilder::select_from(TABLE_NAME);
-        build_limit_offset(&mut builder, &opts);
-        build_sort(&mut builder, &opts);
-        let sql = build_list_where(&mut builder, opts.cond).sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        build_list_where(&mut sql, opts.cond);
+        build_sort(&mut sql, &opts);
+        sql.limit_offset(opts.limit, opts.offset.unwrap_or(0));
 
-        let mut rows = sqlx::query_as::<_, Schema>(AssertSqlSafe(sql)).fetch(self.conn.as_ref());
+        let mut rows = sql
+            .builder
+            .build_query_as::<Schema>()
+            .fetch(self.conn.as_ref());
 
         let mut count: u64 = 0;
         let mut list = vec![];
@@ -200,9 +205,12 @@ impl ClientModel for Model {
     }
 
     async fn get(&self, cond: &QueryCond) -> Result<Option<Client>, Box<dyn StdError>> {
-        let sql = build_where(SqlBuilder::select_from(TABLE_NAME).fields(FIELDS), &cond).sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        build_where(&mut sql, cond);
 
-        let result: Result<Schema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<Schema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -250,40 +258,28 @@ impl ClientModel for Model {
     }
 
     async fn add(&self, client: &Client) -> Result<(), Box<dyn StdError>> {
-        let client_secret = match client.client_secret.as_deref() {
-            None => "NULL".to_string(),
-            Some(value) => quote(value),
-        };
-        let image_url = match client.image_url.as_deref() {
-            None => "NULL".to_string(),
-            Some(value) => quote(value),
-        };
-        let values = vec![
-            quote(client.client_id.as_str()),
-            client.created_at.as_millisecond().to_string(),
-            client.modified_at.as_millisecond().to_string(),
-            client_secret,
-            quote(client.redirect_uris.join(" ")),
-            quote(client.scopes.join(" ")),
-            quote(client.user_id.as_str()),
-            quote(client.name.as_str()),
-            image_url,
-        ];
-        let sql = SqlBuilder::insert_into(TABLE_NAME)
-            .fields(FIELDS)
-            .values(&values)
-            .sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::insert(TABLE_NAME, FIELDS);
+        sql.builder
+            .push("VALUES (")
+            .separated(",")
+            .push_bind(client.client_id.as_str())
+            .push_bind(client.created_at.as_millisecond())
+            .push_bind(client.modified_at.as_millisecond())
+            .push_bind(client.client_secret.as_deref())
+            .push_bind(client.redirect_uris.join(" "))
+            .push_bind(client.scopes.join(" "))
+            .push_bind(client.user_id.as_str())
+            .push_bind(client.name.as_str())
+            .push_bind(client.image_url.as_deref())
+            .push_unseparated(")");
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
     async fn del(&self, cond: &QueryCond) -> Result<(), Box<dyn StdError>> {
-        let sql = build_where(&mut SqlBuilder::delete_from(TABLE_NAME), cond).sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::delete(TABLE_NAME);
+        build_where(&mut sql, cond);
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
@@ -292,14 +288,11 @@ impl ClientModel for Model {
         cond: &UpdateQueryCond,
         updates: &Updates,
     ) -> Result<(), Box<dyn StdError>> {
-        let sql = match build_update_where(&mut SqlBuilder::update_table(TABLE_NAME), cond, updates)
-        {
-            None => return Ok(()),
-            Some(builder) => builder.sql()?,
-        };
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::update(TABLE_NAME);
+        if !build_update_where(&mut sql, cond, updates) {
+            return Ok(());
+        }
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 }
@@ -324,52 +317,30 @@ impl Cursor for DbCursor {
 }
 
 /// Transforms query conditions to the SQL builder.
-fn build_where<'a>(builder: &'a mut SqlBuilder, cond: &QueryCond<'a>) -> &'a mut SqlBuilder {
+fn build_where(sql: &mut Sql, cond: &QueryCond) {
     if let Some(value) = cond.user_id {
-        builder.and_where_eq("user_id", quote(value));
+        sql.and_where().push("user_id=").push_bind(value);
     }
     if let Some(value) = cond.client_id {
-        builder.and_where_eq("client_id", quote(value));
+        sql.and_where().push("client_id=").push_bind(value);
     }
-    builder
 }
 
 /// Transforms query conditions to the SQL builder.
-fn build_list_where<'a>(
-    builder: &'a mut SqlBuilder,
-    cond: &ListQueryCond<'a>,
-) -> &'a mut SqlBuilder {
+fn build_list_where(sql: &mut Sql, cond: &ListQueryCond) {
     if let Some(value) = cond.user_id {
-        builder.and_where_eq("user_id", quote(value));
+        sql.and_where().push("user_id=").push_bind(value);
     }
     if let Some(value) = cond.client_id {
-        builder.and_where_eq("client_id", quote(value));
+        sql.and_where().push("client_id=").push_bind(value);
     }
     if let Some(value) = cond.name_contains {
-        build_where_like(builder, "name", value);
+        sql.and_where_like("name", value);
     }
-    builder
 }
 
 /// Transforms model options to the SQL builder.
-fn build_limit_offset<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut SqlBuilder {
-    if let Some(value) = opts.limit {
-        if value > 0 {
-            builder.limit(value);
-        }
-    }
-    if let Some(value) = opts.offset {
-        match opts.limit {
-            None => builder.limit(-1).offset(value),
-            Some(0) => builder.limit(-1).offset(value),
-            _ => builder.offset(value),
-        };
-    }
-    builder
-}
-
-/// Transforms model options to the SQL builder.
-fn build_sort<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut SqlBuilder {
+fn build_sort(sql: &mut Sql, opts: &ListOptions) {
     if let Some(sort_cond) = opts.sort.as_ref() {
         for cond in sort_cond.iter() {
             let key = match cond.key {
@@ -377,62 +348,43 @@ fn build_sort<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut Sq
                 SortKey::ModifiedAt => "modified_at",
                 SortKey::Name => "name",
             };
-            builder.order_by(key, !cond.asc);
+            sql.order_by(key, cond.asc);
         }
     }
-    builder
 }
 
 /// Transforms query conditions and the model object to the SQL builder.
-fn build_update_where<'a>(
-    builder: &'a mut SqlBuilder,
-    cond: &UpdateQueryCond<'a>,
-    updates: &Updates,
-) -> Option<&'a mut SqlBuilder> {
+fn build_update_where(sql: &mut Sql, cond: &UpdateQueryCond, updates: &Updates) -> bool {
     let mut count = 0;
     if let Some(value) = updates.modified_at.as_ref() {
-        builder.set("modified_at", value.as_millisecond());
+        sql.set("modified_at").push_bind(value.as_millisecond());
         count += 1;
     }
     if let Some(value) = updates.client_secret.as_ref() {
-        match value {
-            None => {
-                builder.set("client_secret", "NULL");
-            }
-            Some(value) => {
-                builder.set("client_secret", quote(value));
-            }
-        }
+        sql.set("client_secret").push_bind(value.as_deref());
         count += 1;
     }
     if let Some(value) = updates.redirect_uris.as_ref() {
-        builder.set("redirect_uris", quote(value.join(" ")));
+        sql.set("redirect_uris").push_bind(value.join(" "));
         count += 1;
     }
     if let Some(value) = updates.scopes.as_ref() {
-        builder.set("scopes", quote(value.join(" ")));
+        sql.set("scopes").push_bind(value.join(" "));
         count += 1;
     }
     if let Some(value) = updates.name.as_ref() {
-        builder.set("name", quote(value));
+        sql.set("name").push_bind(value);
         count += 1;
     }
     if let Some(value) = updates.image_url.as_ref() {
-        match value {
-            None => {
-                builder.set("image_url", "NULL");
-            }
-            Some(value) => {
-                builder.set("image_url", quote(value));
-            }
-        }
+        sql.set("image_url").push_bind(*value);
         count += 1;
     }
     if count == 0 {
-        return None;
+        return false;
     }
 
-    builder.and_where_eq("user_id", quote(cond.user_id));
-    builder.and_where_eq("client_id", quote(cond.client_id));
-    Some(builder)
+    sql.and_where().push("user_id=").push_bind(cond.user_id);
+    sql.and_where().push("client_id=").push_bind(cond.client_id);
+    true
 }

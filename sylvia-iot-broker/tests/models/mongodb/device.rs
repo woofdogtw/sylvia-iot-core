@@ -533,6 +533,16 @@ pub fn add_bulk(context: &mut SpecContext<TestState>) -> Result<(), String> {
     common_test::add_bulk(runtime, model)
 }
 
+/// Test `add_bulk()` and `list()` by network addresses with special characters.
+pub fn add_bulk_special(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.mongodb.as_ref().unwrap().device();
+
+    common_test::add_bulk_special(runtime, model)
+}
+
 /// Test `del()` by specifying a device ID.
 pub fn del_by_device_id(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();

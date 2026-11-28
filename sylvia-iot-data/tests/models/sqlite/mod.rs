@@ -120,6 +120,7 @@ pub fn suite() -> Suite<TestState> {
                 context.it("init()", network_uldata::init);
                 context.it("add()", network_uldata::add);
                 context.it("add() with duplicate ID", network_uldata::add_dup);
+                context.it("add() with special characters", network_uldata::add_special);
                 context.it("del() by unit_id", network_uldata::del_by_unit);
                 context.it("del() twice", network_uldata::del_twice);
                 context.it("del() by device_id", network_uldata::del_by_device_id);

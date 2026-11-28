@@ -2,8 +2,7 @@ use std::collections::HashMap;
 
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
-use sql_builder::{SqlBuilder, quote};
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite};
 
 use sylvia_iot_broker::models::{
     Model,
@@ -32,7 +31,7 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let conn = state.sqlite.as_ref().unwrap().get_connection();
-    let sql = SqlBuilder::delete_from(TABLE_NAME).sql().unwrap();
+    let sql = format!("DELETE FROM {}", TABLE_NAME);
     let _ = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await });
 }
 
@@ -56,28 +55,26 @@ pub fn get_by_device_id(context: &mut SpecContext<TestState>) -> Result<(), Stri
     let model = state.sqlite.as_ref().unwrap().device();
 
     let now = timestamp::now_ms();
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("device_id_get_none"),
-            quote("unit_id_get"),
-            quote(""),
-            quote("network_id_get_none"),
-            quote("network_code_get_none"),
-            quote("network_addr_get_none"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote(""),
-            quote(""),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() none error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("device_id_get_none")
+        .push_bind("unit_id_get")
+        .push_bind("")
+        .push_bind("network_id_get_none")
+        .push_bind("network_code_get_none")
+        .push_bind("network_addr_get_none")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("")
+        .push_bind("")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() none error: {}", e.to_string()));
     }
 
@@ -116,28 +113,26 @@ pub fn get_by_device_id(context: &mut SpecContext<TestState>) -> Result<(), Stri
     expect(device.name).to_equal("".to_string())?;
     expect(device.info).to_equal(Map::<String, Value>::new())?;
 
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("device_id_get_some"),
-            quote("unit_id_get"),
-            quote("unit_code_get"),
-            quote("network_id_get_some"),
-            quote("network_code_get_some"),
-            quote("network_addr_get_some"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("profile_get"),
-            quote("name_get"),
-            quote("{\"boolean\":false,\"string\":\"string\",\"number\":1,\"object\":{\"array\":[\"array\"]}}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() some error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("device_id_get_some")
+        .push_bind("unit_id_get")
+        .push_bind("unit_code_get")
+        .push_bind("network_id_get_some")
+        .push_bind("network_code_get_some")
+        .push_bind("network_addr_get_some")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("profile_get")
+        .push_bind("name_get")
+        .push_bind("{\"boolean\":false,\"string\":\"string\",\"number\":1,\"object\":{\"array\":[\"array\"]}}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() some error: {}", e.to_string()));
     }
 
@@ -222,76 +217,70 @@ pub fn get_by_unit_device(context: &mut SpecContext<TestState>) -> Result<(), St
     let device_id_get = "device_id_get";
     let device_id_not_get = "device_id_not_get";
     let device_id_get_other = "device_id_get_other";
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(device_id_get),
-            quote("unit_id_get"),
-            quote(""),
-            quote("network_id_get"),
-            quote("network_code_get"),
-            quote("network_addr_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("profile_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() get error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(device_id_get)
+        .push_bind("unit_id_get")
+        .push_bind("")
+        .push_bind("network_id_get")
+        .push_bind("network_code_get")
+        .push_bind("network_addr_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("profile_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() get error: {}", e.to_string()));
     }
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(device_id_not_get),
-            quote("unit_id_get"),
-            quote(""),
-            quote("network_id_get"),
-            quote("network_code_not_get"),
-            quote("network_addr_not_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("profile_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() not-get error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(device_id_not_get)
+        .push_bind("unit_id_get")
+        .push_bind("")
+        .push_bind("network_id_get")
+        .push_bind("network_code_not_get")
+        .push_bind("network_addr_not_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("profile_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() not-get error: {}", e.to_string()));
     }
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(device_id_get_other),
-            quote("unit_id_get_other"),
-            quote(""),
-            quote("network_id_get"),
-            quote("network_code_get_other"),
-            quote("network_addr_get_other"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("profile_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() other error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(device_id_get_other)
+        .push_bind("unit_id_get_other")
+        .push_bind("")
+        .push_bind("network_id_get")
+        .push_bind("network_code_get_other")
+        .push_bind("network_addr_get_other")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("profile_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() other error: {}", e.to_string()));
     }
 
@@ -338,76 +327,70 @@ pub fn get_by_network_device(context: &mut SpecContext<TestState>) -> Result<(),
     let device_id_get = "device_id_get";
     let device_id_not_get = "device_id_not_get";
     let device_id_get_other = "device_id_get_other";
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(device_id_get),
-            quote("unit_id_get"),
-            quote(""),
-            quote("network_id_get"),
-            quote("network_code_get"),
-            quote("network_addr_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("profile_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() get error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(device_id_get)
+        .push_bind("unit_id_get")
+        .push_bind("")
+        .push_bind("network_id_get")
+        .push_bind("network_code_get")
+        .push_bind("network_addr_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("profile_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() get error: {}", e.to_string()));
     }
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(device_id_not_get),
-            quote("unit_id_get"),
-            quote(""),
-            quote("network_id_get"),
-            quote("network_code_not_get"),
-            quote("network_addr_not_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("profile_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() not-get error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(device_id_not_get)
+        .push_bind("unit_id_get")
+        .push_bind("")
+        .push_bind("network_id_get")
+        .push_bind("network_code_not_get")
+        .push_bind("network_addr_not_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("profile_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() not-get error: {}", e.to_string()));
     }
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(device_id_get_other),
-            quote("unit_id_get_other"),
-            quote(""),
-            quote("network_id_get_other"),
-            quote("network_code_get_other"),
-            quote("network_addr_get_other"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("profile_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() other error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(device_id_get_other)
+        .push_bind("unit_id_get_other")
+        .push_bind("")
+        .push_bind("network_id_get_other")
+        .push_bind("network_code_get_other")
+        .push_bind("network_addr_get_other")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("profile_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() other error: {}", e.to_string()));
     }
 
@@ -453,52 +436,48 @@ pub fn get_by_unit_network(context: &mut SpecContext<TestState>) -> Result<(), S
     let now = timestamp::now_ms();
     let device_id_get_none = "device_id_get_none";
     let device_id_get_some = "device_id_get_some";
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(device_id_get_none),
-            quote("unit_id_get_none"),
-            quote(""),
-            quote("network_id_get_none"),
-            quote("network_code_get_none"),
-            quote("network_addr_get_none"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("profile_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() none error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(device_id_get_none)
+        .push_bind("unit_id_get_none")
+        .push_bind("")
+        .push_bind("network_id_get_none")
+        .push_bind("network_code_get_none")
+        .push_bind("network_addr_get_none")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("profile_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() none error: {}", e.to_string()));
     }
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(device_id_get_some),
-            quote("unit_id_get_some"),
-            quote("unit_code_get_some"),
-            quote("network_id_get_some"),
-            quote("network_code_get_some"),
-            quote("network_addr_get_some"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("profile_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() some error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(device_id_get_some)
+        .push_bind("unit_id_get_some")
+        .push_bind("unit_code_get_some")
+        .push_bind("network_id_get_some")
+        .push_bind("network_code_get_some")
+        .push_bind("network_addr_get_some")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("profile_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() some error: {}", e.to_string()));
     }
 
@@ -570,6 +549,16 @@ pub fn add_bulk(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = state.sqlite.as_ref().unwrap().device();
 
     common_test::add_bulk(runtime, model)
+}
+
+/// Test `add_bulk()` and `list()` by network addresses with special characters.
+pub fn add_bulk_special(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.sqlite.as_ref().unwrap().device();
+
+    common_test::add_bulk_special(runtime, model)
 }
 
 /// Test `del()` by specifying a device ID.
@@ -669,7 +658,8 @@ pub fn count(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
     let model = state.sqlite.as_ref().unwrap().device();
 
-    common_test::count(runtime, model)
+    common_test::count(runtime, model)?;
+    common_test::count_nul(runtime, model)
 }
 
 /// Test `list()`.

@@ -18,6 +18,7 @@
 - Replace `chrono` with `jiff` 1.0. **sylvia-iot-auth** keeps `chrono` only for the interfaces of `oxide-auth`.
 - Reduce data copies of message queue paths in **general-mq**, **sylvia-iot-broker**, **sylvia-iot-coremgr** and **sylvia-iot-sdk**.
 - Add tests to improve the coverage, and run doc tests in CI.
+- SQLite models of **sylvia-iot-auth**, **sylvia-iot-broker** and **sylvia-iot-data** bind values as parameters with `sqlx::QueryBuilder` instead of quoting them into SQL statements. Remove the `sql-builder` dependency.
 - **general-mq**: Options are `#[non_exhaustive]` with `new()` and setters. `Error` is `#[non_exhaustive]`.
 - **sylvia-iot-corelib**: `logger::JsonEncoder` and `logger::Log4jEncoder` are public. `logger::init()` prints the error instead of panicking when a logger has been set.
 - **sylvia-iot-sdk**: `mq::Options` and `api::http::ClientOptions` are `#[non_exhaustive]` with `new()` and setters. `api::http::Error` and `mq::DataMqStatus` are `#[non_exhaustive]`. `api::http::Client::new()` returns `Result`.
@@ -28,6 +29,7 @@
 - **sylvia-iot-corelib**: `http::Json`, `http::Path` and `http::Query` reject NUL characters with `err_param`. SQLite statements were truncated at NUL characters and responded 503.
 - **sylvia-iot-auth**: Fix doc tests.
 - **sylvia-iot-auth**: OAuth2 APIs reject NUL characters in queries, forms and Basic authentication users.
+- **sylvia-iot-broker**: SQLite `add_bulk()` of devices and device routes changed values containing `);`.
 - **sylvia-iot-broker**: Drop network messages with NUL characters, and respond `err_param` to application downlink data with NUL characters. Database errors of these messages caused NACK and redelivery endlessly.
 - **sylvia-iot-data**: Drop messages with NUL characters. Database errors of these messages caused NACK and redelivery endlessly.
 - **sylvia-iot-sdk**: Fix doc tests.

@@ -2,8 +2,7 @@ use std::collections::HashMap;
 
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
-use sql_builder::{SqlBuilder, quote};
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite};
 
 use sylvia_iot_auth::models::{Model, user::QueryCond};
 
@@ -30,7 +29,7 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let conn = state.sqlite.as_ref().unwrap().get_connection();
-    let sql = SqlBuilder::delete_from(TABLE_NAME).sql().unwrap();
+    let sql = format!("DELETE FROM {}", TABLE_NAME);
     let _ = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await });
 }
 
@@ -54,29 +53,27 @@ pub fn get_by_user_id(context: &mut SpecContext<TestState>) -> Result<(), String
     let model = state.sqlite.as_ref().unwrap().user();
 
     let now = timestamp::now_ms();
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("user_id_get_none"),
-            quote("account_get_none"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            "NULL".to_string(),
-            "NULL".to_string(),
-            "NULL".to_string(),
-            quote("{}"),
-            quote("password_get"),
-            quote("salt_get"),
-            quote(""),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() none error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("user_id_get_none")
+        .push_bind("account_get_none")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind(None::<&str>)
+        .push_bind(None::<&str>)
+        .push_bind(None::<&str>)
+        .push_bind("{}")
+        .push_bind("password_get")
+        .push_bind("salt_get")
+        .push_bind("")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() none error: {}", e.to_string()));
     }
 
@@ -119,29 +116,27 @@ pub fn get_by_user_id(context: &mut SpecContext<TestState>) -> Result<(), String
     let mut roles = HashMap::<String, bool>::new();
     roles.insert("role1".to_string(), true);
     roles.insert("role2".to_string(), false);
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("user_id_get_some"),
-            quote("account_get_some"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote(serde_json::to_string(&roles).unwrap()),
-            quote("password_get"),
-            quote("salt_get"),
-            quote("name_get"),
-            quote("{\"boolean\":false,\"string\":\"string\",\"number\":1,\"object\":{\"array\":[\"array\"]}}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() some error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("user_id_get_some")
+        .push_bind("account_get_some")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind(serde_json::to_string(&roles).unwrap())
+        .push_bind("password_get")
+        .push_bind("salt_get")
+        .push_bind("name_get")
+        .push_bind("{\"boolean\":false,\"string\":\"string\",\"number\":1,\"object\":{\"array\":[\"array\"]}}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() some error: {}", e.to_string()));
     }
 
@@ -224,29 +219,27 @@ pub fn get_by_account(context: &mut SpecContext<TestState>) -> Result<(), String
     let model = state.sqlite.as_ref().unwrap().user();
 
     let now = timestamp::now_ms();
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("user_id_get"),
-            quote("account_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            "NULL".to_string(),
-            "NULL".to_string(),
-            "NULL".to_string(),
-            quote("{}"),
-            quote("password_get"),
-            quote("salt_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("user_id_get")
+        .push_bind("account_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind(None::<&str>)
+        .push_bind(None::<&str>)
+        .push_bind(None::<&str>)
+        .push_bind("{}")
+        .push_bind("password_get")
+        .push_bind("salt_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() error: {}", e.to_string()));
     }
 
@@ -305,6 +298,16 @@ pub fn add_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = state.sqlite.as_ref().unwrap().user();
 
     common_test::add_dup(runtime, model)
+}
+
+/// Test `add()`, `get()`, `list()`, `update()` and `del()` with special characters.
+pub fn add_special(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.sqlite.as_ref().unwrap().user();
+
+    common_test::add_special(runtime, model)
 }
 
 /// Test `del()`.

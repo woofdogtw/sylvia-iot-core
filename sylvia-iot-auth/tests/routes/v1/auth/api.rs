@@ -8,7 +8,6 @@ use axum_test::TestServer;
 use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::Document;
-use sql_builder::SqlBuilder;
 use sqlx::{self, AssertSqlSafe};
 use tokio::runtime::Runtime;
 
@@ -102,9 +101,9 @@ pub fn after_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     if let Some(model) = state.sqlite.as_ref() {
         runtime.block_on(async {
             let conn = model.get_connection();
-            let sql = SqlBuilder::delete_from(USER_NAME).sql().unwrap();
+            let sql = format!("DELETE FROM {}", USER_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(CLIENT_NAME).sql().unwrap();
+            let sql = format!("DELETE FROM {}", CLIENT_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
         });
     }
@@ -135,11 +134,11 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     if let Some(model) = state.sqlite.as_ref() {
         runtime.block_on(async {
             let conn = model.get_connection();
-            let sql = SqlBuilder::delete_from("access_token").sql().unwrap();
+            let sql = format!("DELETE FROM {}", "access_token");
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from("authorization_code").sql().unwrap();
+            let sql = format!("DELETE FROM {}", "authorization_code");
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from("refresh_token").sql().unwrap();
+            let sql = format!("DELETE FROM {}", "refresh_token");
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
         });
     }

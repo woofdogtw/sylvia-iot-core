@@ -118,6 +118,7 @@ pub fn suite() -> Suite<TestState> {
                 context.it("get() by account", user::get_by_account);
                 context.it("add()", user::add);
                 context.it("add() with duplicate ID and account", user::add_dup);
+                context.it("add() with special characters", user::add_special);
                 context.it("del()", user::del);
                 context.it("del() twice", user::del_twice);
                 context.it("update()", user::update);

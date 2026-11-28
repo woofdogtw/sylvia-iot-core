@@ -119,6 +119,95 @@ pub fn add_dup(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
     Ok(())
 }
 
+/// Test `add()`, `get()`, `list()`, `update()` and `del()` with special characters.
+pub fn add_special(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
+    // NUL is at the end because SQLite `LIKE` stops at NUL characters.
+    const SPECIAL: &'static str = "a'?\"\\%_);\0b";
+    let now = timestamp::now_ms();
+    let mut roles = HashMap::<String, bool>::new();
+    roles.insert("role".to_string(), true);
+    let mut info = Map::<String, Value>::new();
+    info.insert("key".to_string(), Value::String(SPECIAL.to_string()));
+    let mut user = User {
+        user_id: format!("user_id_{}", SPECIAL),
+        account: format!("account_{}", SPECIAL),
+        created_at: now,
+        modified_at: now,
+        verified_at: Some(now),
+        expired_at: None,
+        disabled_at: None,
+        roles,
+        password: format!("password_{}", SPECIAL),
+        salt: format!("salt_{}", SPECIAL),
+        name: format!("name_{}", SPECIAL),
+        info,
+    };
+    if let Err(e) = runtime.block_on(async { model.add(&user).await }) {
+        return Err(format!("model.add() error: {}", e));
+    }
+
+    let cond = QueryCond {
+        account: Some(user.account.as_str()),
+        ..Default::default()
+    };
+    match runtime.block_on(async { model.get(&cond).await }) {
+        Err(e) => return Err(format!("model.get() error: {}", e)),
+        Ok(None) => return Err("should get one".to_string()),
+        Ok(Some(get_user)) => expect(get_user).to_equal(user.clone())?,
+    }
+
+    let cond = ListQueryCond {
+        account_contains: Some("'?\"\\%_);"),
+        name_contains: Some("'?\"\\%_);"),
+        ..Default::default()
+    };
+    let opts = ListOptions {
+        cond: &cond,
+        offset: None,
+        limit: None,
+        sort: None,
+        cursor_max: None,
+    };
+    match runtime.block_on(async { model.list(&opts, None).await }) {
+        Err(e) => return Err(format!("model.list() error: {}", e)),
+        Ok((list, _)) => expect(list).to_equal(vec![user.clone()])?,
+    }
+
+    user.modified_at = now + SignedDuration::from_millis(1);
+    user.password = format!("password_update_{}", SPECIAL);
+    user.salt = format!("salt_update_{}", SPECIAL);
+    user.name = format!("name_update_{}", SPECIAL);
+    let updates = Updates {
+        modified_at: Some(user.modified_at),
+        password: Some(user.password.clone()),
+        salt: Some(user.salt.clone()),
+        name: Some(user.name.as_str()),
+        info: Some(&user.info),
+        ..Default::default()
+    };
+    if let Err(e) = runtime.block_on(async { model.update(&user.user_id, &updates).await }) {
+        return Err(format!("model.update() error: {}", e));
+    }
+    let cond = QueryCond {
+        user_id: Some(user.user_id.as_str()),
+        ..Default::default()
+    };
+    match runtime.block_on(async { model.get(&cond).await }) {
+        Err(e) => return Err(format!("model.get() after update error: {}", e)),
+        Ok(None) => return Err("should get one after update".to_string()),
+        Ok(Some(get_user)) => expect(get_user).to_equal(user.clone())?,
+    }
+
+    if let Err(e) = runtime.block_on(async { model.del(&user.user_id).await }) {
+        return Err(format!("model.del() error: {}", e));
+    }
+    match runtime.block_on(async { model.get(&cond).await }) {
+        Err(e) => Err(format!("model.get() after del error: {}", e)),
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err("should delete one".to_string()),
+    }
+}
+
 /// Test `del()`.
 pub fn del(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
     let now = timestamp::now_ms();

@@ -2,8 +2,7 @@ use std::collections::HashMap;
 
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
-use sql_builder::{SqlBuilder, quote};
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite};
 
 use sylvia_iot_broker::models::{Model, application::QueryCond};
 
@@ -27,7 +26,7 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let conn = state.sqlite.as_ref().unwrap().get_connection();
-    let sql = SqlBuilder::delete_from(TABLE_NAME).sql().unwrap();
+    let sql = format!("DELETE FROM {}", TABLE_NAME);
     let _ = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await });
 }
 
@@ -51,26 +50,24 @@ pub fn get_by_application_id(context: &mut SpecContext<TestState>) -> Result<(),
     let model = state.sqlite.as_ref().unwrap().application();
 
     let now = timestamp::now_ms();
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("application_id_get_none"),
-            quote("code_get_none"),
-            quote("unit_id_get"),
-            quote("unit_code_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("host_uri_get"),
-            quote(""),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() none error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("application_id_get_none")
+        .push_bind("code_get_none")
+        .push_bind("unit_id_get")
+        .push_bind("unit_code_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("host_uri_get")
+        .push_bind("")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() none error: {}", e.to_string()));
     }
 
@@ -107,26 +104,24 @@ pub fn get_by_application_id(context: &mut SpecContext<TestState>) -> Result<(),
     expect(application.name).to_equal("".to_string())?;
     expect(application.info).to_equal(Map::<String, Value>::new())?;
 
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("application_id_get_some"),
-            quote("code_get_some"),
-            quote("unit_id_get"),
-            quote("unit_code_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("host_uri_get"),
-            quote("name_get"),
-            quote("{\"boolean\":false,\"string\":\"string\",\"number\":1,\"object\":{\"array\":[\"array\"]}}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() some error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("application_id_get_some")
+        .push_bind("code_get_some")
+        .push_bind("unit_id_get")
+        .push_bind("unit_code_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("host_uri_get")
+        .push_bind("name_get")
+        .push_bind("{\"boolean\":false,\"string\":\"string\",\"number\":1,\"object\":{\"array\":[\"array\"]}}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() some error: {}", e.to_string()));
     }
 
@@ -206,26 +201,24 @@ pub fn get_by_code(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = state.sqlite.as_ref().unwrap().application();
 
     let now = timestamp::now_ms();
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("application_id_get"),
-            quote("code_get"),
-            quote("unit_id_get"),
-            quote("unit_code_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("host_uri_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("application_id_get")
+        .push_bind("code_get")
+        .push_bind("unit_id_get")
+        .push_bind("unit_code_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("host_uri_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() error: {}", e.to_string()));
     }
 
@@ -275,70 +268,64 @@ pub fn get_by_unit_application(context: &mut SpecContext<TestState>) -> Result<(
     let application_id_get = "application_id_get";
     let application_id_not_get = "application_id_not_get";
     let application_id_get_other = "application_id_get_other";
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(application_id_get),
-            quote("code_get"),
-            quote("unit_id_get"),
-            quote("unit_code_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("host_uri_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() get error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(application_id_get)
+        .push_bind("code_get")
+        .push_bind("unit_id_get")
+        .push_bind("unit_code_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("host_uri_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() get error: {}", e.to_string()));
     }
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(application_id_not_get),
-            quote("code_not_get"),
-            quote("unit_id_get"),
-            quote("unit_code_get"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("host_uri_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() not-get error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(application_id_not_get)
+        .push_bind("code_not_get")
+        .push_bind("unit_id_get")
+        .push_bind("unit_code_get")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("host_uri_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() not-get error: {}", e.to_string()));
     }
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote(application_id_get_other),
-            quote("code_get"),
-            quote("unit_id_get_other"),
-            quote("unit_code_get_other"),
-            now.as_millisecond().to_string(),
-            now.as_millisecond().to_string(),
-            quote("host_uri_get"),
-            quote("name_get"),
-            quote("{}"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() get other error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind(application_id_get_other)
+        .push_bind("code_get")
+        .push_bind("unit_id_get_other")
+        .push_bind("unit_code_get_other")
+        .push_bind(now.as_millisecond())
+        .push_bind(now.as_millisecond())
+        .push_bind("host_uri_get")
+        .push_bind("name_get")
+        .push_bind("{}")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() get other error: {}", e.to_string()));
     }
 
@@ -470,7 +457,8 @@ pub fn count(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
     let model = state.sqlite.as_ref().unwrap().application();
 
-    common_test::count(runtime, model)
+    common_test::count(runtime, model)?;
+    common_test::count_nul(runtime, model)
 }
 
 /// Test `list()`.
