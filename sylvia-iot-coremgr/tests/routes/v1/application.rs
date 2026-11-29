@@ -167,7 +167,6 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let host = crate::TEST_MQ_HOST;
 
     runtime.block_on(async {
-        time::sleep(Duration::from_secs(2)).await; // FIXME: remove this after general-mq using event-driven
         if let Err(e) = remove_unit(client, UNIT_CODE).await {
             println!("remove unit error: {}", e);
         }

@@ -307,8 +307,8 @@ pub fn connect_after_connect(context: &mut SpecContext<TestState>) -> Result<(),
     expect(queue.connect().is_ok()).to_equal(true)
 }
 
-/// Test `connect()` before the connection is connected, to check that `reconnect_millis` takes
-/// effect.
+/// Test `connect()` before the connection is connected, to check that the queue connects by the
+/// connection status instead of checking every `reconnect_millis`.
 pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
@@ -327,7 +327,7 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
     let conn: &mut dyn GmqConnection = &mut conn;
     let queue: &mut dyn GmqQueue = &mut queue;
 
-    // The queue finds the connection not connected and waits `reconnect_millis` to check again.
+    // The queue finds the connection not connected and waits for the connection status.
     let start = Instant::now();
     if let Err(e) = queue.connect() {
         return Err(format!("GmqQueue::connect() error: {}", e));
@@ -340,9 +340,9 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
     }
     state.runtime.block_on(wait_connected(queue, 450))?;
     let elapsed = start.elapsed().as_millis();
-    if elapsed < 2950 {
+    if elapsed >= 2950 {
         return Err(format!(
-            "connected after {} ms, expect about 3000 ms",
+            "connected after {} ms, expect before `reconnect_millis` (3000 ms)",
             elapsed
         ));
     }
@@ -1493,6 +1493,35 @@ pub fn data_nack(context: &mut SpecContext<TestState>) -> Result<(), String> {
 }
 
 /// Test sending messages with the packet size limit.
+/// Test `connect_async()` that waits for the SUBACK of a receiver.
+pub fn connect_async(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let mut conn = match MqttConnection::new(MqttConnectionOptions::default()) {
+        Err(e) => return Err(format!("MqttConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let opts = MqttQueueOptions::new("async-queue").is_recv(true);
+    let mut queue = match MqttQueue::new(opts, &conn) {
+        Err(e) => return Err(format!("MqttQueue::new() error: {}", e)),
+        Ok(q) => q,
+    };
+    queue.set_msg_handler(Arc::new(TestDummyMsgHandler {}));
+    state.queues.push(Box::new(queue.clone()));
+
+    state.runtime.block_on(async {
+        if let Err(e) = conn.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqConnection::connect_async() error: {}", e));
+        }
+        if let Err(e) = queue.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqQueue::connect_async() error: {}", e));
+        }
+        expect(queue.status()).to_equal(Status::Connected)
+    })
+}
+
 /// Test that the broker stops sending messages after reaching the receive maximum until the
 /// receiver acknowledges messages.
 pub fn data_receive_maximum(context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -1894,15 +1923,13 @@ fn create_msg_rsc(
     Ok(ret_handlers)
 }
 
-async fn wait_connected(queue: &dyn GmqQueue, mut retry: usize) -> Result<(), String> {
-    while retry > 0 {
-        time::sleep(Duration::from_millis(10)).await;
-        if queue.status() == Status::Connected {
-            return Ok(());
-        }
-        retry = retry - 1;
+async fn wait_connected(queue: &dyn GmqQueue, retry: usize) -> Result<(), String> {
+    let mut status = queue.status_watch();
+    let timeout = Duration::from_millis(10 * retry as u64);
+    match time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await {
+        Ok(Ok(_)) => Ok(()),
+        _ => Err("not connected".to_string()),
     }
-    Err("not connected".to_string())
 }
 
 fn get_message(messages: &[Vec<u8>], index: usize) -> Result<String, String> {

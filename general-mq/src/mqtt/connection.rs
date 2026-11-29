@@ -17,13 +17,14 @@ use rumqttc::{
 };
 use rustls::ClientConfig;
 use tokio::{
+    sync::{broadcast, watch},
     task::{self, JoinHandle},
     time,
 };
 
 use super::uri::{MQTTScheme, MQTTUri};
 use crate::{
-    ID_SIZE,
+    ERROR_CAPACITY, ID_SIZE, StatusCell,
     connection::{EventHandler, GmqConnection, Status},
     randomstring,
 };
@@ -34,7 +35,9 @@ pub struct MqttConnection {
     /// Options of the connection.
     pub(super) opts: InnerOptions,
     /// Connection status.
-    status: Arc<Mutex<Status>>,
+    status: StatusCell<Status>,
+    /// The sender of connection errors.
+    errors: broadcast::Sender<Arc<dyn StdError + Send + Sync>>,
     /// Hold the connection instance.
     conn: Arc<Mutex<Option<RumqttConnection>>>,
     /// Event handlers.
@@ -160,7 +163,8 @@ impl MqttConnection {
                 receive_maximum: opts.receive_maximum,
                 tls_config: opts.tls_config,
             },
-            status: Arc::new(Mutex::new(Status::Closed)),
+            status: StatusCell::new(Status::Closed),
+            errors: broadcast::channel(ERROR_CAPACITY).0,
             conn: Arc::new(Mutex::new(None)),
             max_outgoing_size: Arc::new(Mutex::new(max_packet_size)),
             session_gen: Arc::new(AtomicU64::new(0)),
@@ -210,7 +214,15 @@ impl MqttConnection {
 #[async_trait]
 impl GmqConnection for MqttConnection {
     fn status(&self) -> Status {
-        *self.status.lock().unwrap()
+        self.status.get()
+    }
+
+    fn status_watch(&self) -> watch::Receiver<Status> {
+        self.status.subscribe()
+    }
+
+    fn subscribe_errors(&self) -> broadcast::Receiver<Arc<dyn StdError + Send + Sync>> {
+        self.errors.subscribe()
     }
 
     fn add_handler(&mut self, handler: Arc<dyn EventHandler>) -> String {
@@ -233,7 +245,7 @@ impl GmqConnection for MqttConnection {
             let (client, event_loop) = RumqttConnection::builder(rumqtt_options(&self.opts))
                 .capacity(10)
                 .try_build()?;
-            *self.status.lock().unwrap() = Status::Connecting;
+            self.status.set(Status::Connecting);
             *task_handle_mutex = Some(create_event_loop(self, client, event_loop));
         }
         Ok(())
@@ -244,9 +256,7 @@ impl GmqConnection for MqttConnection {
             None => return Ok(()),
             Some(handle) => handle,
         };
-        {
-            *self.status.lock().unwrap() = Status::Closing;
-        }
+        self.status.set(Status::Closing);
 
         // Enqueue a clean DISCONNECT so the broker deregisters this client (including shared
         // subscriptions) immediately, then let the event loop actually put it on the wire before
@@ -270,9 +280,7 @@ impl GmqConnection for MqttConnection {
             handle.abort();
         }
 
-        {
-            *self.status.lock().unwrap() = Status::Closed;
-        }
+        self.status.set(Status::Closed);
         let handlers = { (*self.handlers.lock().unwrap()).clone() };
         for (id, handler) in handlers {
             let conn = Arc::new(self.clone());
@@ -368,9 +376,13 @@ fn create_event_loop(
                     let mut to_disconnected = false;
                     loop {
                         match event_loop.poll().await {
-                            Err(_) => {
-                                if this.status() == Status::Connected {
-                                    to_disconnected = true;
+                            Err(e) => {
+                                match this.status() {
+                                    Status::Closing | Status::Closed => {}
+                                    status => {
+                                        to_disconnected = status == Status::Connected;
+                                        let _ = this.errors.send(Arc::new(e));
+                                    }
                                 }
                                 break;
                             }
@@ -417,18 +429,21 @@ fn create_event_loop(
                                             Some(size) if size < this.opts.max_packet_size => size,
                                             _ => this.opts.max_packet_size,
                                         };
+                                        let status = this.status();
+                                        if status == Status::Closing || status == Status::Closed {
+                                            break;
+                                        }
                                         let mut to_connected = false;
-                                        {
-                                            let mut status_mutex = this.status.lock().unwrap();
-                                            let status = *status_mutex;
-                                            if status == Status::Closing || status == Status::Closed
-                                            {
+                                        if status != Status::Connected {
+                                            // Keep the client before notifying the status for
+                                            // queues to subscribe topics.
+                                            *this.conn.lock().unwrap() = Some(client.clone());
+                                            if !this.status.set_if(Status::Connected, |s| {
+                                                s != Status::Closing && s != Status::Closed
+                                            }) {
                                                 break;
-                                            } else if status != Status::Connected {
-                                                *this.conn.lock().unwrap() = Some(client.clone());
-                                                *status_mutex = Status::Connected;
-                                                to_connected = true;
                                             }
+                                            to_connected = true;
                                         }
 
                                         if to_connected {
@@ -454,14 +469,12 @@ fn create_event_loop(
                         }
                     }
 
-                    {
-                        let mut status_mutex = this.status.lock().unwrap();
-                        if *status_mutex == Status::Closing || *status_mutex == Status::Closed {
-                            continue;
-                        }
-                        let _ = this.conn.lock().unwrap().take();
-                        *status_mutex = Status::Disconnected;
+                    if !this.status.set_if(Status::Disconnected, |s| {
+                        s != Status::Closing && s != Status::Closed
+                    }) {
+                        continue;
                     }
+                    let _ = this.conn.lock().unwrap().take();
 
                     if to_disconnected {
                         let handlers = { (*this.handlers.lock().unwrap()).clone() };
@@ -475,12 +488,10 @@ fn create_event_loop(
                         }
                     }
                     time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
-                    {
-                        let mut status_mutex = this.status.lock().unwrap();
-                        if *status_mutex == Status::Closing || *status_mutex == Status::Closed {
-                            continue;
-                        }
-                        *status_mutex = Status::Connecting;
+                    if !this.status.set_if(Status::Connecting, |s| {
+                        s != Status::Closing && s != Status::Closed
+                    }) {
+                        continue;
                     }
                     if to_disconnected {
                         let handlers = { (*this.handlers.lock().unwrap()).clone() };
@@ -495,7 +506,7 @@ fn create_event_loop(
                     }
                 }
                 Status::Disconnected => {
-                    *this.status.lock().unwrap() = Status::Connecting;
+                    this.status.set(Status::Connecting);
                 }
             }
         }

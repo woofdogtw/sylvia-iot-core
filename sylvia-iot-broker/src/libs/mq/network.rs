@@ -3,6 +3,7 @@ use std::{
     collections::HashMap,
     error::Error as StdError,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -11,11 +12,11 @@ use jiff::Timestamp;
 use log::{error, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use tokio::task;
+use tokio::{sync::watch, task, time};
 use url::Url;
 
 use general_mq::{
-    Queue,
+    Error as GmqError, Queue,
     queue::{
         EventHandler as QueueEventHandler, GmqQueue, Message, MessageHandler, Status as QueueStatus,
     },
@@ -76,7 +77,7 @@ pub struct NetworkMgr {
     dldata_result: Arc<Mutex<Queue>>,
     ctrl: Arc<Mutex<Queue>>,
 
-    status: Arc<Mutex<MgrStatus>>,
+    status: Arc<watch::Sender<MgrStatus>>,
     handler: Arc<Mutex<Arc<dyn EventHandler>>>,
 }
 
@@ -118,7 +119,7 @@ impl NetworkMgr {
             dldata,
             dldata_result,
             ctrl,
-            status: Arc::new(Mutex::new(MgrStatus::NotReady)),
+            status: Arc::new(watch::channel(MgrStatus::NotReady).0),
             handler: Arc::new(Mutex::new(handler)),
         };
         let mq_handler = Arc::new(MgrMqEventHandler { mgr: mgr.clone() });
@@ -177,7 +178,24 @@ impl NetworkMgr {
 
     /// Manager status.
     pub fn status(&self) -> MgrStatus {
-        *self.status.lock().unwrap()
+        *self.status.borrow()
+    }
+
+    /// To get a receiver of the manager status.
+    pub fn status_watch(&self) -> watch::Receiver<MgrStatus> {
+        self.status.subscribe()
+    }
+
+    /// To wait for [`MgrStatus::Ready`] or the timeout.
+    pub async fn wait_ready(
+        &self,
+        timeout: Duration,
+    ) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        let mut status = self.status_watch();
+        match time::timeout(timeout, status.wait_for(|s| *s == MgrStatus::Ready)).await {
+            Ok(Ok(_)) => Ok(()),
+            _ => Err(Box::new(GmqError::ConnectTimeout)),
+        }
     }
 
     /// Detail status of each message queue. Please ignore `dldata_resp`.
@@ -242,14 +260,16 @@ impl QueueEventHandler for MgrMqEventHandler {
             true => MgrStatus::Ready,
         };
 
-        let mut changed = false;
-        {
-            let mut mutex = self.mgr.status.lock().unwrap();
-            if *mutex != status {
-                *mutex = status;
-                changed = true;
-            }
-        }
+        let changed = self
+            .mgr
+            .status
+            .send_if_modified(|current| match *current == status {
+                false => {
+                    *current = status;
+                    true
+                }
+                true => false,
+            });
         if changed {
             let handler = { self.mgr.handler.lock().unwrap().clone() };
             handler.on_status_change(&self.mgr, status).await;

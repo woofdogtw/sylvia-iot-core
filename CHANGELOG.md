@@ -7,11 +7,13 @@
 - Add timeouts (connection 10 seconds, idle 30 seconds) to HTTP clients of **sylvia-iot-broker**, **sylvia-iot-coremgr**, **sylvia-iot-data**, **sylvia-router** and **sylvia-iot-sdk**.
 - Support self-signed certificates and skipping certificate verification for HTTPS, `amqps` and `mqtts` connections.
 - **general-mq**: Add `tls_config` to `AmqpConnectionOptions` and `MqttConnectionOptions`.
+- **general-mq**: Add `status_watch()`, `subscribe_errors()` and `connect_async()` to connections and queues. `connect_async()` waits for the connected status, the first error or the timeout.
 - **sylvia-iot-corelib**: Add the `timestamp` module with `now_ms()` (the current time with milliseconds precision), `from_millis()` (milliseconds to `jiff::Timestamp`) and `serialize()` (serde serializer with the format of `strings::time_str()`).
 - **sylvia-iot-corelib**: Add the `client_config` module (the top level `client` configuration) for timeouts, CA certificates and skipping certificate verification of HTTP and message queue clients.
 - **sylvia-iot-corelib**: Add `strings::json_has_nul()` to check NUL characters in JSON.
 - **sylvia-iot-coremgr**: Add `apiScheme` and `apiPort` of RabbitMQ and EMQX management APIs.
 - **sylvia-iot-sdk**: Re-export `client_config` and `timestamp` of **sylvia-iot-corelib** in `util`.
+- **sylvia-iot-sdk**: Add `status_watch()` and `wait_ready()` to `mq::ApplicationMgr` and `mq::NetworkMgr`.
 
 ### Changed
 
@@ -21,8 +23,9 @@
 - SQLite models of **sylvia-iot-auth**, **sylvia-iot-broker** and **sylvia-iot-data** bind values as parameters with `sqlx::QueryBuilder` instead of quoting them into SQL statements. Remove the `sql-builder` dependency.
 - `prefetch` of **sylvia-iot-broker**, **sylvia-iot-data** and **sylvia-iot-sdk** is also the MQTT receive maximum. MQTT queues with the same URL and `prefetch` share one connection.
 - **general-mq**: Options are `#[non_exhaustive]` with `new()` and setters. `Error` is `#[non_exhaustive]`.
-- **general-mq**: `send_msg()` of reliable AMQP queues waits for publisher confirms (`confirm_timeout_millis`, default 10 seconds) and returns `Error::Nacked`, `Error::Unroutable` or `Error::ConfirmTimeout`. Only unicast messages are mandatory.
+- **general-mq**: `send_msg()` of reliable AMQP queues waits for publisher confirms (`confirm_timeout_millis`, default 10 seconds) and returns `Error::Nacked`, `Error::Unroutable`, `Error::ConfirmTimeout` or `Error::ConnectionLost`. Only unicast messages are mandatory.
 - **general-mq**: MQTT uses MQTT 5 with `rumqttc-v5-next` instead of MQTT 3.1.1 with `rumqttc`. The broker must support MQTT 5. MQTT receivers acknowledge messages in `ack()` and `nack()` instead of before handling them, and the new `receive_maximum` limits unacknowledged messages. `send_msg()` of reliable MQTT queues waits for PUBACK with `confirm_timeout_millis`, and receivers check SUBACK.
+- **general-mq**: Connections and queues detect status changes by events instead of checking every `reconnect_millis`. Errors of queue event handlers wrap the original errors as `source()`.
 - **sylvia-iot-corelib**: `logger::JsonEncoder` and `logger::Log4jEncoder` are public. `logger::init()` prints the error instead of panicking when a logger has been set.
 - **sylvia-iot-coremgr**: The embedded rumqttd listens to MQTT 5 instead of MQTT 3.1.1.
 - **sylvia-iot-sdk**: `mq::Options` and `api::http::ClientOptions` are `#[non_exhaustive]` with `new()` and setters. `api::http::Error` and `mq::DataMqStatus` are `#[non_exhaustive]`. `api::http::Client::new()` returns `Result`.

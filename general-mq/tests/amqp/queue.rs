@@ -8,15 +8,21 @@ use std::{
 use async_trait::async_trait;
 use laboratory::{SpecContext, expect};
 use reqwest::{Method, StatusCode, header};
+use serde::Deserialize;
 use tokio::{task, time};
 
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueue, AmqpQueueOptions, Error, Queue, QueueOptions,
-    connection::GmqConnection,
+    connection::{GmqConnection, Status as ConnStatus},
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
 };
 
 use super::{STATE, TestState};
+
+#[derive(Deserialize)]
+struct ConnectionInfo {
+    name: String,
+}
 
 #[derive(Default)]
 struct Resources {
@@ -314,8 +320,8 @@ pub fn connect_after_connect(context: &mut SpecContext<TestState>) -> Result<(),
     expect(queue.connect().is_ok()).to_equal(true)
 }
 
-/// Test `connect()` before the connection is connected, to check that `reconnect_millis` takes
-/// effect.
+/// Test `connect()` before the connection is connected, to check that the queue connects by the
+/// connection status instead of checking every `reconnect_millis`.
 pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
@@ -334,7 +340,7 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
     let conn: &mut dyn GmqConnection = &mut conn;
     let queue: &mut dyn GmqQueue = &mut queue;
 
-    // The queue finds the connection not connected and waits `reconnect_millis` to check again.
+    // The queue finds the connection not connected and waits for the connection status.
     let start = Instant::now();
     if let Err(e) = queue.connect() {
         return Err(format!("GmqQueue::connect() error: {}", e));
@@ -347,9 +353,9 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
     }
     state.runtime.block_on(wait_connected(queue, 450))?;
     let elapsed = start.elapsed().as_millis();
-    if elapsed < 2950 {
+    if elapsed >= 2950 {
         return Err(format!(
-            "connected after {} ms, expect about 3000 ms",
+            "connected after {} ms, expect before `reconnect_millis` (3000 ms)",
             elapsed
         ));
     }
@@ -1769,7 +1775,7 @@ pub fn data_confirm_closed(context: &mut SpecContext<TestState>) -> Result<(), S
         // The broker closes the channel when publishing to a deleted exchange.
         delete_rabbitmq_rsc("exchanges", EXCHANGE).await?;
         let result = queue.send_msg(b"closed".to_vec()).await;
-        expect_error(result, Error::ConfirmTimeout)?;
+        expect_error(result, Error::ConnectionLost)?;
         let result = queue.send_msg(b"after-closed".to_vec()).await;
         expect_error(result, Error::NotConnected)?;
 
@@ -1789,6 +1795,136 @@ pub fn data_confirm_closed(context: &mut SpecContext<TestState>) -> Result<(), S
         .runtime
         .block_on(delete_rabbitmq_rsc("exchanges", EXCHANGE));
     result
+}
+
+/// Test `connect_async()` with success and declare errors.
+pub fn connect_async(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    const QUEUE: &'static str = "async.queue";
+    let mut conn = match AmqpConnection::new(AmqpConnectionOptions::default()) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let opts = AmqpQueueOptions::new(QUEUE).reliable(true);
+    let mut queue = match AmqpQueue::new(opts, &conn) {
+        Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(queue.clone()));
+    let opts = AmqpQueueOptions::new(format!("{}.conflict", QUEUE));
+    let mut conflict = match AmqpQueue::new(opts, &conn) {
+        Err(e) => return Err(format!("AmqpQueue::new() conflict error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(conflict.clone()));
+
+    let result = state.runtime.block_on(async {
+        put_rabbitmq_rsc(
+            "queues",
+            "async.queue.conflict",
+            r#"{"durable":true,"arguments":{"x-max-length":10}}"#,
+        )
+        .await?;
+        if let Err(e) = conn.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqConnection::connect_async() error: {}", e));
+        }
+        if let Err(e) = queue.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqQueue::connect_async() error: {}", e));
+        }
+        expect(queue.status()).to_equal(Status::Connected)?;
+
+        // The conflict declaration returns the first error instead of the timeout.
+        match conflict.connect_async(Duration::from_secs(10)).await {
+            Ok(()) => Err("connect to a conflict queue should error".to_string()),
+            Err(e) => match e.downcast_ref::<Error>() {
+                Some(Error::ConnectTimeout) => Err("should not time out".to_string()),
+                _ => Ok(()),
+            },
+        }
+    });
+    let _ = state
+        .runtime
+        .block_on(delete_rabbitmq_rsc("queues", "async.queue.conflict"));
+    result
+}
+
+/// Test `connect_async()` of the general queue.
+pub fn mq_connect_async(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let mut conn = match AmqpConnection::new(AmqpConnectionOptions::default()) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let opts = QueueOptions::Amqp(AmqpQueueOptions::new("async.mq"), &conn);
+    let mut queue = match Queue::new(opts) {
+        Err(e) => return Err(format!("Queue::new() error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(queue.clone()));
+
+    state.runtime.block_on(async {
+        if let Err(e) = conn.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqConnection::connect_async() error: {}", e));
+        }
+        if let Err(e) = queue.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqQueue::connect_async() error: {}", e));
+        }
+        expect(queue.status()).to_equal(Status::Connected)
+    })
+}
+
+/// Test that the connection and the queue detect the closing from the broker by events instead of
+/// checking every `reconnect_millis`.
+pub fn status_watch(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let opts = AmqpConnectionOptions::default().reconnect_millis(10000);
+    let mut conn = match AmqpConnection::new(opts) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let opts = AmqpQueueOptions::new("watch.queue").reconnect_millis(10000);
+    let mut queue = match AmqpQueue::new(opts, &conn) {
+        Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(queue.clone()));
+
+    state.runtime.block_on(async {
+        if let Err(e) = conn.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqConnection::connect_async() error: {}", e));
+        }
+        if let Err(e) = queue.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqQueue::connect_async() error: {}", e));
+        }
+        let mut conn_status = conn.status_watch();
+        let mut queue_status = queue.status_watch();
+
+        close_rabbitmq_connections().await?;
+        let timeout = Duration::from_secs(3);
+        let result = time::timeout(
+            timeout,
+            conn_status.wait_for(|s| *s != ConnStatus::Connected),
+        )
+        .await;
+        if !matches!(result, Ok(Ok(_))) {
+            return Err("connection not disconnected by events".to_string());
+        }
+        let result =
+            time::timeout(timeout, queue_status.wait_for(|s| *s != Status::Connected)).await;
+        if !matches!(result, Ok(Ok(_))) {
+            return Err("queue not disconnected by events".to_string());
+        }
+        Ok(())
+    })
 }
 
 /// Create connected (optional) connections/queues for testing connections.
@@ -1952,15 +2088,13 @@ fn create_sender_rsc(state: &mut TestState, opts: AmqpQueueOptions) -> Result<Am
     Ok(queue)
 }
 
-async fn wait_connected(queue: &dyn GmqQueue, mut retry: usize) -> Result<(), String> {
-    while retry > 0 {
-        time::sleep(Duration::from_millis(10)).await;
-        if queue.status() == Status::Connected {
-            return Ok(());
-        }
-        retry = retry - 1;
+async fn wait_connected(queue: &dyn GmqQueue, retry: usize) -> Result<(), String> {
+    let mut status = queue.status_watch();
+    let timeout = Duration::from_millis(10 * retry as u64);
+    match time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await {
+        Ok(Ok(_)) => Ok(()),
+        _ => Err("not connected".to_string()),
     }
-    Err("not connected".to_string())
 }
 
 /// To check the error of `send_msg()`.
@@ -2002,6 +2136,41 @@ async fn put_rabbitmq_rsc(kind: &str, name: &str, body: &'static str) -> Result<
         StatusCode::CREATED | StatusCode::NO_CONTENT => Ok(()),
         status => Err(format!("put {} {} with status: {}", kind, name, status)),
     }
+}
+
+/// To close all RabbitMQ connections with the management API. The management API may take seconds to
+/// list new connections.
+async fn close_rabbitmq_connections() -> Result<(), String> {
+    let client = reqwest::Client::new();
+    for _ in 0..100 {
+        let conns = client
+            .request(Method::GET, "http://localhost:15672/api/connections")
+            .basic_auth("guest", Some("guest"))
+            .send()
+            .await
+            .map_err(|e| format!("list connections error: {}", e))?
+            .json::<Vec<ConnectionInfo>>()
+            .await
+            .map_err(|e| format!("list connections response error: {}", e))?;
+        if conns.len() == 0 {
+            time::sleep(Duration::from_millis(100)).await;
+            continue;
+        }
+        for conn in conns {
+            let uri = format!(
+                "http://localhost:15672/api/connections/{}",
+                urlencoding::encode(conn.name.as_str())
+            );
+            client
+                .request(Method::DELETE, uri)
+                .basic_auth("guest", Some("guest"))
+                .send()
+                .await
+                .map_err(|e| format!("close connection {} error: {}", conn.name, e))?;
+        }
+        return Ok(());
+    }
+    Err("no connections to close".to_string())
 }
 
 /// To delete a RabbitMQ resource with the management API.

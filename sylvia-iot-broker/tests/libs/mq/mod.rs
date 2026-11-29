@@ -85,12 +85,14 @@ fn new_connection(runtime: &Runtime, mq_engine: &str) -> Result<Connection, Stri
             if let Err(e) = conn.connect() {
                 return Err(format!("connect() error: {}", e));
             }
-            for _ in 0..WAIT_COUNT {
-                if conn.status() == Status::Connected {
-                    break;
-                }
-                runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
-            }
+            let mut status = conn.status_watch();
+            let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+            let _ = runtime.block_on(async {
+                matches!(
+                    time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await,
+                    Ok(Ok(_))
+                )
+            });
             if conn.status() != Status::Connected {
                 return Err("new_connection() not connected".to_string());
             }
@@ -102,12 +104,14 @@ fn new_connection(runtime: &Runtime, mq_engine: &str) -> Result<Connection, Stri
             if let Err(e) = conn.connect() {
                 return Err(format!("connect() error: {}", e));
             }
-            for _ in 0..WAIT_COUNT {
-                if conn.status() == Status::Connected {
-                    break;
-                }
-                runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
-            }
+            let mut status = conn.status_watch();
+            let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+            let _ = runtime.block_on(async {
+                matches!(
+                    time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await,
+                    Ok(Ok(_))
+                )
+            });
             if conn.status() != Status::Connected {
                 return Err("new_connection() not connected".to_string());
             }

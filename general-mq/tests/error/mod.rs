@@ -13,6 +13,8 @@ pub fn suite() -> Suite<TestState> {
 /// Test [`Error`] `Display`.
 fn fmt(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(Error::ConfirmTimeout.to_string().as_str()).to_equal("confirm timeout")?;
+    expect(Error::ConnectTimeout.to_string().as_str()).to_equal("connect timeout")?;
+    expect(Error::ConnectionLost.to_string().as_str()).to_equal("connection lost")?;
     expect(Error::Nacked.to_string().as_str()).to_equal("message nacked")?;
     expect(Error::NoMsgHandler.to_string().as_str()).to_equal("no message handler")?;
     expect(Error::NotConnected.to_string().as_str()).to_equal("not connected")?;

@@ -20,7 +20,7 @@ use sylvia_iot_coremgr::libs::mq::{
 };
 
 use super::STATE;
-use crate::TestState;
+use crate::{TestState, WAIT_COUNT, WAIT_TICK};
 
 struct TestDummyHandler;
 
@@ -1053,7 +1053,21 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         if let Err(e) = wrong_queue.connect() {
             return Err(format!("connect wrong queue error: {}", e));
         }
-        time::sleep(Duration::from_secs(2)).await;
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        let _ = time::timeout(
+            timeout,
+            queue
+                .status_watch()
+                .wait_for(|s| *s == QueueStatus::Connected),
+        )
+        .await;
+        let _ = time::timeout(
+            timeout,
+            wrong_queue
+                .status_watch()
+                .wait_for(|s| *s == QueueStatus::Connected),
+        )
+        .await;
         if conn.status() != ConnStatus::Connected {
             return Err("should connect to host".to_string());
         } else if queue.status() != QueueStatus::Connected {
@@ -1062,9 +1076,10 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 queue.status()
             ));
         } else if wrong_queue.status() != QueueStatus::Connected {
-            // TODO: modify general-mq mqtt module to handle SUBACK.
+            // The default `acl.conf` of EMQX allows all topics before checking the rules of users, so
+            // the wrong queue is connected.
             return Err(format!(
-                "should connect to wrong queue, status: {:?}", // TODO: should not
+                "should connect to wrong queue, status: {:?}",
                 wrong_queue.status()
             ));
         }

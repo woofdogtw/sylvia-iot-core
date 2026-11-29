@@ -227,6 +227,9 @@ pub fn new_default(context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(mgr.unit_code()).equals("unit_code")?;
     expect(mgr.id()).equals("id_network")?;
     expect(mgr.name()).equals("code_network")?;
+    // The queues are not connected right after creating the manager.
+    let result = runtime.block_on(mgr.wait_ready(Duration::ZERO));
+    expect(result.is_err()).equals(true)?;
     expect(status == MgrStatus::NotReady).equals(true)?;
     expect(mq_status.dldata_resp == MqStatus::Closed).equals(true)?;
 
@@ -426,22 +429,16 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
     };
 
     runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if queue_send.status() == MqStatus::Connected {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if queue_send.status() != MqStatus::Connected {
+        let mut status = queue_send.status_watch();
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if !matches!(
+            time::timeout(timeout, status.wait_for(|s| *s == MqStatus::Connected)).await,
+            Ok(Ok(_))
+        ) {
             return Err("send queue not connected".to_string());
         }
-        for _ in 0..WAIT_COUNT {
-            if mgr.status() == MgrStatus::Ready {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if mgr.status() != MgrStatus::Ready {
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
             return Err("manager not ready".to_string());
         }
 
@@ -579,22 +576,16 @@ pub fn uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
     };
 
     runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if queue_send.status() == MqStatus::Connected {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if queue_send.status() != MqStatus::Connected {
+        let mut status = queue_send.status_watch();
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if !matches!(
+            time::timeout(timeout, status.wait_for(|s| *s == MqStatus::Connected)).await,
+            Ok(Ok(_))
+        ) {
             return Err("send queue not connected".to_string());
         }
-        for _ in 0..WAIT_COUNT {
-            if mgr.status() == MgrStatus::Ready {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if mgr.status() != MgrStatus::Ready {
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
             return Err("manager not ready".to_string());
         }
 
@@ -744,13 +735,8 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         if !*queue_handler.status_connected.lock().unwrap() {
             return Err("send queue not connected".to_string());
         }
-        for _ in 0..WAIT_COUNT {
-            if mgr.status() == MgrStatus::Ready {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if mgr.status() != MgrStatus::Ready {
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
             return Err("manager not ready".to_string());
         }
 
@@ -887,22 +873,16 @@ pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String>
     };
 
     runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if queue_send.status() == MqStatus::Connected {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if queue_send.status() != MqStatus::Connected {
+        let mut status = queue_send.status_watch();
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if !matches!(
+            time::timeout(timeout, status.wait_for(|s| *s == MqStatus::Connected)).await,
+            Ok(Ok(_))
+        ) {
             return Err("send queue not connected".to_string());
         }
-        for _ in 0..WAIT_COUNT {
-            if mgr.status() == MgrStatus::Ready {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if mgr.status() != MgrStatus::Ready {
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
             return Err("manager not ready".to_string());
         }
 
@@ -1040,22 +1020,16 @@ pub fn dldata_result_wrong(context: &mut SpecContext<TestState>) -> Result<(), S
     };
 
     runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if queue_send.status() == MqStatus::Connected {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if queue_send.status() != MqStatus::Connected {
+        let mut status = queue_send.status_watch();
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if !matches!(
+            time::timeout(timeout, status.wait_for(|s| *s == MqStatus::Connected)).await,
+            Ok(Ok(_))
+        ) {
             return Err("send queue not connected".to_string());
         }
-        for _ in 0..WAIT_COUNT {
-            if mgr.status() == MgrStatus::Ready {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if mgr.status() != MgrStatus::Ready {
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
             return Err("manager not ready".to_string());
         }
 
@@ -1178,13 +1152,8 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
         if !*queue_handler.status_connected.lock().unwrap() {
             return Err("send queue not connected".to_string());
         }
-        for _ in 0..WAIT_COUNT {
-            if mgr.status() == MgrStatus::Ready {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if mgr.status() != MgrStatus::Ready {
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
             return Err("manager not ready".to_string());
         }
 

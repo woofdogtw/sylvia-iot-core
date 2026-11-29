@@ -1,9 +1,10 @@
 //! Traits and enumerations for queues.
 
-use std::{error::Error as StdError, sync::Arc};
+use std::{error::Error as StdError, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use regex::Regex;
+use tokio::sync::{broadcast, watch};
 
 /// Queue status.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,6 +36,12 @@ pub trait GmqQueue: Send + Sync {
     /// To get the connection status.
     fn status(&self) -> Status;
 
+    /// To get a receiver of the queue status.
+    fn status_watch(&self) -> watch::Receiver<Status>;
+
+    /// To get a receiver of the queue errors.
+    fn subscribe_errors(&self) -> broadcast::Receiver<Arc<dyn StdError + Send + Sync>>;
+
     /// To set the queue event handler.
     fn set_handler(&mut self, handler: Arc<dyn EventHandler>);
 
@@ -49,6 +56,22 @@ pub trait GmqQueue: Send + Sync {
     ///
     /// **Note** You MUST call `set_msg_handler()` before `connect()`.
     fn connect(&mut self) -> Result<(), Box<dyn StdError>>;
+
+    /// To connect and wait for [`Status::Connected`], the first error or the timeout. The queue
+    /// keeps reconnecting after errors like [`connect()`](Self::connect).
+    async fn connect_async(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<(), Arc<dyn StdError + Send + Sync>> {
+        let status = self.status_watch();
+        let errors = self.subscribe_errors();
+        if let Err(e) = self.connect() {
+            return Err(Arc::from(Box::<dyn StdError + Send + Sync>::from(
+                e.to_string(),
+            )));
+        }
+        crate::wait_connected(status, Status::Connected, errors, timeout).await
+    }
 
     /// To close the queue.
     async fn close(&mut self) -> Result<(), Box<dyn StdError + Send + Sync>>;

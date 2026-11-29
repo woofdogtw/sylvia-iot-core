@@ -280,21 +280,25 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
 
     let q = state.netctrl_queue_amqp.as_mut().unwrap();
     runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if q.status() == Status::Connected {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
+        let _ = matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                q.status_watch().wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        );
     });
     let q = state.netctrl_queue_mqtt.as_mut().unwrap();
     runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if q.status() == Status::Connected {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
+        let _ = matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                q.status_watch().wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        );
     });
 }
 

@@ -19,14 +19,14 @@ use amqprs::{
 };
 use async_trait::async_trait;
 use tokio::{
-    sync::{Mutex as AsyncMutex, oneshot},
+    sync::{Mutex as AsyncMutex, Notify, broadcast, oneshot, watch},
     task::{self, JoinHandle},
     time,
 };
 
 use super::connection::AmqpConnection;
 use crate::{
-    Error,
+    ERROR_CAPACITY, Error, SharedError, StatusCell,
     connection::{GmqConnection, Status as ConnStatus},
     queue::{
         EventHandler, GmqQueue, Message, MessageHandler, QUEUE_NAME_PATTERN, Status, name_validate,
@@ -44,8 +44,12 @@ pub struct AmqpQueue {
     channel: Arc<Mutex<Option<Channel>>>,
     /// Hold the publisher confirms of the channel for a reliable sender.
     confirms: Arc<Mutex<Option<Arc<Confirms>>>>,
+    /// Notified when the broker closes the channel.
+    channel_closed: Arc<Mutex<Option<Arc<Notify>>>>,
     /// Queue status.
-    status: Arc<Mutex<Status>>,
+    status: StatusCell<Status>,
+    /// The sender of queue errors.
+    errors: broadcast::Sender<Arc<dyn StdError + Send + Sync>>,
     /// The event handler.
     handler: Arc<Mutex<Option<Arc<dyn EventHandler>>>>,
     /// The message handler.
@@ -117,10 +121,13 @@ struct PendingConfirm {
     returned: bool,
 }
 
-/// The [`amqprs::callbacks::ChannelCallback`] implementation for publisher confirms.
-struct ConfirmCallback {
-    /// The publisher confirms of the channel.
-    confirms: Arc<Confirms>,
+/// The [`amqprs::callbacks::ChannelCallback`] implementation for channel events and publisher
+/// confirms.
+struct QueueChannelCallback {
+    /// The publisher confirms of the channel for a reliable sender.
+    confirms: Option<Arc<Confirms>>,
+    /// Notified when the broker closes the channel.
+    closed: Arc<Notify>,
 }
 
 /// Default reconnect time in milliseconds.
@@ -157,7 +164,9 @@ impl AmqpQueue {
             conn: Arc::new(conn.clone()),
             channel: Arc::new(Mutex::new(None)),
             confirms: Arc::new(Mutex::new(None)),
-            status: Arc::new(Mutex::new(Status::Closed)),
+            channel_closed: Arc::new(Mutex::new(None)),
+            status: StatusCell::new(Status::Closed),
+            errors: broadcast::channel(ERROR_CAPACITY).0,
             handler: Arc::new(Mutex::new(None)),
             msg_handler: Arc::new(Mutex::new(None)),
             ev_loop: Arc::new(Mutex::new(None)),
@@ -187,11 +196,13 @@ impl AmqpQueue {
 
     /// The error handling.
     fn on_error(&self, err: Box<dyn StdError + Send + Sync>) {
+        let err: Arc<dyn StdError + Send + Sync> = Arc::from(err);
+        let _ = self.errors.send(err.clone());
         let handler = { (*self.handler.lock().unwrap()).clone() };
         if let Some(handler) = handler {
             let q = Arc::new(self.clone());
             task::spawn(async move {
-                handler.on_error(q, err).await;
+                handler.on_error(q, Box::new(SharedError(err))).await;
             });
         }
     }
@@ -208,7 +219,15 @@ impl GmqQueue for AmqpQueue {
     }
 
     fn status(&self) -> Status {
-        *self.status.lock().unwrap()
+        self.status.get()
+    }
+
+    fn status_watch(&self) -> watch::Receiver<Status> {
+        self.status.subscribe()
+    }
+
+    fn subscribe_errors(&self) -> broadcast::Receiver<Arc<dyn StdError + Send + Sync>> {
+        self.errors.subscribe()
     }
 
     fn set_handler(&mut self, handler: Arc<dyn EventHandler>) {
@@ -233,7 +252,7 @@ impl GmqQueue for AmqpQueue {
             if (*task_handle_mutex).is_some() {
                 return Ok(());
             }
-            *self.status.lock().unwrap() = Status::Connecting;
+            self.status.set(Status::Connecting);
             *task_handle_mutex = Some(create_event_loop(self));
         }
         Ok(())
@@ -244,11 +263,10 @@ impl GmqQueue for AmqpQueue {
             None => return Ok(()),
             Some(handle) => handle.abort(),
         }
-        {
-            *self.status.lock().unwrap() = Status::Closing;
-        }
+        self.status.set(Status::Closing);
 
         let channel = { self.channel.lock().unwrap().take() };
+        let _ = self.channel_closed.lock().unwrap().take();
         if let Some(confirms) = { self.confirms.lock().unwrap().take() } {
             confirms.close();
         }
@@ -258,9 +276,7 @@ impl GmqQueue for AmqpQueue {
             result = channel.close().await;
         }
 
-        {
-            *self.status.lock().unwrap() = Status::Closed;
-        }
+        self.status.set(Status::Closed);
         if let Some(handler) = { (*self.handler.lock().unwrap()).clone() } {
             let queue = Arc::new(self.clone());
             task::spawn(async move {
@@ -334,7 +350,8 @@ impl GmqQueue for AmqpQueue {
 
         let timeout = Duration::from_millis(self.opts.confirm_timeout_millis);
         match time::timeout(timeout, receiver).await {
-            Err(_) | Ok(Err(_)) => Err(Box::new(Error::ConfirmTimeout)),
+            Err(_) => Err(Box::new(Error::ConfirmTimeout)),
+            Ok(Err(_)) => Err(Box::new(Error::ConnectionLost)),
             Ok(Ok(result)) => Ok(result?),
         }
     }
@@ -527,16 +544,19 @@ impl Confirms {
     }
 
     /// To drop all pending confirms and reject new ones. The waiting senders get
-    /// [`Error::ConfirmTimeout`].
+    /// [`Error::ConnectionLost`].
     fn close(&self) {
         let _ = self.pending.lock().unwrap().take();
     }
 }
 
 #[async_trait]
-impl ChannelCallback for ConfirmCallback {
+impl ChannelCallback for QueueChannelCallback {
     async fn close(&mut self, _channel: &Channel, _close: CloseChannel) -> Result<(), AmqprsError> {
-        self.confirms.close();
+        if let Some(confirms) = self.confirms.as_ref() {
+            confirms.close();
+        }
+        self.closed.notify_one();
         Ok(())
     }
 
@@ -549,13 +569,15 @@ impl ChannelCallback for ConfirmCallback {
     }
 
     async fn publish_ack(&mut self, _channel: &Channel, ack: Ack) {
-        self.confirms
-            .resolve(ack.delivery_tag(), ack.mutiple(), false);
+        if let Some(confirms) = self.confirms.as_ref() {
+            confirms.resolve(ack.delivery_tag(), ack.mutiple(), false);
+        }
     }
 
     async fn publish_nack(&mut self, _channel: &Channel, nack: Nack) {
-        self.confirms
-            .resolve(nack.delivery_tag(), nack.multiple(), true);
+        if let Some(confirms) = self.confirms.as_ref() {
+            confirms.resolve(nack.delivery_tag(), nack.multiple(), true);
+        }
     }
 
     async fn publish_return(
@@ -570,8 +592,8 @@ impl ChannelCallback for ConfirmCallback {
             .and_then(|headers| headers.get(&seq_header()))
             .and_then(|value| String::try_from(value.clone()).ok())
             .and_then(|value| value.parse::<u64>().ok());
-        if let Some(tag) = tag {
-            self.confirms.set_returned(tag);
+        if let (Some(tag), Some(confirms)) = (tag, self.confirms.as_ref()) {
+            confirms.set_returned(tag);
         }
     }
 }
@@ -585,7 +607,8 @@ fn create_event_loop(queue: &AmqpQueue) -> JoinHandle<()> {
                 Status::Closing | Status::Closed => break,
                 Status::Connecting => {
                     if this.conn_status() != ConnStatus::Connected {
-                        time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
+                        let mut conn_status = this.conn.status_watch();
+                        let _ = conn_status.wait_for(|s| *s == ConnStatus::Connected).await;
                         continue;
                     }
 
@@ -604,25 +627,26 @@ fn create_event_loop(queue: &AmqpQueue) -> JoinHandle<()> {
                         time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
                         continue;
                     };
-                    let mut confirms = None;
+                    let confirms = match this.opts.reliable && !this.opts.is_recv {
+                        false => None,
+                        true => Some(Arc::new(Confirms::new())),
+                    };
+                    let closed = Arc::new(Notify::new());
+                    let callback = QueueChannelCallback {
+                        confirms: confirms.clone(),
+                        closed: closed.clone(),
+                    };
+                    if let Err(e) = channel.register_callback(callback).await {
+                        this.on_error(Box::new(e));
+                        time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
+                        continue;
+                    }
                     if this.opts.reliable {
                         let args = ConfirmSelectArguments::default();
                         if let Err(e) = channel.confirm_select(args).await {
                             this.on_error(Box::new(e));
                             time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
                             continue;
-                        }
-                        if !this.opts.is_recv {
-                            let callback = ConfirmCallback {
-                                confirms: Arc::new(Confirms::new()),
-                            };
-                            confirms = Some(callback.confirms.clone());
-                            if let Err(e) = channel.register_callback(callback).await {
-                                this.on_error(Box::new(e));
-                                time::sleep(Duration::from_millis(this.opts.reconnect_millis))
-                                    .await;
-                                continue;
-                            }
                         }
                     }
 
@@ -727,9 +751,10 @@ fn create_event_loop(queue: &AmqpQueue) -> JoinHandle<()> {
 
                     {
                         *this.confirms.lock().unwrap() = confirms;
+                        *this.channel_closed.lock().unwrap() = Some(closed);
                         *this.channel.lock().unwrap() = Some(channel);
-                        *this.status.lock().unwrap() = Status::Connected;
                     }
+                    this.status.set(Status::Connected);
                     if let Some(handler) = this.handler() {
                         let queue = this.clone();
                         task::spawn(async move {
@@ -738,9 +763,22 @@ fn create_event_loop(queue: &AmqpQueue) -> JoinHandle<()> {
                     }
                 }
                 Status::Connected => {
-                    time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
+                    // Wait for the connection status change or the closing of the channel. The
+                    // timer covers the closing that happens before waiting.
+                    let closed = { this.channel_closed.lock().unwrap().clone() };
+                    let mut conn_status = this.conn.status_watch();
+                    tokio::select! {
+                        _ = conn_status.wait_for(|s| *s != ConnStatus::Connected) => {}
+                        _ = async {
+                            match closed {
+                                None => std::future::pending().await,
+                                Some(closed) => closed.notified().await,
+                            }
+                        } => {}
+                        _ = time::sleep(Duration::from_millis(this.opts.reconnect_millis)) => {}
+                    }
                     let mut to_disconnected = true;
-                    {
+                    if this.conn_status() == ConnStatus::Connected {
                         if let Some(channel) = (*this.channel.lock().unwrap()).as_ref() {
                             if channel.is_open() {
                                 to_disconnected = false;
@@ -752,7 +790,7 @@ fn create_event_loop(queue: &AmqpQueue) -> JoinHandle<()> {
                     }
                 }
                 Status::Disconnected => {
-                    *this.status.lock().unwrap() = Status::Connecting;
+                    this.status.set(Status::Connecting);
                 }
             }
         }
@@ -761,16 +799,15 @@ fn create_event_loop(queue: &AmqpQueue) -> JoinHandle<()> {
 
 /// The utilization function for handling disconnected.
 async fn to_disconnected_fn(queue: Arc<AmqpQueue>) {
-    {
-        let mut status_mutex = queue.status.lock().unwrap();
-        if *status_mutex == Status::Closing || *status_mutex == Status::Closed {
-            return;
-        }
-        queue.channel.lock().unwrap().take();
-        if let Some(confirms) = queue.confirms.lock().unwrap().take() {
-            confirms.close();
-        }
-        *status_mutex = Status::Disconnected;
+    if !queue.status.set_if(Status::Disconnected, |s| {
+        s != Status::Closing && s != Status::Closed
+    }) {
+        return;
+    }
+    queue.channel.lock().unwrap().take();
+    let _ = queue.channel_closed.lock().unwrap().take();
+    if let Some(confirms) = queue.confirms.lock().unwrap().take() {
+        confirms.close();
     }
 
     let handler = { (*queue.handler.lock().unwrap()).clone() };
@@ -781,12 +818,10 @@ async fn to_disconnected_fn(queue: Arc<AmqpQueue>) {
         });
     }
     time::sleep(Duration::from_millis(queue.opts.reconnect_millis)).await;
-    {
-        let mut status_mutex = queue.status.lock().unwrap();
-        if *status_mutex == Status::Closing || *status_mutex == Status::Closed {
-            return;
-        }
-        *status_mutex = Status::Connecting;
+    if !queue.status.set_if(Status::Connecting, |s| {
+        s != Status::Closing && s != Status::Closed
+    }) {
+        return;
     }
 
     let handler = { (*queue.handler.lock().unwrap()).clone() };

@@ -13,13 +13,14 @@ use rumqttc::{
     PublishOptions, PublishResult, QoS,
 };
 use tokio::{
+    sync::{broadcast, watch},
     task::{self, JoinHandle},
     time,
 };
 
 use super::connection::{MqttConnection, PacketHandler};
 use crate::{
-    Error,
+    ERROR_CAPACITY, Error, SharedError, StatusCell,
     connection::{GmqConnection, Status as ConnStatus},
     queue::{
         EventHandler, GmqQueue, Message, MessageHandler, QUEUE_NAME_PATTERN, Status, name_validate,
@@ -36,7 +37,9 @@ pub struct MqttQueue {
     /// The associated [`crate::MqttConnection`].
     conn: Arc<MqttConnection>,
     /// Queue status.
-    status: Arc<Mutex<Status>>,
+    status: StatusCell<Status>,
+    /// The sender of queue errors.
+    errors: broadcast::Sender<Arc<dyn StdError + Send + Sync>>,
     /// The event handler.
     handler: Arc<Mutex<Option<Arc<dyn EventHandler>>>>,
     /// The message handler.
@@ -117,7 +120,8 @@ impl MqttQueue {
             opts: Arc::new(opts),
             topic: Arc::from(topic),
             conn: Arc::new(conn.clone()),
-            status: Arc::new(Mutex::new(Status::Closed)),
+            status: StatusCell::new(Status::Closed),
+            errors: broadcast::channel(ERROR_CAPACITY).0,
             handler: Arc::new(Mutex::new(None)),
             msg_handler: Arc::new(Mutex::new(None)),
             ev_loop: Arc::new(Mutex::new(None)),
@@ -152,11 +156,13 @@ impl MqttQueue {
 
     /// The error handling.
     fn on_error(&self, err: Box<dyn StdError + Send + Sync>) {
+        let err: Arc<dyn StdError + Send + Sync> = Arc::from(err);
+        let _ = self.errors.send(err.clone());
         let handler = { (*self.handler.lock().unwrap()).clone() };
         if let Some(handler) = handler {
             let q = Arc::new(self.clone());
             task::spawn(async move {
-                handler.on_error(q, err).await;
+                handler.on_error(q, Box::new(SharedError(err))).await;
             });
         }
     }
@@ -186,7 +192,15 @@ impl GmqQueue for MqttQueue {
     }
 
     fn status(&self) -> Status {
-        *self.status.lock().unwrap()
+        self.status.get()
+    }
+
+    fn status_watch(&self) -> watch::Receiver<Status> {
+        self.status.subscribe()
+    }
+
+    fn subscribe_errors(&self) -> broadcast::Receiver<Arc<dyn StdError + Send + Sync>> {
+        self.errors.subscribe()
     }
 
     fn set_handler(&mut self, handler: Arc<dyn EventHandler>) {
@@ -211,7 +225,7 @@ impl GmqQueue for MqttQueue {
             if (*task_handle_mutex).is_some() {
                 return Ok(());
             }
-            *self.status.lock().unwrap() = Status::Connecting;
+            self.status.set(Status::Connecting);
             *task_handle_mutex = Some(create_event_loop(self));
         }
         Ok(())
@@ -222,9 +236,7 @@ impl GmqQueue for MqttQueue {
             None => return Ok(()),
             Some(handle) => handle.abort(),
         }
-        {
-            *self.status.lock().unwrap() = Status::Closing;
-        }
+        self.status.set(Status::Closing);
 
         self.conn.remove_packet_handler(self.opts.name.as_str());
         let raw_conn = self.conn.get_raw_connection();
@@ -234,9 +246,7 @@ impl GmqQueue for MqttQueue {
             result = raw_conn.unsubscribe(self.topic()).await;
         }
 
-        {
-            *self.status.lock().unwrap() = Status::Closed;
-        }
+        self.status.set(Status::Closed);
         if let Some(handler) = { (*self.handler.lock().unwrap()).clone() } {
             let queue = Arc::new(self.clone());
             task::spawn(async move {
@@ -276,7 +286,8 @@ impl GmqQueue for MqttQueue {
             .await?;
         let timeout = Duration::from_millis(self.opts.confirm_timeout_millis);
         let reason = match time::timeout(timeout, notice.wait_async()).await {
-            Err(_) | Ok(Err(_)) => return Err(Box::new(Error::ConfirmTimeout)),
+            Err(_) => return Err(Box::new(Error::ConfirmTimeout)),
+            Ok(Err(_)) => return Err(Box::new(Error::ConnectionLost)),
             Ok(Ok(PublishResult::Qos1(puback))) => puback.reason,
             Ok(Ok(_)) => return Ok(()),
         };
@@ -416,7 +427,8 @@ fn create_event_loop(queue: &MqttQueue) -> JoinHandle<()> {
                 Status::Closing | Status::Closed => break,
                 Status::Connecting => {
                     if this.conn_status() != ConnStatus::Connected {
-                        time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
+                        let mut conn_status = this.conn.status_watch();
+                        let _ = conn_status.wait_for(|s| *s == ConnStatus::Connected).await;
                         continue;
                     }
 
@@ -438,9 +450,7 @@ fn create_event_loop(queue: &MqttQueue) -> JoinHandle<()> {
                         }
                     }
 
-                    {
-                        *this.status.lock().unwrap() = Status::Connected;
-                    }
+                    this.status.set(Status::Connected);
                     if let Some(handler) = this.handler() {
                         let queue = this.clone();
                         task::spawn(async move {
@@ -449,19 +459,18 @@ fn create_event_loop(queue: &MqttQueue) -> JoinHandle<()> {
                     }
                 }
                 Status::Connected => {
-                    time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
-                    if this.conn_status() != ConnStatus::Connected {
-                        if let Some(handler) = this.handler() {
-                            let queue = this.clone();
-                            task::spawn(async move {
-                                handler.on_status(queue, Status::Connecting).await;
-                            });
-                        }
-                        *this.status.lock().unwrap() = Status::Connecting;
+                    let mut conn_status = this.conn.status_watch();
+                    let _ = conn_status.wait_for(|s| *s != ConnStatus::Connected).await;
+                    if let Some(handler) = this.handler() {
+                        let queue = this.clone();
+                        task::spawn(async move {
+                            handler.on_status(queue, Status::Connecting).await;
+                        });
                     }
+                    this.status.set(Status::Connecting);
                 }
                 Status::Disconnected => {
-                    *this.status.lock().unwrap() = Status::Connecting;
+                    this.status.set(Status::Connecting);
                 }
             }
         }

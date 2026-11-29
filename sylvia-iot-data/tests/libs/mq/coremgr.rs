@@ -114,11 +114,15 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     state.data_queue = Some(queue.clone());
 
     runtime.block_on(async {
-        for _ in 0..WAIT_COUNT {
-            if queue.status() == Status::Connected {
-                return;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        if matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                queue.status_watch().wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        ) {
+            return;
         }
         panic!("cannot connect to send queue");
     });
@@ -183,12 +187,20 @@ pub fn new_manual(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
         _ => return Err(format!("unsupport MQ engine {}", mq_engine)),
     };
-    for _ in 0..WAIT_COUNT {
-        if queue.status() == Status::Connected {
-            state.recv_queue = Some(queue);
-            return Ok(());
-        }
-        runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
+    let mut status = queue.status_watch();
+    let connected = runtime.block_on(async {
+        matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                status.wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    });
+    if connected {
+        state.recv_queue = Some(queue);
+        return Ok(());
     }
     state.recv_queue = Some(queue);
     Err("queue is not connected".to_string())
@@ -229,14 +241,18 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
         _ => return Err(format!("unsupport MQ engine {}", mq_engine)),
     };
     runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if queue.status() == Status::Connected {
-                if let Err(e) = queue.close().await {
-                    return Err(format!("close queue error: {}", e));
-                }
-                return Ok(());
+        if matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                queue.status_watch().wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        ) {
+            if let Err(e) = queue.close().await {
+                return Err(format!("close queue error: {}", e));
             }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+            return Ok(());
         }
         if let Err(e) = queue.close().await {
             return Err(format!("close queue error: {}", e));
@@ -270,12 +286,20 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
         }
         _ => return Err(format!("unsupport MQ engine {}", mq_engine)),
     };
-    for _ in 0..WAIT_COUNT {
-        if queue.status() == Status::Connected {
-            state.recv_queue = Some(queue);
-            return Ok(());
-        }
-        runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
+    let mut status = queue.status_watch();
+    let connected = runtime.block_on(async {
+        matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                status.wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    });
+    if connected {
+        state.recv_queue = Some(queue);
+        return Ok(());
     }
     state.recv_queue = Some(queue);
 
@@ -517,12 +541,20 @@ fn create_default_queue(state: &mut TestState) -> Result<(), String> {
         }
         _ => return Err(format!("unsupport MQ engine {}", mq_engine)),
     };
-    for _ in 0..WAIT_COUNT {
-        if queue.status() == Status::Connected {
-            state.recv_queue = Some(queue);
-            return Ok(());
-        }
-        runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
+    let mut status = queue.status_watch();
+    let connected = runtime.block_on(async {
+        matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                status.wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    });
+    if connected {
+        state.recv_queue = Some(queue);
+        return Ok(());
     }
     state.recv_queue = Some(queue);
     Err("queue is not connected".to_string())

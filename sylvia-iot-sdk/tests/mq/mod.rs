@@ -102,12 +102,14 @@ fn new_connection(runtime: &Runtime, mq_engine: &str) -> Result<Connection, Stri
             if let Err(e) = conn.connect() {
                 return Err(format!("connect() error: {}", e));
             }
-            for _ in 0..WAIT_COUNT {
-                if conn.status() == Status::Connected {
-                    break;
-                }
-                runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
-            }
+            let mut status = conn.status_watch();
+            let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+            let _ = runtime.block_on(async {
+                matches!(
+                    time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await,
+                    Ok(Ok(_))
+                )
+            });
             Ok(Connection::Amqp(conn, Arc::new(Mutex::new(0))))
         }
         MqEngine::EMQX => {
@@ -116,12 +118,14 @@ fn new_connection(runtime: &Runtime, mq_engine: &str) -> Result<Connection, Stri
             if let Err(e) = conn.connect() {
                 return Err(format!("connect() error: {}", e));
             }
-            for _ in 0..WAIT_COUNT {
-                if conn.status() == Status::Connected {
-                    break;
-                }
-                runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
-            }
+            let mut status = conn.status_watch();
+            let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+            let _ = runtime.block_on(async {
+                matches!(
+                    time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await,
+                    Ok(Ok(_))
+                )
+            });
             Ok(Connection::Mqtt(conn, Arc::new(Mutex::new(0))))
         }
         _ => Err(format!("unsupport mq_engine {}", mq_engine)),

@@ -11,7 +11,7 @@ use tokio::{net::TcpListener, time};
 use super::{STATE, TestState};
 use crate::tls;
 use general_mq::{
-    AmqpConnection, AmqpConnectionOptions,
+    AmqpConnection, AmqpConnectionOptions, Error as GmqError,
     connection::{EventHandler, GmqConnection, Status},
 };
 
@@ -392,15 +392,88 @@ pub fn connect_tls(context: &mut SpecContext<TestState>) -> Result<(), String> {
         if let Err(e) = conn.connect() {
             return Err(format!("GmqConnection::connect() error: {}", e));
         }
-        let result = match connected {
-            false => state.runtime.block_on(wait_not_connected(conn)),
-            true => state.runtime.block_on(wait_connected(conn)),
-        };
-        if let Err(e) = result {
-            return Err(format!("case {} ({}): {}", i, uri, e));
+        // Errors such as the certificate verification return immediately.
+        let result = state
+            .runtime
+            .block_on(conn.connect_async(Duration::from_secs(3)));
+        match (result, connected) {
+            (Ok(()), false) => return Err(format!("case {} ({}): should not connect", i, uri)),
+            (Err(e), true) => return Err(format!("case {} ({}): connect error: {}", i, uri, e)),
+            (Err(e), false) => {
+                if let Some(GmqError::ConnectTimeout) = e.downcast_ref::<GmqError>() {
+                    return Err(format!("case {} ({}): should not time out", i, uri));
+                }
+            }
+            (Ok(()), true) => (),
         }
     }
     Ok(())
+}
+
+/// Test `connect_async()`.
+pub fn connect_async(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let mut conn = match AmqpConnection::new(AmqpConnectionOptions::default()) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+
+    state.runtime.block_on(async {
+        let conn: &mut dyn GmqConnection = &mut conn;
+        if let Err(e) = conn.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("connect_async() error: {}", e));
+        }
+        expect(conn.status()).to_equal(Status::Connected)?;
+        // Return immediately for the connected connection.
+        if let Err(e) = conn.connect_async(Duration::ZERO).await {
+            return Err(format!("connect_async() again error: {}", e));
+        }
+        Ok(())
+    })
+}
+
+/// Test `connect_async()` with the first error and the timeout.
+pub fn connect_async_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let opts = AmqpConnectionOptions::new("amqp://localhost:1");
+    let mut refused = match AmqpConnection::new(opts) {
+        Err(e) => return Err(format!("AmqpConnection::new() refused error: {}", e)),
+        Ok(conn) => conn,
+    };
+    let mut timeout = match AmqpConnection::new(AmqpConnectionOptions::default()) {
+        Err(e) => return Err(format!("AmqpConnection::new() timeout error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(refused.clone()), Box::new(timeout.clone())];
+
+    state.runtime.block_on(async {
+        // The refused connection returns the first error instead of the timeout.
+        let start = Instant::now();
+        match refused.connect_async(Duration::from_secs(10)).await {
+            Ok(()) => return Err("connect to a refused port should error".to_string()),
+            Err(e) => {
+                if let Some(GmqError::ConnectTimeout) = e.downcast_ref::<GmqError>() {
+                    return Err("connect to a refused port should not time out".to_string());
+                }
+            }
+        }
+        if start.elapsed() >= Duration::from_secs(5) {
+            return Err(format!("the first error after {:?}", start.elapsed()));
+        }
+
+        match timeout.connect_async(Duration::ZERO).await {
+            Ok(()) => Err("connect_async() should time out".to_string()),
+            Err(e) => match e.downcast_ref::<GmqError>() {
+                Some(GmqError::ConnectTimeout) => Ok(()),
+                _ => Err(format!("connect_async() should time out, not {}", e)),
+            },
+        }
+    })
 }
 
 /// Test remove handlers.
@@ -524,24 +597,10 @@ pub fn close_after_close(context: &mut SpecContext<TestState>) -> Result<(), Str
 }
 
 async fn wait_connected(conn: &dyn GmqConnection) -> Result<(), String> {
-    let mut retry = RETRY_10MS;
-    while retry > 0 {
-        time::sleep(Duration::from_millis(10)).await;
-        if conn.status() == Status::Connected {
-            return Ok(());
-        }
-        retry = retry - 1;
+    let mut status = conn.status_watch();
+    let timeout = Duration::from_millis(10 * RETRY_10MS as u64);
+    match time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await {
+        Ok(Ok(_)) => Ok(()),
+        _ => Err("not connected".to_string()),
     }
-    Err("not connected".to_string())
-}
-
-/// To check the connection is not connected for 2 seconds.
-async fn wait_not_connected(conn: &dyn GmqConnection) -> Result<(), String> {
-    for _ in 0..200 {
-        time::sleep(Duration::from_millis(10)).await;
-        if conn.status() == Status::Connected {
-            return Err("unexpected connected".to_string());
-        }
-    }
-    Ok(())
 }

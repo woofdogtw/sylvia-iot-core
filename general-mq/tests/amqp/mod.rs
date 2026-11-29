@@ -31,6 +31,11 @@ pub fn suite() -> Suite<TestState> {
             context.it("connect() with reconnect", connection::connect_reconnect);
             context.it("connect() with IPv6", connection::connect_ipv6);
             context.it("connect() with TLS", connection::connect_tls);
+            context.it("connect_async()", connection::connect_async);
+            context.it(
+                "connect_async() with errors and timeout",
+                connection::connect_async_error,
+            );
 
             context.it("remove_handler()", connection::remove_handler);
 
@@ -59,6 +64,11 @@ pub fn suite() -> Suite<TestState> {
             context.it("send_msg() with error conditions", queue::send_error);
 
             context.it("connect() with declare errors", queue::declare_error);
+            context.it("connect_async()", queue::connect_async);
+            context.it(
+                "status_watch() for closing by the broker",
+                queue::status_watch,
+            );
 
             context.after_each(clear_state);
         });
@@ -79,6 +89,7 @@ pub fn suite() -> Suite<TestState> {
             context.it("close() after close()", queue::mq_close_after_close);
 
             context.it("send_msg() with error conditions", queue::mq_send_error);
+            context.it("connect_async()", queue::mq_connect_async);
 
             context.after_each(clear_state);
         });
