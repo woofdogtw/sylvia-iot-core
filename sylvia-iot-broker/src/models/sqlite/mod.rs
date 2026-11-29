@@ -15,6 +15,7 @@ pub mod dldata_buffer;
 pub mod network;
 pub mod network_route;
 pub mod unit;
+pub mod unit_invite;
 
 /// SQL statement builder that binds values as parameters.
 struct Sql {

@@ -2,6 +2,7 @@ use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
 use futures::TryStreamExt;
+use jiff::Timestamp;
 use mongodb::{
     Cursor as MongoDbCursor, Database,
     action::Find,
@@ -182,6 +183,46 @@ impl UnitModel for Model {
                 .await?;
         }
         return Ok(());
+    }
+
+    async fn add_member(
+        &self,
+        unit_id: &str,
+        user_id: &str,
+        modified_at: Timestamp,
+    ) -> Result<bool, Box<dyn StdError>> {
+        let filter = doc! {"unitId": unit_id, "memberIds": {"$ne": user_id}};
+        let updates = doc! {
+            "$push": {"memberIds": user_id},
+            "$set": {"modifiedAt": to_bson_time(&modified_at)},
+        };
+        let result = self
+            .conn
+            .collection::<Schema>(COL_NAME)
+            .update_one(filter, updates)
+            .await?;
+        Ok(result.modified_count > 0)
+    }
+
+    async fn del_member(
+        &self,
+        unit_id: Option<&str>,
+        user_id: &str,
+        modified_at: Timestamp,
+    ) -> Result<(), Box<dyn StdError>> {
+        let mut filter = doc! {"memberIds": user_id, "ownerId": {"$ne": user_id}};
+        if let Some(unit_id) = unit_id {
+            filter.insert("unitId", unit_id);
+        }
+        let updates = doc! {
+            "$pull": {"memberIds": user_id},
+            "$set": {"modifiedAt": to_bson_time(&modified_at)},
+        };
+        self.conn
+            .collection::<Schema>(COL_NAME)
+            .update_many(filter, updates)
+            .await?;
+        Ok(())
     }
 }
 

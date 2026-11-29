@@ -850,7 +850,7 @@ pub async fn delete_network(
     let network = match check_network(FN_NAME, network_id, user_id, true, roles, &state).await {
         Err(e) => return Err(e), // XXX: not use "?" to solve E0282 error.
         Ok(network) => match network {
-            None => return Ok(StatusCode::NO_CONTENT),
+            None => return Err(ErrResp::ErrNotFound(None)),
             Some(network) => network,
         },
     };

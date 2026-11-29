@@ -16,8 +16,9 @@ use super::{
         network::Model as NetworkModel,
         network_route::Model as NetworkRouteModel,
         unit::Model as UnitModel,
+        unit_invite::Model as UnitInviteModel,
     },
-    unit,
+    unit, unit_invite,
 };
 
 /// Pure SQLite model.
@@ -31,6 +32,7 @@ pub struct Model {
     device_route: Arc<DeviceRouteModel>,
     network_route: Arc<NetworkRouteModel>,
     dldata_buffer: Arc<DlDataBufferModel>,
+    unit_invite: Arc<UnitInviteModel>,
 }
 
 impl Model {
@@ -46,6 +48,7 @@ impl Model {
             device_route: Arc::new(DeviceRouteModel::new(conn.clone()).await?),
             network_route: Arc::new(NetworkRouteModel::new(conn.clone()).await?),
             dldata_buffer: Arc::new(DlDataBufferModel::new(conn.clone()).await?),
+            unit_invite: Arc::new(UnitInviteModel::new(conn.clone()).await?),
         })
     }
 
@@ -87,5 +90,9 @@ impl super::Model for Model {
 
     fn dldata_buffer(&self) -> &dyn dldata_buffer::DlDataBufferModel {
         self.dldata_buffer.as_ref()
+    }
+
+    fn unit_invite(&self) -> &dyn unit_invite::UnitInviteModel {
+        self.unit_invite.as_ref()
     }
 }

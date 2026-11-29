@@ -591,3 +591,23 @@ pub fn list_cursor(context: &mut SpecContext<TestState>) -> Result<(), String> {
 
     common_test::list_cursor(runtime, model)
 }
+
+/// Test `add_member()`.
+pub fn add_member(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.sqlite.as_ref().unwrap().unit();
+
+    common_test::add_member(runtime, model)
+}
+
+/// Test `del_member()`.
+pub fn del_member(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.sqlite.as_ref().unwrap().unit();
+
+    common_test::del_member(runtime, model)
+}

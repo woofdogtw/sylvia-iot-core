@@ -32,6 +32,23 @@ struct UnitIdPath {
 }
 
 #[derive(Deserialize)]
+struct InviteIdPath {
+    unit_id: String,
+    invite_id: String,
+}
+
+#[derive(Deserialize)]
+struct MemberIdPath {
+    unit_id: String,
+    user_id: String,
+}
+
+#[derive(Deserialize)]
+struct UserIdPath {
+    user_id: String,
+}
+
+#[derive(Deserialize)]
 struct Application {
     code: String,
     #[serde(rename = "hostUri")]
@@ -59,12 +76,27 @@ pub fn new_service(scope_path: &str, state: &AppState) -> Router {
                 "/{unit_id}",
                 routing::get(get_unit).patch(patch_unit).delete(delete_unit),
             )
+            .route("/join", routing::post(post_unit_join))
+            .route(
+                "/member/{user_id}",
+                routing::delete(delete_unit_member_user),
+            )
+            .route("/{unit_id}/invite", routing::post(post_unit_invite))
+            .route("/{unit_id}/invite/list", routing::get(get_unit_invite_list))
+            .route(
+                "/{unit_id}/invite/{invite_id}",
+                routing::delete(delete_unit_invite),
+            )
+            .route(
+                "/{unit_id}/member/{user_id}",
+                routing::delete(delete_unit_member),
+            )
             .with_state(state.clone()),
     )
 }
 
 /// Deletes all units owned by the user, including their resources in the broker and the message
-/// brokers.
+/// brokers, and removes the user from members of other units.
 pub(super) async fn delete_user_units(
     fn_name: &str,
     state: &AppState,
@@ -119,6 +151,27 @@ pub(super) async fn delete_user_units(
     };
     if resp.status() != StatusCode::NO_CONTENT {
         let e = format!("delete user units error: {}", resp.status());
+        error!("[{}] {}", fn_name, e);
+        return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
+    }
+
+    // Remove the user from members of other units.
+    let uri = format!("{}/api/v1/unit/member/{}", state.broker_base, user_id);
+    let resp = match client
+        .request(Method::DELETE, uri)
+        .header(reqwest::header::AUTHORIZATION, token)
+        .send()
+        .await
+    {
+        Err(e) => {
+            let e = format!("execute request error: {}", e);
+            error!("[{}] {}", fn_name, e);
+            return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
+        }
+        Ok(resp) => resp,
+    };
+    if resp.status() != StatusCode::NO_CONTENT {
+        let e = format!("delete user memberships error: {}", resp.status());
         error!("[{}] {}", fn_name, e);
         return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
     }
@@ -310,6 +363,89 @@ async fn delete_unit(
             return e;
         }
     }
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `POST /{base}/api/v1/unit/join`
+async fn post_unit_join(state: State<AppState>, req: Request) -> impl IntoResponse {
+    const FN_NAME: &'static str = "post_unit_join";
+    let api_path = format!("{}/api/v1/unit/join", state.broker_base);
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `DELETE /{base}/api/v1/unit/member/{userId}`
+async fn delete_unit_member_user(
+    state: State<AppState>,
+    Path(param): Path<UserIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "delete_unit_member_user";
+    let api_path = format!("{}/api/v1/unit/member/{}", state.broker_base, param.user_id);
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `POST /{base}/api/v1/unit/{unitId}/invite`
+async fn post_unit_invite(
+    state: State<AppState>,
+    Path(param): Path<UnitIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "post_unit_invite";
+    let api_path = format!("{}/api/v1/unit/{}/invite", state.broker_base, param.unit_id);
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `GET /{base}/api/v1/unit/{unitId}/invite/list`
+async fn get_unit_invite_list(
+    state: State<AppState>,
+    Path(param): Path<UnitIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "get_unit_invite_list";
+    let api_path = format!(
+        "{}/api/v1/unit/{}/invite/list",
+        state.broker_base, param.unit_id
+    );
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `DELETE /{base}/api/v1/unit/{unitId}/invite/{inviteId}`
+async fn delete_unit_invite(
+    state: State<AppState>,
+    Path(param): Path<InviteIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "delete_unit_invite";
+    let api_path = format!(
+        "{}/api/v1/unit/{}/invite/{}",
+        state.broker_base, param.unit_id, param.invite_id
+    );
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `DELETE /{base}/api/v1/unit/{unitId}/member/{userId}`
+async fn delete_unit_member(
+    state: State<AppState>,
+    Path(param): Path<MemberIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "delete_unit_member";
+    let api_path = format!(
+        "{}/api/v1/unit/{}/member/{}",
+        state.broker_base, param.unit_id, param.user_id
+    );
+    let client = state.client.clone();
 
     api_bridge(FN_NAME, &client, req, api_path.as_str()).await
 }

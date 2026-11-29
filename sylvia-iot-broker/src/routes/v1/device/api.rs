@@ -1401,7 +1401,7 @@ pub async fn delete_device(
     let device = match check_device(FN_NAME, device_id, user_id, true, roles, &state).await {
         Err(e) => return Err(e), // XXX: not use "?" to solve E0282 error.
         Ok(device) => match device {
-            None => return Ok(StatusCode::NO_CONTENT),
+            None => return Err(ErrResp::ErrNotFound(None)),
             Some(device) => device,
         },
     };

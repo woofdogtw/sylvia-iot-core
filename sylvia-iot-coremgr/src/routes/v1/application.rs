@@ -167,9 +167,8 @@ async fn post_application(
     match check_unit_owner(FN_NAME, &state, &token, Some(&unit)).await {
         Err(e) => return e,
         Ok(false) => {
-            // TODO: member management
-            let e = "the user is not the unit owner".to_string();
-            return ErrResp::ErrParam(Some(e)).into_response();
+            let (code, msg) = ErrReq::NOT_UNIT_OWNER;
+            return ErrResp::Custom(code, msg, None).into_response();
         }
         Ok(true) => (),
     }
@@ -583,9 +582,8 @@ async fn patch_application(
     match check_unit_owner(FN_NAME, &state, &token, Some(&unit)).await {
         Err(e) => return e,
         Ok(false) => {
-            // TODO: member management
-            let e = "the user is not the unit owner".to_string();
-            return ErrResp::ErrParam(Some(e)).into_response();
+            let (code, msg) = ErrReq::NOT_UNIT_OWNER;
+            return ErrResp::Custom(code, msg, None).into_response();
         }
         Ok(true) => (),
     }

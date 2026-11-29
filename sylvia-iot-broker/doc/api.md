@@ -16,6 +16,12 @@ API - Broker
     - [`PATCH /broker/api/v1/unit/{unitId}` Update unit information](#patch_unit)
     - [`DELETE /broker/api/v1/unit/{unitId}` Delete unit](#delete_unit)
     - [`DELETE /broker/api/v1/unit/user/{userId}` Delete user units](#delete_unit_user)
+    - [`POST /broker/api/v1/unit/{unitId}/invite` Create invitation](#post_unit_invite)
+    - [`GET /broker/api/v1/unit/{unitId}/invite/list` Invitation list](#get_unit_invite_list)
+    - [`DELETE /broker/api/v1/unit/{unitId}/invite/{inviteId}` Delete invitation](#delete_unit_invite)
+    - [`POST /broker/api/v1/unit/join` Join unit](#post_unit_join)
+    - [`DELETE /broker/api/v1/unit/{unitId}/member/{userId}` Remove member](#delete_unit_member)
+    - [`DELETE /broker/api/v1/unit/member/{userId}` Remove user from all units](#delete_unit_member_user)
 - [Application APIs](#application)
     - [`POST /broker/api/v1/application` Create application](#post_application)
     - [`GET /broker/api/v1/application/count` Application count](#get_application_count)
@@ -103,9 +109,10 @@ All error responses have the following parameters in JSON format string:
     ```
 
 All APIs except [Create unit](#post_unit) can be used by unit owners.
-- Only `GET` APIs are available for unit members.
+- Only `GET` APIs are available for unit members. Other APIs respond **400** `err_broker_not_unit_owner` to members who are not the owner. Members can also [leave units](#delete_unit_member).
 - System administrators and managers (role with **admin** and **manager**) can manage all unit resources.
 - Unit owners and members can only manage their unit resources.
+- For users who are not members, resources of the unit are the same as nonexistent resources: APIs with IDs in the path respond **404**, and APIs with IDs in the body respond the `*_not_exist` error codes.
 
 ## <a name="errcode"></a>Common error codes
 
@@ -176,8 +183,16 @@ Get service name and version information.
 
 # <a name="unit"></a>Unit APIs
 
-The following API can be only used by system administrators or managers:
+The following APIs can be only used by system administrators or managers:
 - `DELETE /broker/api/v1/unit/user/{userId}`
+- `DELETE /broker/api/v1/unit/member/{userId}`
+
+Users join units with invitation codes:
+
+1. The unit owner creates an invitation and gives the code to the user by other ways, such as email.
+2. The user calls [Join unit](#post_unit_join) with the code.
+
+Invitation codes do not reveal whether accounts exist, and joining means the user accepts. Clients that send links should put the code in the URL fragment (such as `https://gui.example.com/join#code=...`) and call the API after the user confirms, because automatic `GET` requests (such as mail scanners) may open links.
 
 ## <a name="post_unit"></a>Create unit
 
@@ -438,6 +453,160 @@ Delete all units and their resources of the specified owner.
 - **204 No Content**
 - **400, 401, 403, 500, 503**: See [Notes](#notes).
 - **404 Not Found**: The specified user does not exist.
+
+## <a name="post_unit_invite"></a>Create invitation
+
+Create an invitation code of the unit. Only the owner, administrators and managers can create invitations.
+
+    POST /broker/api/v1/unit/{unitId}/invite
+
+- *string* `unitId`: The specified unit ID.
+
+#### Additional HTTP Headers
+
+    Content-Type: application/json
+
+#### Parameters
+
+- *object* `data`: (**optional**)
+    - *number* `expiresIn`: (**optional**) Seconds until the invitation expires. The range is 1~2592000 (30 days). The default is 604800 (7 days).
+    - *number* `maxUses`: (**optional**) The number of users who can join with this invitation. The range is 1~1000. The default is 1.
+
+- **Note**: One unit can have at most 100 invitations that are not expired and not used up.
+
+- **Example**
+
+    ```json
+    {
+        "data": {
+            "expiresIn": 86400,
+            "maxUses": 1
+        }
+    }
+    ```
+
+#### Response
+
+- **200 OK**: The invitation. Parameters are:
+
+    - *object* `data`:
+        - *string* `inviteId`: The ID of the invitation.
+        - *string* `code`: The invitation code. This is the only response that contains the code. The server only keeps the hash.
+        - *string* `expiredAt`: Expiration time in RFC 3339 format.
+
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
+- **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified unit does not exist.
+
+## <a name="get_unit_invite_list"></a>Invitation list
+
+Get invitations of the unit in the creation order. Only the owner, administrators and managers can get invitations.
+
+    GET /broker/api/v1/unit/{unitId}/invite/list
+
+- *string* `unitId`: The specified unit ID.
+
+#### Response
+
+- **200 OK**: An array that contains all invitations. Parameters are:
+
+    - *object[]* `data`:
+        - *string* `inviteId`: The ID of the invitation.
+        - *string* `createdAt`: Creation time in RFC 3339 format.
+        - *string* `expiredAt`: Expiration time in RFC 3339 format.
+        - *string* `createdBy`: The user ID who created the invitation.
+        - *number* `maxUses`: The number of users who can join with this invitation.
+        - *number* `remainingUses`: The remaining number.
+
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
+- **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified unit does not exist.
+
+## <a name="delete_unit_invite"></a>Delete invitation
+
+Revoke an invitation. Only the owner, administrators and managers can delete invitations.
+
+    DELETE /broker/api/v1/unit/{unitId}/invite/{inviteId}
+
+- *string* `unitId`: The specified unit ID.
+- *string* `inviteId`: The specified invitation ID.
+
+#### Response
+
+- **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
+- **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified unit or invitation does not exist.
+
+## <a name="post_unit_join"></a>Join unit
+
+Join the unit of the invitation code as a member. Joining a unit that the user is already a member of does not use the invitation.
+
+    POST /broker/api/v1/unit/join
+
+#### Additional HTTP Headers
+
+    Content-Type: application/json
+
+#### Parameters
+
+- *object* `data`:
+    - *string* `code`: The invitation code.
+
+- **Example**
+
+    ```json
+    {
+        "data": {
+            "code": "9Wk2qd..."
+        }
+    }
+    ```
+
+#### Response
+
+- **200 OK**: The unit. Parameters are:
+
+    - *object* `data`:
+        - *string* `unitId`: The ID of the joined unit.
+
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_invite_invalid`: The invitation code is wrong, expired or used up, or the unit has been deleted.
+- **401, 403, 500, 503**: See [Notes](#notes).
+
+## <a name="delete_unit_member"></a>Remove member
+
+Remove a member from the unit. The owner, administrators and managers can remove members, and members can remove themselves to leave the unit. The owner cannot be removed.
+
+    DELETE /broker/api/v1/unit/{unitId}/member/{userId}
+
+- *string* `unitId`: The specified unit ID.
+- *string* `userId`: The specified member user ID.
+
+#### Response
+
+- **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit, and removes another member.
+    - `err_param`: The specified user is the owner.
+- **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified unit does not exist or the user is not a member.
+
+## <a name="delete_unit_member_user"></a>Remove user from all units
+
+Remove the specified user from members of all units. Units owned by the user are not changed. Use [Delete user units](#delete_unit_user) to delete them.
+
+    DELETE /broker/api/v1/unit/member/{userId}
+
+- *string* `userId`: The specified user ID.
+
+#### Response
+
+- **204 No Content**
+- **401, 403, 500, 503**: See [Notes](#notes).
 
 # <a name="application"></a>Application APIs
 
@@ -711,7 +880,10 @@ Delete an application and its own resources.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.
 
 # <a name="network"></a>Network APIs
 
@@ -985,7 +1157,10 @@ Delete a network and its own resources.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.
 
 # <a name="device"></a>Device APIs
 
@@ -1476,7 +1651,10 @@ Delete a device and its own resources.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.
 
 # <a name="device_route"></a>Device route APIs
 
@@ -1845,7 +2023,10 @@ Delete a device route.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.
 
 # <a name="network_route"></a>Network route APIs
 
@@ -2017,7 +2198,10 @@ Delete a network route.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.
 
 # <a name="dldata_buffer"></a>Downlink data buffer APIs
 
@@ -2149,4 +2333,7 @@ Delete a downlink data buffer.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.

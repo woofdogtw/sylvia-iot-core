@@ -33,6 +33,7 @@ use dldata_buffer::api as dldatabufferapi;
 use network::api as networkapi;
 use network_route::api as networkrouteapi;
 use unit::api as unitapi;
+use unit::member as unitmember;
 
 pub const STATE: &'static str = "routes/v1";
 const TOKEN_MANAGER: &'static str = "TOKEN_MANAGER";
@@ -675,6 +676,28 @@ pub fn suite(db_engine: &'static str, cache_engine: &'static str) -> Suite<TestS
             context.it(
                 "DELETE /unit/user/{userId} with invalid permission",
                 unitapi::delete_user_invalid_perm,
+            );
+            context.it("POST /unit/{unitId}/invite", unitmember::post_invite);
+            context.it(
+                "GET /unit/{unitId}/invite/list",
+                unitmember::get_invite_list,
+            );
+            context.it(
+                "DELETE /unit/{unitId}/invite/{inviteId}",
+                unitmember::delete_invite,
+            );
+            context.it("POST /unit/join", unitmember::post_join);
+            context.it(
+                "DELETE /unit/{unitId}/member/{userId}",
+                unitmember::delete_member,
+            );
+            context.it(
+                "DELETE /unit/member/{userId}",
+                unitmember::delete_member_user,
+            );
+            context.it(
+                "unit invitation and member APIs with invalid token",
+                unitmember::invalid_token,
             );
 
             context.after_each(after_each_fn);

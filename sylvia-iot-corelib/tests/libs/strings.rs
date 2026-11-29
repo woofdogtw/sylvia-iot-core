@@ -135,6 +135,12 @@ pub fn randomstring(_context: &mut SpecContext<TestState>) -> Result<(), String>
     expect(strings::randomstring(10)).to_not_equal(strings::randomstring(10))
 }
 
+/// Test [`strings::sha256_hex`].
+pub fn sha256_hex(_context: &mut SpecContext<TestState>) -> Result<(), String> {
+    expect(strings::sha256_hex("abc"))
+        .to_equal("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_string())
+}
+
 /// Test [`strings::time_str`].
 pub fn time_str(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     let time = Timestamp::from_millisecond(1629469195228).unwrap();

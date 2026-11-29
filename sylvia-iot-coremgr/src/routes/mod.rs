@@ -103,6 +103,7 @@ impl ErrReq {
     pub const APPLICATION_EXIST: (u16, &'static str) = (400, "err_broker_application_exist");
     pub const DEVICE_NOT_EXIST: (u16, &'static str) = (400, "err_broker_device_not_exist");
     pub const NETWORK_EXIST: (u16, &'static str) = (400, "err_broker_network_exist");
+    pub const NOT_UNIT_OWNER: (u16, &'static str) = (400, "err_broker_not_unit_owner");
     pub const UNIT_NOT_EXIST: (u16, &'static str) = (400, "err_broker_unit_not_exist");
 }
 

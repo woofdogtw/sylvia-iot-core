@@ -58,6 +58,43 @@ pub struct PatchUnitData {
     pub info: Option<Map<String, Value>>,
 }
 
+#[derive(Deserialize)]
+pub struct InviteIdPath {
+    pub unit_id: String,
+    pub invite_id: String,
+}
+
+#[derive(Deserialize)]
+pub struct MemberIdPath {
+    pub unit_id: String,
+    pub user_id: String,
+}
+
+#[derive(Default, Deserialize)]
+pub struct PostUnitInviteBody {
+    #[serde(default)]
+    pub data: PostUnitInviteData,
+}
+
+#[derive(Default, Deserialize)]
+pub struct PostUnitInviteData {
+    /// Seconds until the invitation expires.
+    #[serde(rename = "expiresIn")]
+    pub expires_in: Option<u64>,
+    #[serde(rename = "maxUses")]
+    pub max_uses: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub struct PostUnitJoinBody {
+    pub data: PostUnitJoinData,
+}
+
+#[derive(Deserialize)]
+pub struct PostUnitJoinData {
+    pub code: String,
+}
+
 #[derive(Clone, Deserialize, PartialEq)]
 pub enum ListFormat {
     #[serde(rename = "array")]

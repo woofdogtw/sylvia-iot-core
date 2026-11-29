@@ -1409,7 +1409,7 @@ pub fn post_not_owner(context: &mut SpecContext<TestState>) -> Result<(), String
 
     let server = new_test_server(routes_state)?;
     // Use a host without message brokers. Creating resources before checking the owner responds
-    // `err_intmsg` instead of `err_param`.
+    // `err_intmsg` instead of `err_broker_not_unit_owner`.
     let mut param = PostNetwork {
         data: PostNetworkData {
             code: NET_CODE.to_string(),
@@ -1428,7 +1428,7 @@ pub fn post_not_owner(context: &mut SpecContext<TestState>) -> Result<(), String
             HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
         )
         .json(&param);
-    test_invalid_param(runtime, req, "err_param")?;
+    test_invalid_param(runtime, req, "err_broker_not_unit_owner")?;
 
     param.data.host_uri = format!("amqp://{}", host);
     let req = server
@@ -1491,7 +1491,7 @@ pub fn patch_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Strin
             HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
         )
         .json(&body);
-    test_invalid_param(runtime, req, "err_param")?;
+    test_invalid_param(runtime, req, "err_broker_not_unit_owner")?;
 
     let req = server
         .patch(uri.as_str())
@@ -1570,14 +1570,15 @@ pub fn delete_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Stri
     let uri = format!("/coremgr/api/v1/network/{}", info.network_id);
     let host_uri = param.data.host_uri.as_str();
 
-    // The broker does nothing for non-owners, and the resources must be kept.
+    // The broker rejects members who are not the owner, and the resources must be kept.
     let server = new_test_server(routes_state)?;
     let req = server.delete(uri.as_str()).add_header(
         header::AUTHORIZATION,
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     runtime.block_on(async {
         check_queue(host_uri, info.password.as_str(), UNIT_CODE, NET_CODE).await
     })?;

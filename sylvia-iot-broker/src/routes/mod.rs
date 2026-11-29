@@ -98,10 +98,12 @@ impl ErrReq {
     pub const APPLICATION_NOT_EXIST: (u16, &'static str) =
         (400, "err_broker_application_not_exist");
     pub const DEVICE_NOT_EXIST: (u16, &'static str) = (400, "err_broker_device_not_exist");
+    pub const INVITE_INVALID: (u16, &'static str) = (400, "err_broker_invite_invalid");
     pub const MEMBER_NOT_EXIST: (u16, &'static str) = (400, "err_broker_member_not_exist");
     pub const NETWORK_ADDR_EXIST: (u16, &'static str) = (400, "err_broker_network_addr_exist");
     pub const NETWORK_EXIST: (u16, &'static str) = (400, "err_broker_network_exist");
     pub const NETWORK_NOT_EXIST: (u16, &'static str) = (400, "err_broker_network_not_exist");
+    pub const NOT_UNIT_OWNER: (u16, &'static str) = (400, "err_broker_not_unit_owner");
     pub const OWNER_NOT_EXIST: (u16, &'static str) = (400, "err_broker_owner_not_exist");
     pub const ROUTE_EXIST: (u16, &'static str) = (400, "err_broker_route_exist");
     pub const UNIT_EXIST: (u16, &'static str) = (400, "err_broker_unit_exist");

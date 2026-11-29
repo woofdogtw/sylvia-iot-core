@@ -792,7 +792,7 @@ pub async fn delete_application(
         match check_application(FN_NAME, application_id, user_id, true, roles, &state).await {
             Err(e) => return Err(e), // XXX: not use "?" to solve E0282 error.
             Ok(application) => match application {
-                None => return Ok(StatusCode::NO_CONTENT),
+                None => return Err(ErrResp::ErrNotFound(None)),
                 Some(application) => application,
             },
         };

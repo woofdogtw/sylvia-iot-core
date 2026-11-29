@@ -15,6 +15,7 @@ mod dldata_buffer;
 mod network;
 mod network_route;
 mod unit;
+mod unit_invite;
 
 pub const STATE: &'static str = "models/sqlite";
 
@@ -219,8 +220,19 @@ pub fn suite() -> Suite<TestState> {
                 context.it("list() sort", unit::list_sort);
                 context.it("list() offset limit", unit::list_offset_limit);
                 context.it("list() cursor", unit::list_cursor);
+                context.it("add_member()", unit::add_member);
+                context.it("del_member()", unit::del_member);
 
                 context.after_each(unit::after_each_fn);
+            });
+
+            context.describe("unit_invite", |context| {
+                context.it("add() and get()", unit_invite::add_get);
+                context.it("list()", unit_invite::list);
+                context.it("del()", unit_invite::del);
+                context.it("use_once()", unit_invite::use_once);
+
+                context.after_each(unit_invite::after_each_fn);
             });
 
             context

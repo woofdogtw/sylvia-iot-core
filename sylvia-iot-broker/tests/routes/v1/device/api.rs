@@ -3317,13 +3317,22 @@ pub fn patch_wrong_id(context: &mut SpecContext<TestState>) -> Result<(), String
     )?;
     add_device_model(runtime, routes_state, "owner", "public", "owner", true, "")?;
 
-    test_patch_wrong_id(runtime, routes_state, TOKEN_MANAGER, "manager1")?;
-    test_patch_wrong_id(runtime, routes_state, TOKEN_OWNER, "manager-public")?;
-    test_patch_wrong_id(runtime, routes_state, TOKEN_OWNER, "manager")?;
-    test_patch_wrong_id(runtime, routes_state, TOKEN_MEMBER, "manager-public")?;
-    test_patch_wrong_id(runtime, routes_state, TOKEN_MEMBER, "manager")?;
-    test_patch_wrong_id(runtime, routes_state, TOKEN_MEMBER, "owner-public")?;
-    test_patch_wrong_id(runtime, routes_state, TOKEN_MEMBER, "owner")
+    const NOT_FOUND: (StatusCode, &'static str) = (StatusCode::NOT_FOUND, err::E_NOT_FOUND);
+    const NOT_OWNER: (StatusCode, &'static str) =
+        (StatusCode::BAD_REQUEST, "err_broker_not_unit_owner");
+    let dataset = [
+        (TOKEN_MANAGER, "manager1", NOT_FOUND),
+        (TOKEN_OWNER, "manager-public", NOT_FOUND),
+        (TOKEN_OWNER, "manager", NOT_FOUND),
+        (TOKEN_MEMBER, "manager-public", NOT_OWNER),
+        (TOKEN_MEMBER, "manager", NOT_OWNER),
+        (TOKEN_MEMBER, "owner-public", NOT_FOUND),
+        (TOKEN_MEMBER, "owner", NOT_FOUND),
+    ];
+    for (token, device_id, expect_resp) in dataset {
+        test_patch_wrong_id(runtime, routes_state, token, device_id, expect_resp)?;
+    }
+    Ok(())
 }
 
 pub fn patch_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -3503,7 +3512,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_device_model(runtime, &routes_state, "manager", true)?;
 
     let req = server
@@ -3513,7 +3522,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
             HeaderValue::from_str(format!("Bearer {}", TOKEN_OWNER).as_str()).unwrap(),
         );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_device_model(runtime, &routes_state, "manager-public", true)?;
 
     let req = server
@@ -3523,7 +3532,8 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
             HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
         );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     let _ = get_device_model(runtime, &routes_state, "manager-public", true)?;
 
     let req = server
@@ -3541,7 +3551,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_OWNER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_device_model(runtime, &routes_state, "manager", true)?;
 
     let req = server.delete("/broker/api/v1/device/manager").add_header(
@@ -3549,7 +3559,8 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     let _ = get_device_model(runtime, &routes_state, "manager", true)?;
 
     let req = server.delete("/broker/api/v1/device/manager").add_header(
@@ -3567,7 +3578,8 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
             HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
         );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     let _ = get_device_model(runtime, &routes_state, "owner-public", true)?;
 
     let req = server
@@ -3595,7 +3607,8 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     let _ = get_device_model(runtime, &routes_state, "owner", true)?;
 
     let req = server.delete("/broker/api/v1/device/owner").add_header(
@@ -3606,12 +3619,13 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
     let _ = get_device_model(runtime, &routes_state, "owner", false)?;
 
+    // Deleting again responds 404.
     let req = server.delete("/broker/api/v1/device/owner").add_header(
         header::AUTHORIZATION,
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_device_model(runtime, &routes_state, "owner", false)?;
 
     libs::clear_all_data(runtime, state);
@@ -4463,6 +4477,7 @@ fn test_patch_wrong_id(
     state: &routes::State,
     token: &str,
     device_id: &str,
+    expect_resp: (StatusCode, &str),
 ) -> Result<(), String> {
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
@@ -4482,9 +4497,9 @@ fn test_patch_wrong_id(
         )
         .json(&body);
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
+    expect(resp.status_code()).to_equal(expect_resp.0)?;
     let body: ApiError = resp.json();
-    expect(body.code.as_str()).to_equal(err::E_NOT_FOUND)
+    expect(body.code.as_str()).to_equal(expect_resp.1)
 }
 
 fn test_patch_invalid_param(

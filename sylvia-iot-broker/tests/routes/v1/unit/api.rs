@@ -913,7 +913,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_unit_model(runtime, &routes_state, "manager", true)?;
 
     let req = server.delete("/broker/api/v1/unit/manager").add_header(
@@ -921,7 +921,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_OWNER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_unit_model(runtime, &routes_state, "manager", true)?;
 
     let req = server.delete("/broker/api/v1/unit/owner").add_header(
@@ -929,7 +929,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_unit_model(runtime, &routes_state, "owner", true)?;
 
     let req = server.delete("/broker/api/v1/unit/manager").add_header(

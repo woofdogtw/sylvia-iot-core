@@ -23,6 +23,8 @@ pub fn clear_all_data(runtime: &Runtime, state: &TestState) -> () {
     const DEVICE_ROUTE_NAME2: &'static str = "device_route";
     const DLDATA_BUFFER_NAME1: &'static str = "dldataBuffer";
     const DLDATA_BUFFER_NAME2: &'static str = "dldata_buffer";
+    const UNIT_INVITE_NAME1: &'static str = "unitInvite";
+    const UNIT_INVITE_NAME2: &'static str = "unit_invite";
 
     if let Some(model) = state.mongodb.as_ref() {
         runtime.block_on(async {
@@ -57,6 +59,10 @@ pub fn clear_all_data(runtime: &Runtime, state: &TestState) -> () {
                 .collection::<Doc>(DLDATA_BUFFER_NAME1)
                 .delete_many(Document::new())
                 .await;
+            let _ = conn
+                .collection::<Doc>(UNIT_INVITE_NAME1)
+                .delete_many(Document::new())
+                .await;
         });
     }
     if let Some(model) = state.sqlite.as_ref() {
@@ -75,6 +81,8 @@ pub fn clear_all_data(runtime: &Runtime, state: &TestState) -> () {
             let sql = format!("DELETE FROM {}", DEVICE_ROUTE_NAME2);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
             let sql = format!("DELETE FROM {}", DLDATA_BUFFER_NAME2);
+            let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
+            let sql = format!("DELETE FROM {}", UNIT_INVITE_NAME2);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
         });
     }

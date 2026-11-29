@@ -10,6 +10,7 @@ use super::super::{
 };
 
 mod api;
+mod member;
 mod request;
 mod response;
 pub use api::{init, new_ctrl_receiver, new_ctrl_sender};
@@ -20,6 +21,12 @@ pub fn new_service(scope_path: &str, state: &State) -> Router {
     let mut role_scopes_list: HashMap<Method, RoleScopeType> = HashMap::new();
     let mut role_scopes_param: HashMap<Method, RoleScopeType> = HashMap::new();
     let mut role_scopes_user: HashMap<Method, RoleScopeType> = HashMap::new();
+    let mut role_scopes_invite: HashMap<Method, RoleScopeType> = HashMap::new();
+    let mut role_scopes_invite_list: HashMap<Method, RoleScopeType> = HashMap::new();
+    let mut role_scopes_invite_param: HashMap<Method, RoleScopeType> = HashMap::new();
+    let mut role_scopes_join: HashMap<Method, RoleScopeType> = HashMap::new();
+    let mut role_scopes_member: HashMap<Method, RoleScopeType> = HashMap::new();
+    let mut role_scopes_member_user: HashMap<Method, RoleScopeType> = HashMap::new();
 
     match state.api_scopes.get("unit.post") {
         None => {
@@ -69,6 +76,20 @@ pub fn new_service(scope_path: &str, state: &State) -> Router {
         }
     }
 
+    let scopes = |key: &str| state.api_scopes.get(key).cloned().unwrap_or_default();
+    role_scopes_invite.insert(Method::POST, (vec![], scopes("unit.invite.post")));
+    role_scopes_invite_list.insert(Method::GET, (vec![], scopes("unit.invite.get")));
+    role_scopes_invite_param.insert(Method::DELETE, (vec![], scopes("unit.invite.delete")));
+    role_scopes_join.insert(Method::POST, (vec![], scopes("unit.join.post")));
+    role_scopes_member.insert(Method::DELETE, (vec![], scopes("unit.member.delete")));
+    role_scopes_member_user.insert(
+        Method::DELETE,
+        (
+            vec![Role::ADMIN, Role::MANAGER],
+            scopes("unit.member.delete.user"),
+        ),
+    );
+
     let auth_uri = format!("{}/api/v1/auth/tokeninfo", state.auth_base.as_str());
     Router::new().nest(
         scope_path,
@@ -114,6 +135,54 @@ pub fn new_service(scope_path: &str, state: &State) -> Router {
                     state.client.clone(),
                     auth_uri.clone(),
                     role_scopes_user,
+                )),
+            )
+            .route(
+                "/join",
+                routing::post(member::post_unit_join).layer(AuthService::new(
+                    state.client.clone(),
+                    auth_uri.clone(),
+                    role_scopes_join,
+                )),
+            )
+            .route(
+                "/member/{user_id}",
+                routing::delete(member::delete_unit_member_user).layer(AuthService::new(
+                    state.client.clone(),
+                    auth_uri.clone(),
+                    role_scopes_member_user,
+                )),
+            )
+            .route(
+                "/{unit_id}/invite",
+                routing::post(member::post_unit_invite).layer(AuthService::new(
+                    state.client.clone(),
+                    auth_uri.clone(),
+                    role_scopes_invite,
+                )),
+            )
+            .route(
+                "/{unit_id}/invite/list",
+                routing::get(member::get_unit_invite_list).layer(AuthService::new(
+                    state.client.clone(),
+                    auth_uri.clone(),
+                    role_scopes_invite_list,
+                )),
+            )
+            .route(
+                "/{unit_id}/invite/{invite_id}",
+                routing::delete(member::delete_unit_invite).layer(AuthService::new(
+                    state.client.clone(),
+                    auth_uri.clone(),
+                    role_scopes_invite_param,
+                )),
+            )
+            .route(
+                "/{unit_id}/member/{user_id}",
+                routing::delete(member::delete_unit_member).layer(AuthService::new(
+                    state.client.clone(),
+                    auth_uri.clone(),
+                    role_scopes_member,
                 )),
             )
             .with_state(state.clone()),

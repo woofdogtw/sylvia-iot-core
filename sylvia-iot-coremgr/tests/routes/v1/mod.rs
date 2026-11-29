@@ -137,6 +137,7 @@ pub fn suite(mqtt_engine: &'static str) -> Suite<TestState> {
                 context.it("GET /unit/list", unit::get_list);
                 context.it("GET /unit/{unitId}", unit::get);
                 context.it("PATCH /unit/{unitId}", unit::patch);
+                context.it("unit invitation and member bridges", unit::member_bridges);
             });
 
             context.before_all(move |state| {

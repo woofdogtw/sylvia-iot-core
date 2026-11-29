@@ -168,6 +168,13 @@ pub fn randomstring(len: usize) -> String {
         .collect()
 }
 
+/// To hash the value with SHA-256 in lowercase hex string format.
+pub fn sha256_hex(value: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(value.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
 /// To convert time to RFC 3339 format with milliseconds precision (`YYYY-MM-DDThh:mm:ss.SSSZ`).
 pub fn time_str(time: &Timestamp) -> String {
     format!("{:.3}", time)

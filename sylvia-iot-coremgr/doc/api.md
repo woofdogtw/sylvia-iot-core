@@ -102,9 +102,9 @@ The coremgr module wraps most of `sylvia-iot-auth` and `sylvia-iot-broker` APIs 
 
 In this document, we only describe APIs that have different body from auth/broker modules.
 
-Only the unit owner, `admin` and `manager` can create and update applications and networks of the unit, because these operations change resources of message brokers. Other unit members get `400 Bad Request` with `err_param`. Only `admin` and `manager` can create and update public networks.
+Only the unit owner, `admin` and `manager` can create and update applications and networks of the unit, because these operations change resources of message brokers. Other unit members get `400 Bad Request` with `err_broker_not_unit_owner`. Only `admin` and `manager` can create and update public networks.
 
-`DELETE /coremgr/api/v1/user/{userId}` deletes the user in auth first. After that, coremgr deletes all units owned by the user, including their resources in the broker and the message brokers. If deleting units fails, call this API again to retry. Deleting the user by the auth API directly does not delete these units.
+`DELETE /coremgr/api/v1/user/{userId}` deletes the user in auth first. After that, coremgr deletes all units owned by the user, including their resources in the broker and the message brokers, and removes the user from members of other units. If deleting units fails, call this API again to retry. Deleting the user by the auth API directly does not delete these units.
 
 ### <a name="host_uri"></a>Host URIs
 

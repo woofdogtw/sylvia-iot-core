@@ -63,6 +63,7 @@ use crate::{
             Cursor, ListOptions, ListQueryCond, QueryCond, SortCond, SortKey, Unit,
             UpdateQueryCond, Updates,
         },
+        unit_invite,
     },
 };
 
@@ -572,7 +573,7 @@ pub async fn delete_unit(
     let unit = match check_unit(FN_NAME, user_id, roles, unit_id, true, &state).await {
         Err(e) => return Err(e), // XXX: not use "?" to solve E0282 error.
         Ok(unit) => match unit {
-            None => return Ok(StatusCode::NO_CONTENT),
+            None => return Err(ErrResp::ErrNotFound(None)),
             Some(unit) => unit,
         },
     };
@@ -1001,6 +1002,15 @@ async fn del_unit_rsc(
     };
     if let Err(e) = state.model.dldata_buffer().del(&cond).await {
         error!("[{}] del dldata_buffer error: {}", fn_name, e);
+        return Err(ErrResp::ErrDb(Some(e.to_string())));
+    }
+
+    let cond = unit_invite::QueryCond {
+        unit_id: Some(unit_id),
+        ..Default::default()
+    };
+    if let Err(e) = state.model.unit_invite().del(&cond).await {
+        error!("[{}] del unit_invite error: {}", fn_name, e);
         return Err(ErrResp::ErrDb(Some(e.to_string())));
     }
 

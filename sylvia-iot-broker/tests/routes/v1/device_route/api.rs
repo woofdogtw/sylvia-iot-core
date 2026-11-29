@@ -2756,7 +2756,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_device_route_model(runtime, &routes_state, "route1", true)?;
     let _ = get_device_route_model(runtime, &routes_state, "route2", true)?;
 
@@ -2767,7 +2767,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
             HeaderValue::from_str(format!("Bearer {}", TOKEN_OWNER).as_str()).unwrap(),
         );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_device_route_model(runtime, &routes_state, "route1", true)?;
     let _ = get_device_route_model(runtime, &routes_state, "route2", true)?;
 

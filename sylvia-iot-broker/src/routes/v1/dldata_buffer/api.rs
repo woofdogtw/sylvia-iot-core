@@ -288,7 +288,7 @@ pub async fn delete_dldata_buffer(
 
     // To check if the dldata buffer is for the user.
     match check_data(FN_NAME, data_id, user_id, true, roles, &state).await? {
-        None => return Ok(StatusCode::NO_CONTENT),
+        None => return Err(ErrResp::ErrNotFound(None)),
         Some(_) => (),
     }
 

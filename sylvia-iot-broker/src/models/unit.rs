@@ -128,6 +128,24 @@ pub trait UnitModel: Sync {
         cond: &UpdateQueryCond,
         updates: &Updates,
     ) -> Result<(), Box<dyn StdError>>;
+
+    /// To add the member to the unit atomically. Returns `false` if the unit does not exist or the
+    /// user is already a member.
+    async fn add_member(
+        &self,
+        unit_id: &str,
+        user_id: &str,
+        modified_at: Timestamp,
+    ) -> Result<bool, Box<dyn StdError>>;
+
+    /// To remove the member from the unit, or from all units if `unit_id` is `None`, atomically.
+    /// The owner of a unit is not removed.
+    async fn del_member(
+        &self,
+        unit_id: Option<&str>,
+        user_id: &str,
+        modified_at: Timestamp,
+    ) -> Result<(), Box<dyn StdError>>;
 }
 
 /// The operations for cursors.

@@ -1269,3 +1269,151 @@ pub fn list_cursor(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), Strin
     expect(list[1].code.as_str()).to_equal("code_list3_1")?;
     expect(cursor.is_none()).to_equal(true)
 }
+
+/// Test `add_member()`.
+pub fn add_member(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
+    let now = timestamp::now_ms();
+    let unit = Unit {
+        unit_id: "unit_id_add_member".to_string(),
+        code: "code_add_member".to_string(),
+        created_at: now,
+        modified_at: now,
+        owner_id: "owner".to_string(),
+        member_ids: vec!["owner".to_string()],
+        name: "name".to_string(),
+        info: Map::<String, Value>::new(),
+    };
+    if let Err(e) = runtime.block_on(async { model.add(&unit).await }) {
+        return Err(format!("model.add() error: {}", e));
+    }
+
+    let modified_at = now + SignedDuration::from_millis(1);
+    let dataset = [
+        ("unit_id_add_member", "member1", true),
+        ("unit_id_add_member", "member2", true),
+        ("unit_id_add_member", "member1", false),
+        ("unit_id_add_member", "owner", false),
+        // Not a member although "member1" contains it.
+        ("unit_id_add_member", "member", true),
+        ("unit_id_not_exist", "member3", false),
+    ];
+    for (unit_id, user_id, expect_added) in dataset {
+        match runtime.block_on(async { model.add_member(unit_id, user_id, modified_at).await }) {
+            Err(e) => return Err(format!("model.add_member() error: {}", e)),
+            Ok(added) => {
+                if added != expect_added {
+                    return Err(format!("add {} to {}: {}", user_id, unit_id, added));
+                }
+            }
+        }
+    }
+    let cond = QueryCond {
+        unit_id: Some("unit_id_add_member"),
+        ..Default::default()
+    };
+    match runtime.block_on(async { model.get(&cond).await }) {
+        Err(e) => Err(format!("model.get() error: {}", e)),
+        Ok(None) => Err("should get one".to_string()),
+        Ok(Some(unit)) => {
+            expect(unit.member_ids).to_equal(vec![
+                "owner".to_string(),
+                "member1".to_string(),
+                "member2".to_string(),
+                "member".to_string(),
+            ])?;
+            expect(unit.modified_at).to_equal(modified_at)
+        }
+    }
+}
+
+/// Test `del_member()`.
+pub fn del_member(runtime: &Runtime, model: &dyn UnitModel) -> Result<(), String> {
+    let now = timestamp::now_ms();
+    let dataset = [
+        (
+            "unit_id_del_member1",
+            "owner1",
+            vec!["owner1", "member1", "member2"],
+        ),
+        ("unit_id_del_member2", "member1", vec!["member1", "member2"]),
+        (
+            "unit_id_del_member3",
+            "owner3",
+            vec!["owner3", "member2", "member1"],
+        ),
+    ];
+    for (unit_id, owner_id, member_ids) in dataset.iter() {
+        let unit = Unit {
+            unit_id: unit_id.to_string(),
+            code: unit_id.to_string(),
+            created_at: now,
+            modified_at: now,
+            owner_id: owner_id.to_string(),
+            member_ids: member_ids.iter().map(|m| m.to_string()).collect(),
+            name: "name".to_string(),
+            info: Map::<String, Value>::new(),
+        };
+        if let Err(e) = runtime.block_on(async { model.add(&unit).await }) {
+            return Err(format!("model.add() error: {}", e));
+        }
+    }
+    let get_members = |unit_id: &str| -> Result<(Vec<String>, Timestamp), String> {
+        let cond = QueryCond {
+            unit_id: Some(unit_id),
+            ..Default::default()
+        };
+        match runtime.block_on(async { model.get(&cond).await }) {
+            Err(e) => Err(format!("model.get() error: {}", e)),
+            Ok(None) => Err("should get one".to_string()),
+            Ok(Some(unit)) => Ok((unit.member_ids, unit.modified_at)),
+        }
+    };
+
+    // Remove from one unit.
+    let modified_at = now + SignedDuration::from_millis(1);
+    let result = runtime.block_on(async {
+        model
+            .del_member(Some("unit_id_del_member1"), "member2", modified_at)
+            .await
+    });
+    if let Err(e) = result {
+        return Err(format!("model.del_member() one error: {}", e));
+    }
+    let (members, time) = get_members("unit_id_del_member1")?;
+    expect(members).to_equal(vec!["owner1".to_string(), "member1".to_string()])?;
+    expect(time).to_equal(modified_at)?;
+    let (members, time) = get_members("unit_id_del_member3")?;
+    expect(members.len()).to_equal(3)?;
+    expect(time).to_equal(now)?;
+
+    // Remove from all units except the owned unit.
+    let modified_at = now + SignedDuration::from_millis(2);
+    if let Err(e) = runtime.block_on(async { model.del_member(None, "member1", modified_at).await })
+    {
+        return Err(format!("model.del_member() all error: {}", e));
+    }
+    let (members, _) = get_members("unit_id_del_member1")?;
+    expect(members).to_equal(vec!["owner1".to_string()])?;
+    let (members, time) = get_members("unit_id_del_member2")?;
+    expect(members).to_equal(vec!["member1".to_string(), "member2".to_string()])?;
+    expect(time).to_equal(now)?;
+    let (members, time) = get_members("unit_id_del_member3")?;
+    expect(members).to_equal(vec!["owner3".to_string(), "member2".to_string()])?;
+    expect(time).to_equal(modified_at)?;
+
+    // Owners and non-members are not changed.
+    let modified_at = now + SignedDuration::from_millis(3);
+    for (unit_id, user_id) in [
+        ("unit_id_del_member1", "owner1"),
+        ("unit_id_del_member1", "none"),
+    ] {
+        let result =
+            runtime.block_on(async { model.del_member(Some(unit_id), user_id, modified_at).await });
+        if let Err(e) = result {
+            return Err(format!("model.del_member() {} error: {}", user_id, e));
+        }
+    }
+    let (members, time) = get_members("unit_id_del_member1")?;
+    expect(members).to_equal(vec!["owner1".to_string()])?;
+    expect(time).to_not_equal(modified_at)
+}

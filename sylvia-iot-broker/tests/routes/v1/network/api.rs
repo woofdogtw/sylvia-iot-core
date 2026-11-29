@@ -174,7 +174,7 @@ pub fn post_not_exist_unit(context: &mut SpecContext<TestState>) -> Result<(), S
         routes_state,
         TOKEN_MEMBER,
         &param,
-        "err_broker_unit_not_exist",
+        "err_broker_not_unit_owner",
     )
 }
 
@@ -1148,7 +1148,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_network_model(runtime, &routes_state, "manager", true)?;
 
     let req = server.delete("/broker/api/v1/network/manager").add_header(
@@ -1156,7 +1156,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_OWNER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_network_model(runtime, &routes_state, "manager", true)?;
 
     let req = server.delete("/broker/api/v1/network/manager").add_header(
@@ -1164,7 +1164,8 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     let _ = get_network_model(runtime, &routes_state, "manager", true)?;
 
     let req = server.delete("/broker/api/v1/network/public").add_header(
@@ -1172,7 +1173,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_network_model(runtime, &routes_state, "public", true)?;
 
     let req = server.delete("/broker/api/v1/network/owner").add_header(
@@ -1180,7 +1181,8 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     let _ = get_network_model(runtime, &routes_state, "owner", true)?;
 
     let req = server.delete("/broker/api/v1/network/manager").add_header(

@@ -13,6 +13,7 @@ pub mod dldata_buffer;
 pub mod network;
 pub mod network_route;
 pub mod unit;
+pub mod unit_invite;
 
 /// To convert the time to the BSON date time. bson only supports jiff 0.2, so convert with
 /// milliseconds.

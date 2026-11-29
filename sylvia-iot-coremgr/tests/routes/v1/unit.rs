@@ -197,14 +197,15 @@ pub fn delete_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Stri
         Some(password) => password.to_string(),
     };
 
-    // The broker does nothing for non-owners, and the resources must be kept.
+    // The broker rejects members who are not the owner, and the resources must be kept.
     let uri = format!("/coremgr/api/v1/unit/{}", unit_id);
     let req = server.delete(uri.as_str()).add_header(
         header::AUTHORIZATION,
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     runtime.block_on(async {
         application::check_queue(host_uri.as_str(), password.as_str(), unit_id, app_code).await
     })?;
@@ -232,9 +233,12 @@ pub fn delete_user(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let app_code = "user_delete";
 
     let user = create_user(user_id, Timestamp::now(), HashMap::new());
+    let mut member_unit = create_unit("unit_user_member", "owner");
+    member_unit.member_ids.push(user_id.to_string());
     if let Err(e) = runtime.block_on(async {
         auth_db.user().add(&user).await?;
-        broker_db.unit().add(&create_unit(unit_id, user_id)).await
+        broker_db.unit().add(&create_unit(unit_id, user_id)).await?;
+        broker_db.unit().add(&member_unit).await
     }) {
         return Err(format!("add user and unit error: {}", e));
     }
@@ -283,6 +287,16 @@ pub fn delete_user(context: &mut SpecContext<TestState>) -> Result<(), String> {
         Err(e) => return Err(format!("get unit error: {}", e)),
         Ok(unit) => expect(unit.is_none()).to_equal(true)?,
     }
+    // The user is removed from members of other units.
+    let cond = UnitQueryCond {
+        unit_id: Some("unit_user_member"),
+        ..Default::default()
+    };
+    match runtime.block_on(async { broker_db.unit().get(&cond).await }) {
+        Err(e) => return Err(format!("get unit error: {}", e)),
+        Ok(None) => return Err("member unit should exist".to_string()),
+        Ok(Some(unit)) => expect(unit.member_ids).to_equal(vec!["owner".to_string()])?,
+    }
     let result = runtime.block_on(async {
         application::check_queue(host_uri.as_str(), password.as_str(), unit_id, app_code).await
     });
@@ -295,4 +309,25 @@ pub fn delete_user(context: &mut SpecContext<TestState>) -> Result<(), String> {
     );
     let resp = runtime.block_on(async { req.await });
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)
+}
+
+/// The invitation and member APIs are bridged to the broker.
+pub fn member_bridges(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+
+    let dataset = [
+        (Method::POST, "/coremgr/api/v1/unit/id/invite"),
+        (Method::GET, "/coremgr/api/v1/unit/id/invite/list"),
+        (Method::DELETE, "/coremgr/api/v1/unit/id/invite/id"),
+        (Method::POST, "/coremgr/api/v1/unit/join"),
+        (Method::DELETE, "/coremgr/api/v1/unit/id/member/id"),
+        (Method::DELETE, "/coremgr/api/v1/unit/member/id"),
+    ];
+    for (method, uri) in dataset {
+        test_invalid_token(runtime, routes_state, method, uri)?;
+    }
+    Ok(())
 }

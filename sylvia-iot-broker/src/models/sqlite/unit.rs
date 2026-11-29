@@ -2,6 +2,7 @@ use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
 use futures::TryStreamExt;
+use jiff::Timestamp;
 use sqlx::SqlitePool;
 
 use super::{
@@ -266,6 +267,52 @@ impl UnitModel for Model {
         if !build_update_where(&mut sql, cond, updates) {
             return Ok(());
         }
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
+        Ok(())
+    }
+
+    async fn add_member(
+        &self,
+        unit_id: &str,
+        user_id: &str,
+        modified_at: Timestamp,
+    ) -> Result<bool, Box<dyn StdError>> {
+        let mut sql = Sql::update(TABLE_NAME);
+        sql.set("member_ids")
+            .push("member_ids||' '||")
+            .push_bind(user_id);
+        sql.set("modified_at")
+            .push_bind(modified_at.as_millisecond());
+        sql.and_where().push("unit_id=").push_bind(unit_id);
+        sql.and_where()
+            .push("instr(' '||member_ids||' ',' '||")
+            .push_bind(user_id)
+            .push("||' ')=0");
+        let result = sql.builder.build().execute(self.conn.as_ref()).await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn del_member(
+        &self,
+        unit_id: Option<&str>,
+        user_id: &str,
+        modified_at: Timestamp,
+    ) -> Result<(), Box<dyn StdError>> {
+        let mut sql = Sql::update(TABLE_NAME);
+        sql.set("member_ids")
+            .push("trim(replace(' '||member_ids||' ',' '||")
+            .push_bind(user_id)
+            .push("||' ',' '))");
+        sql.set("modified_at")
+            .push_bind(modified_at.as_millisecond());
+        if let Some(unit_id) = unit_id {
+            sql.and_where().push("unit_id=").push_bind(unit_id);
+        }
+        sql.and_where().push("owner_id<>").push_bind(user_id);
+        sql.and_where()
+            .push("instr(' '||member_ids||' ',' '||")
+            .push_bind(user_id)
+            .push("||' ')>0");
         let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
