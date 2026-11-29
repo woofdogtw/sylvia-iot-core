@@ -4,7 +4,7 @@ use axum::{
     Router,
     body::Body,
     extract::{Path, Request, State},
-    http::{HeaderValue, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing,
 };
@@ -12,6 +12,7 @@ use bytes::{Bytes, BytesMut};
 use csv::WriterBuilder;
 use futures_util::StreamExt;
 use log::error;
+use reqwest::{self, Method};
 use serde::Deserialize;
 use serde_json::Deserializer;
 use url::Url;
@@ -60,6 +61,68 @@ pub fn new_service(scope_path: &str, state: &AppState) -> Router {
             )
             .with_state(state.clone()),
     )
+}
+
+/// Deletes all units owned by the user, including their resources in the broker and the message
+/// brokers.
+pub(super) async fn delete_user_units(
+    fn_name: &str,
+    state: &AppState,
+    token: &HeaderValue,
+    user_id: &str,
+) -> Result<(), Response> {
+    let client = state.client.clone();
+    let query = match serde_urlencoded::to_string([("owner", user_id)]) {
+        Err(e) => {
+            let e = format!("encode query error: {}", e);
+            error!("[{}] {}", fn_name, e);
+            return Err(ErrResp::ErrRsc(Some(e)).into_response());
+        }
+        Ok(query) => query,
+    };
+    let uri = format!(
+        "{}/api/v1/unit/list?limit=0&format=array&{}",
+        state.broker_base, query
+    );
+    let units = match get_stream_resp(fn_name, token, &client, uri.as_str())
+        .await?
+        .json::<Vec<response::Unit>>()
+        .await
+    {
+        Err(e) => {
+            let e = format!("wrong response of unit list: {}", e);
+            error!("[{}] {}", fn_name, e);
+            return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
+        }
+        Ok(units) => units,
+    };
+    for unit in units.iter() {
+        let unit_id = unit.unit_id.as_str();
+        let unit_code = unit.code.as_str();
+        delete_application_resources(fn_name, token, state, unit_id, unit_code).await?;
+        delete_network_resources(fn_name, token, state, unit_id, unit_code).await?;
+    }
+
+    let uri = format!("{}/api/v1/unit/user/{}", state.broker_base, user_id);
+    let resp = match client
+        .request(Method::DELETE, uri)
+        .header(reqwest::header::AUTHORIZATION, token)
+        .send()
+        .await
+    {
+        Err(e) => {
+            let e = format!("execute request error: {}", e);
+            error!("[{}] {}", fn_name, e);
+            return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
+        }
+        Ok(resp) => resp,
+    };
+    if resp.status() != StatusCode::NO_CONTENT {
+        let e = format!("delete user units error: {}", resp.status());
+        error!("[{}] {}", fn_name, e);
+        return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
+    }
+    Ok(())
 }
 
 /// `POST /{base}/api/v1/unit`

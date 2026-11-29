@@ -24,7 +24,7 @@ use super::{
     request, response,
 };
 use crate::{
-    libs::password,
+    libs::{password, user as libs_user},
     models::{
         Model, access_token, authorization_code, refresh_token,
         user::{ListOptions, ListQueryCond, QueryCond, SortCond, SortKey, Updates, User},
@@ -82,10 +82,17 @@ pub async fn patch_user(
 /// `POST /{base}/api/v1/user`
 pub async fn post_admin_user(
     State(state): State<AppState>,
+    Extension(user): Extension<User>,
     Json(body): Json<request::PostAdminUserBody>,
 ) -> impl IntoResponse {
     const FN_NAME: &'static str = "post_admin_user";
 
+    // Services can only create unverified users.
+    if !Role::is_role(&user.roles, Role::ADMIN) && body.expired_at.is_none() {
+        return Err(ErrResp::ErrPerm(Some(
+            "`expiredAt` is required".to_string(),
+        )));
+    }
     let account = body.data.account.to_lowercase();
     if !strings::is_account(account.as_str()) {
         return Err(ErrResp::ErrParam(Some(
@@ -373,13 +380,7 @@ pub async fn patch_admin_user(
     };
 
     let user_id = param.user_id.as_str();
-    let updates = get_admin_updates(
-        &body,
-        Role::is_role(&user.roles, Role::ADMIN),
-        &target_user,
-        user.user_id.as_str(),
-    )
-    .await?;
+    let updates = get_admin_updates(&body, &user, &target_user).await?;
     if let Err(e) = state.model.user().update(user_id, &updates).await {
         error!("[{}] update error: {}", FN_NAME, e);
         return Err(ErrResp::ErrDb(Some(e.to_string())));
@@ -402,9 +403,9 @@ pub async fn delete_admin_user(
     if user.user_id == param.user_id {
         return Err(ErrResp::ErrPerm(Some("cannot delete oneself".to_string())));
     }
-    if let Err(e) = state.model.user().del(param.user_id.as_str()).await {
+    if let Err(e) = libs_user::del_user(&state.model, param.user_id.as_str()).await {
         error!("[{}] del error: {}", FN_NAME, e);
-        return Err(ErrResp::ErrDb(Some(e.to_string())));
+        return Err(ErrResp::ErrDb(Some(e)));
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -521,10 +522,13 @@ fn get_list_fields(fields_cond: &Option<String>) -> GetAdminFields {
 
 async fn get_admin_updates<'a>(
     body: &'a request::PatchAdminUserBody,
-    is_admin: bool,
+    op_user: &User,
     target_user: &User,
-    op_user_id: &str,
 ) -> Result<Updates<'a>, ErrResp> {
+    let op_user_id = op_user.user_id.as_str();
+    let is_admin = Role::is_role(&op_user.roles, Role::ADMIN);
+    let is_manager = Role::is_role(&op_user.roles, Role::MANAGER);
+    let is_service = Role::is_role(&op_user.roles, Role::SERVICE);
     if !is_admin && Role::is_role(&target_user.roles, Role::ADMIN) {
         warn!("{} try to patch admin", op_user_id);
         return Err(ErrResp::ErrPerm(None));
@@ -536,7 +540,12 @@ async fn get_admin_updates<'a>(
     let mut count = 0;
     if let Some(data) = body.data.as_ref() {
         if let Some(verified_at) = data.verified_at.as_ref() {
-            if is_admin {
+            // Services can only verify unverified users.
+            if !is_admin && is_service && target_user.verified_at.is_some() {
+                warn!("{} try to verify a verified user", op_user_id);
+                return Err(ErrResp::ErrPerm(Some("the user is verified".to_string())));
+            }
+            if is_admin || is_service {
                 updates.verified_at = match verified_at.parse::<Timestamp>() {
                     Err(e) => {
                         return Err(ErrResp::ErrParam(Some(format!(
@@ -551,14 +560,16 @@ async fn get_admin_updates<'a>(
             }
         }
         if let Some(roles) = data.roles.as_ref() {
-            if !is_admin {
-                if Role::is_role(roles, Role::ADMIN) || Role::is_role(roles, Role::SERVICE) {
+            if is_admin || is_manager {
+                if !is_admin
+                    && (Role::is_role(roles, Role::ADMIN) || Role::is_role(roles, Role::SERVICE))
+                {
                     warn!("{} try to patch user to role admin/service", op_user_id);
                     return Err(ErrResp::ErrPerm(None));
                 }
+                updates.roles = Some(roles);
+                count += 1;
             }
-            updates.roles = Some(roles);
-            count += 1;
         }
         if let Some(password) = data.password.as_ref() {
             if is_admin {
@@ -594,18 +605,20 @@ async fn get_admin_updates<'a>(
         }
     }
     if let Some(disable) = body.disable.as_ref() {
-        if !is_admin
-            && (Role::is_role(&target_user.roles, Role::ADMIN)
-                || Role::is_role(&target_user.roles, Role::MANAGER))
-        {
-            warn!("{} try to disable admin/manager", op_user_id);
-            return Err(ErrResp::ErrPerm(None));
+        if is_admin || is_manager {
+            if !is_admin
+                && (Role::is_role(&target_user.roles, Role::ADMIN)
+                    || Role::is_role(&target_user.roles, Role::MANAGER))
+            {
+                warn!("{} try to disable admin/manager", op_user_id);
+                return Err(ErrResp::ErrPerm(None));
+            }
+            updates.disabled_at = match disable {
+                false => Some(None),
+                true => Some(Some(Timestamp::now())),
+            };
+            count += 1;
         }
-        updates.disabled_at = match disable {
-            false => Some(None),
-            true => Some(Some(Timestamp::now())),
-        };
-        count += 1;
     }
     if count == 0 {
         return Err(ErrResp::ErrParam(Some(

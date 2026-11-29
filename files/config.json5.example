@@ -33,6 +33,15 @@
             "login": "/home/user/rust/static/login.j2",
             "grant": "/home/user/rust/static/grant.j2",
         },
+        "unverifiedUser": {
+            "retention": 2592000,   // seconds to keep expired unverified users, default: 2592000 (30 days)
+            "interval": 3600,       // seconds between checks, default: 3600
+        },
+        "login": {
+            "trustedProxies": [],       // reverse proxies (IP or CIDR) to trust X-Forwarded-For, default: []
+            "accountMaxFailures": 5,    // consecutive failures to lock an account, 0 to disable, default: 5
+            "ipMaxAttempts": 20,        // attempts of one IP address per minute, 0 to disable, default: 20
+        },
         "apiScopes": {
             "auth.tokeninfo.get": [],
             "auth.logout.post": [],

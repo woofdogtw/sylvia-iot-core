@@ -250,6 +250,7 @@ pub fn suite(mqtt_engine: &'static str) -> Suite<TestState> {
                 "DELETE /unit/{unitId} with invalid parameters",
                 unit::delete_invalid,
             );
+            context.it("DELETE /user/{userId} with units", unit::delete_user);
 
             context.before_all(move |state| {
                 unit::create_delete_rsc(state);

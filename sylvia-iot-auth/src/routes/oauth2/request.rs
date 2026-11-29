@@ -10,6 +10,7 @@ use base64::{Engine, engine::general_purpose};
 use oxide_auth::code_grant::{
     accesstoken::{Authorization, Request as OxideAccessTokenRequest},
     authorization::Request as OxideAuthorizationRequest,
+    client_credentials::Request as OxideClientCredentialsRequest,
     refresh::Request as OxideRefreshTokenRequest,
 };
 use serde::{Deserialize, Serialize};
@@ -272,6 +273,34 @@ impl OxideAccessTokenRequest for AccessTokenRequest {
 
     fn allow_credentials_in_body(&self) -> bool {
         false
+    }
+}
+
+impl OxideClientCredentialsRequest for AccessTokenRequest {
+    fn valid(&self) -> bool {
+        true
+    }
+
+    fn authorization(&'_ self) -> Option<(Cow<'_, str>, Cow<'_, [u8]>)> {
+        match self.authorization.as_ref() {
+            None => None,
+            Some(auth) => Some((Cow::from(auth.0.as_str()), Cow::from(auth.1.as_slice()))),
+        }
+    }
+
+    fn scope(&'_ self) -> Option<Cow<'_, str>> {
+        match self.scope.as_ref() {
+            None => None,
+            Some(scope) => Some(Cow::from(scope)),
+        }
+    }
+
+    fn grant_type(&'_ self) -> Option<Cow<'_, str>> {
+        Some(Cow::from(&self.grant_type))
+    }
+
+    fn extension(&'_ self, _key: &str) -> Option<Cow<'_, str>> {
+        None
     }
 }
 

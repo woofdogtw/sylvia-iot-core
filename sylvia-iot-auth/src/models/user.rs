@@ -94,6 +94,17 @@ pub struct Updates<'a> {
     pub info: Option<&'a Map<String, Value>>,
 }
 
+impl User {
+    /// Returns whether the user can log in and use tokens: verified, not expired and not disabled.
+    pub fn is_active(&self) -> bool {
+        self.disabled_at.is_none()
+            && self.verified_at.is_some()
+            && !self
+                .expired_at
+                .is_some_and(|expired_at| Timestamp::now() >= expired_at)
+    }
+}
+
 /// Model operations.
 #[async_trait]
 pub trait UserModel: Sync {

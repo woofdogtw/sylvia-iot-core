@@ -1,4 +1,4 @@
-use std::{collections::HashMap, env, fs};
+use std::{collections::HashMap, env, fs, sync::Arc};
 
 use axum::http::header;
 use axum_test::TestResponse;
@@ -6,7 +6,10 @@ use laboratory::{SpecContext, Suite, describe, expect};
 use url::Url;
 
 use sylvia_iot_auth::{
-    libs::config::{self, Config},
+    libs::{
+        config::{self, Config},
+        limiter::LoginLimiter,
+    },
     models::{self, ConnOptions, SqliteOptions},
     routes,
 };
@@ -167,6 +170,7 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
         api_scopes: HashMap::new(),
         templates: HashMap::new(),
         model: model.clone(),
+        login_limiter: Arc::new(LoginLimiter::new(&[], 5, 20).unwrap()),
     });
     if let Err(e) = runtime.block_on(async { model.close().await }) {
         return Err(format!("close model error: {}", e));
@@ -225,6 +229,7 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
         api_scopes,
         templates,
         model: model.clone(),
+        login_limiter: Arc::new(LoginLimiter::new(&[], 5, 20).unwrap()),
     });
     if let Err(e) = runtime.block_on(async { model.close().await }) {
         return Err(format!("close model error: {}", e));

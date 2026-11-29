@@ -21,10 +21,15 @@ Before proceeding, you need to create the first user account and client. In the
 You can use **coremgr-cli** to obtain the token using the above information. If you want to create
 your own user account and client, you can do so using the CLI, or you can follow the details below.
 
-- For user accounts, the password is hashed using a combination of **salt** and
-  [**PBKDF2**](https://en.wikipedia.org/wiki/PBKDF2) encryption, with **10000** iterations.
-  Replace salt and password with your specified salt and hashed password, respectively. Other fields
-  can also be replaced with your specified values.
+- For user accounts, the password is hashed with the **salt** using
+  [**PBKDF2**](https://en.wikipedia.org/wiki/PBKDF2)-HMAC-SHA256 with **600000** iterations, in
+  `$pbkdf2-sha256$i=600000$[hex-hash]` format. Replace `salt` and `password` with your specified
+  salt and hashed password, respectively. Other fields can also be replaced with your specified
+  values.
+    - Legacy hashes without the prefix (10000 iterations) are still accepted and upgraded after the
+      user logs in.
+    - The user can log in only when `verifiedAt` is set and the account is neither disabled
+      (`disabledAt`) nor expired (`expiredAt`).
 - For clients, replace `clientId` and `redirectUri`. The redirect URI should be set to the client's
   address.
   If your service needs to be accessed through **http://localhost** or
@@ -144,6 +149,9 @@ Here are the endpoints involved in the OAuth2 authentication flow:
             - Since plaintext is used, it is recommended to use HTTPS and a trusted browser
               component (webview).
         - `state`: Content of the state from the previous step.
+    - Login attempts are limited by account and IP address. The endpoint responds
+      `429 Too Many Requests` with the login page when exceeding the limits. See `auth.login` in
+      the [**Configuration File**](../guide/configuration.md).
 - `GET /auth/oauth2/authorize`
     - Authenticates the client parameters and session ID, and displays the client's permission
       requirements.
@@ -164,10 +172,16 @@ Here are the endpoints involved in the OAuth2 authentication flow:
 - `POST /auth/oauth2/token`
     - Authenticates the client information and authorization code, and generates the access token.
     - HTTP body parameters:
-        - `grant_type`: Must be `authorization_code`.
-        - `code`: The value of the authorization code.
-        - `redirect_uri`: The redirect URI of the client.
-        - `client_id`: Client identifier.
+        - `grant_type`: `authorization_code`, or `client_credentials` for the client credentials
+          grant.
+        - `code`: The value of the authorization code. For `authorization_code` only.
+        - `redirect_uri`: The redirect URI of the client. For `authorization_code` only.
+        - `client_id`: Client identifier. For clients without secrets.
+        - `scope`: (**Optional**) The requested scopes of access. For `client_credentials` only.
+    - Clients with secrets must use HTTP Basic authentication (`Authorization: Basic` with
+      `client_id:client_secret`) instead of `client_id`.
+    - The client credentials grant requires a client with a secret. The token is issued to the
+      owner of the client without a refresh token.
     - Response content:
         - `access_token`: The access token to access the Sylvia-IoT HTTP APIs.
         - `refresh_token`: Used to obtain a new token when the access token expires.
@@ -196,6 +210,8 @@ For the account login page, please reserve the following variables:
       corresponds to the information from the `GET /auth` endpoint.
 - `state`: When `GET /auth` is successful, **sylvia-iot-auth** generates the state content and
   includes it in the template.
+- `error`: (optional) The error message such as "too many attempts" when login attempts exceed
+  the limits. It is undefined otherwise.
 
 For the client authorization page, please reserve the following variables:
 
@@ -209,5 +225,5 @@ For the client authorization page, please reserve the following variables:
 You can choose to implement the login or authorization web page content and provide the following
 parameters in the [**Configuration File**](../guide/configuration.md):
 
-- `auth.db.templates.login`: The file path to the login page template.
-- `auth.db.templates.grant`: The file path to the authorization page template.
+- `auth.templates.login`: The file path to the login page template.
+- `auth.templates.grant`: The file path to the authorization page template.

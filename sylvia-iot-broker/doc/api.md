@@ -429,7 +429,7 @@ Delete a unit and its own resources.
 
 Delete all units and their resources of the specified owner.
 
-    DELETE /auth/api/v1/unit/user/{userId}
+    DELETE /broker/api/v1/unit/user/{userId}
 
 - *string* `userId`: The specified user ID of units' owner.
 

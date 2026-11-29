@@ -11,7 +11,7 @@ use oxide_auth::primitives::{
 };
 use oxide_auth_async::primitives::{Authorizer, Issuer, Registrar};
 
-use sylvia_iot_corelib::{strings, timestamp};
+use sylvia_iot_corelib::strings;
 
 use crate::models::{
     Model,
@@ -27,6 +27,13 @@ pub struct Primitive {
     model: Arc<dyn Model>,
 }
 
+/// The registrar of the client credentials grant. It uses all scopes of the client when the request
+/// has no scope.
+#[derive(Clone)]
+pub struct ClientCredentialsRegistrar {
+    primitive: Primitive,
+}
+
 /// The length of authorization codes and tokens.
 pub(crate) const SECRET_LEN: usize = 64;
 
@@ -35,6 +42,76 @@ impl Primitive {
         Primitive {
             model: model.clone(),
         }
+    }
+
+    /// To create the registrar of the client credentials grant.
+    pub fn client_credentials_registrar(&self) -> ClientCredentialsRegistrar {
+        ClientCredentialsRegistrar {
+            primitive: self.clone(),
+        }
+    }
+
+    /// To negotiate the scope. Use all scopes of the client for an empty scope if `default_all` is
+    /// `true`.
+    async fn negotiate_scope<'a>(
+        &self,
+        bound: BoundClient<'a>,
+        scope: Option<Scope>,
+        default_all: bool,
+    ) -> Result<PreGrant, RegistrarError> {
+        const FN_NAME: &'static str = "negotiate";
+
+        let cond = QueryCond {
+            client_id: Some(&bound.client_id),
+            ..Default::default()
+        };
+        let client = match self.model.client().get(&cond).await {
+            Err(e) => {
+                return {
+                    error!("[{}] get client error: {}", FN_NAME, e);
+                    Err(RegistrarError::PrimitiveError)
+                };
+            }
+            Ok(client) => match client {
+                None => return Err(RegistrarError::Unspecified),
+                Some(client) => client,
+            },
+        };
+
+        if client.scopes.len() > 0 {
+            match scope {
+                None if default_all => (),
+                None => return Err(RegistrarError::Unspecified),
+                Some(scope) => {
+                    let client_scopes = match client.scopes.join(" ").parse::<Scope>() {
+                        Err(e) => {
+                            error!("[{}] parse client scope error: {}", FN_NAME, e);
+                            return Err(RegistrarError::PrimitiveError);
+                        }
+                        Ok(scopes) => scopes,
+                    };
+                    if !scope.allow_access(&client_scopes) {
+                        return Err(RegistrarError::Unspecified);
+                    }
+                }
+            }
+        }
+
+        Ok(PreGrant {
+            client_id: bound.client_id.into_owned(),
+            redirect_uri: bound.redirect_uri.into_owned(),
+            scope: match client.scopes.join(" ").parse() {
+                Err(e) => {
+                    error!("[{}] parse client scope error: {}", FN_NAME, e);
+                    // The client credentials grant responds `invalid_client` for this client.
+                    return Err(match default_all {
+                        false => RegistrarError::PrimitiveError,
+                        true => RegistrarError::Unspecified,
+                    });
+                }
+                Ok(scopes) => scopes,
+            },
+        })
     }
 }
 
@@ -248,7 +325,7 @@ impl Issuer for Primitive {
         if refresh.expires_at < Timestamp::now() {
             return Ok(None);
         }
-        // Disabled or expired users cannot refresh tokens.
+        // Inactive users cannot refresh tokens.
         let cond = UserQueryCond {
             user_id: Some(refresh.user_id.as_str()),
             account: None,
@@ -261,11 +338,7 @@ impl Issuer for Primitive {
             Ok(user) => match user {
                 None => return Ok(None),
                 Some(user) => {
-                    if user.disabled_at.is_some()
-                        || user
-                            .expired_at
-                            .is_some_and(|expired_at| Timestamp::now() >= expired_at)
-                    {
+                    if !user.is_active() {
                         return Ok(None);
                     }
                 }
@@ -350,54 +423,7 @@ impl Registrar for Primitive {
         bound: BoundClient<'a>,
         scope: Option<Scope>,
     ) -> Result<PreGrant, RegistrarError> {
-        const FN_NAME: &'static str = "negotiate";
-
-        let cond = QueryCond {
-            client_id: Some(&bound.client_id),
-            ..Default::default()
-        };
-        let client = match self.model.client().get(&cond).await {
-            Err(e) => {
-                return {
-                    error!("[{}] get client error: {}", FN_NAME, e);
-                    Err(RegistrarError::PrimitiveError)
-                };
-            }
-            Ok(client) => match client {
-                None => return Err(RegistrarError::Unspecified),
-                Some(client) => client,
-            },
-        };
-
-        if client.scopes.len() > 0 {
-            match scope {
-                None => return Err(RegistrarError::Unspecified),
-                Some(scope) => {
-                    let client_scopes = match client.scopes.join(" ").parse::<Scope>() {
-                        Err(e) => {
-                            error!("[{}] parse client scope error: {}", FN_NAME, e);
-                            return Err(RegistrarError::PrimitiveError);
-                        }
-                        Ok(scopes) => scopes,
-                    };
-                    if !scope.allow_access(&client_scopes) {
-                        return Err(RegistrarError::Unspecified);
-                    }
-                }
-            }
-        }
-
-        Ok(PreGrant {
-            client_id: bound.client_id.into_owned(),
-            redirect_uri: bound.redirect_uri.into_owned(),
-            scope: match client.scopes.join(" ").parse() {
-                Err(e) => {
-                    error!("[{}] parse client scope error: {}", FN_NAME, e);
-                    return Err(RegistrarError::PrimitiveError);
-                }
-                Ok(scopes) => scopes,
-            },
-        })
+        self.negotiate_scope(bound, scope, false).await
     }
 
     async fn check(
@@ -425,7 +451,7 @@ impl Registrar for Primitive {
         match (passphrase, client.client_secret) {
             (None, None) => Ok(()),
             (Some(passphrase), Some(client_secret)) => {
-                match passphrase == client_secret.as_bytes() {
+                match constant_time_eq(passphrase, client_secret.as_bytes()) {
                     true => Ok(()),
                     false => Err(RegistrarError::Unspecified),
                 }
@@ -435,12 +461,45 @@ impl Registrar for Primitive {
     }
 }
 
+#[async_trait]
+impl Registrar for ClientCredentialsRegistrar {
+    async fn bound_redirect<'a>(
+        &self,
+        bound: ClientUrl<'a>,
+    ) -> Result<BoundClient<'a>, RegistrarError> {
+        self.primitive.bound_redirect(bound).await
+    }
+
+    async fn negotiate<'a>(
+        &self,
+        bound: BoundClient<'a>,
+        scope: Option<Scope>,
+    ) -> Result<PreGrant, RegistrarError> {
+        self.primitive.negotiate_scope(bound, scope, true).await
+    }
+
+    async fn check(
+        &self,
+        client_id: &str,
+        passphrase: Option<&[u8]>,
+    ) -> Result<(), RegistrarError> {
+        self.primitive.check(client_id, passphrase).await
+    }
+}
+
+/// To compare two byte strings in constant time for the same length.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let diff = a
+        .iter()
+        .zip(b.iter())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y));
+    std::hint::black_box(diff) == 0
+}
+
 /// To convert the time to chrono's time for oxide-auth, which uses chrono in its interfaces.
 pub(crate) fn to_chrono(time: &Timestamp) -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::from_timestamp_millis(time.as_millisecond()).unwrap_or_default()
-}
-
-/// To convert chrono's time from oxide-auth to the time.
-pub(crate) fn from_chrono(time: &chrono::DateTime<chrono::Utc>) -> Timestamp {
-    timestamp::from_millis(time.timestamp_millis())
 }

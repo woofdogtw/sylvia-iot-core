@@ -13,7 +13,14 @@ use sqlx::{self, AssertSqlSafe};
 use tokio::runtime::Runtime;
 
 use sylvia_iot_auth::{
-    models::user::{QueryCond, User},
+    models::{
+        access_token::AccessToken,
+        authorization_code::AuthorizationCode,
+        client::QueryCond as ClientQueryCond,
+        login_session::LoginSession,
+        refresh_token::RefreshToken,
+        user::{QueryCond, User},
+    },
     routes,
 };
 use sylvia_iot_corelib::{
@@ -285,6 +292,38 @@ pub fn post_admin_invalid_param(context: &mut SpecContext<TestState>) -> Result<
     body.insert("account".to_string(), Value::String("a\0b".to_string()));
     body.insert("password".to_string(), Value::String("pass".to_string()));
     test_post_admin_invalid_param(runtime, &routes_state, token.as_str(), Some(&body))
+}
+
+pub fn post_admin_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+
+    let token = add_service_user(runtime, routes_state)?;
+
+    // Services can only create unverified users.
+    let mut param = request::PostAdminUser {
+        data: request::PostAdminUserData {
+            account: "account".to_string(),
+            password: "password".to_string(),
+            name: None,
+            info: None,
+        },
+        expired_at: None,
+    };
+    test_post_admin(runtime, &routes_state, token.as_str(), &param, err::E_PERM)?;
+    let cond = QueryCond {
+        account: Some("account"),
+        ..Default::default()
+    };
+    match runtime.block_on(async { routes_state.model.user().get(&cond).await }) {
+        Err(e) => return Err(format!("get user error: {}", e)),
+        Ok(Some(_)) => return Err("service creates a verified user".to_string()),
+        Ok(None) => (),
+    }
+    param.expired_at = Some(time_str(&Timestamp::now()));
+    test_post_admin(runtime, &routes_state, token.as_str(), &param, "")
 }
 
 pub fn post_admin_invalid_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -1208,6 +1247,100 @@ pub fn patch_admin_wrong_id(context: &mut SpecContext<TestState>) -> Result<(), 
     Ok(())
 }
 
+pub fn patch_admin_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+    let model = routes_state.model.clone();
+
+    let token = add_service_user(runtime, routes_state)?;
+    add_user_model(runtime, &routes_state, "admin")?;
+    let now = Timestamp::now();
+    let mut user = create_user("unverified", now, HashMap::new());
+    user.verified_at = None;
+    user.expired_at = Some(now + SignedDuration::from_hours(1));
+    if let Err(e) = runtime.block_on(async { model.user().add(&user).await }) {
+        return Err(format!("add user error: {}", e));
+    }
+
+    let app = Router::new().merge(routes::new_service(routes_state));
+    let server = TestServer::new(app);
+    let patch = |user_id: &str, body: &request::PatchAdminUser| {
+        let req = server
+            .patch(format!("/auth/api/v1/user/{}", user_id).as_str())
+            .add_header(
+                header::AUTHORIZATION,
+                HeaderValue::from_str(format!("Bearer {}", token).as_str()).unwrap(),
+            )
+            .json(body);
+        let resp = runtime.block_on(async { req.await });
+        let status = resp.status_code();
+        match status {
+            StatusCode::NO_CONTENT => (status, "".to_string()),
+            _ => (status, resp.json::<ApiError>().code),
+        }
+    };
+
+    // Fields other than `verifiedAt` are ignored for services.
+    let dataset = [
+        request::PatchAdminUser {
+            data: Some(request::PatchAdminUserData {
+                name: Some("name".to_string()),
+                password: Some("password".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        },
+        request::PatchAdminUser {
+            data: Some(request::PatchAdminUserData {
+                roles: Some(HashMap::from([(Role::DEV.to_string(), true)])),
+                ..Default::default()
+            }),
+            disable: Some(true),
+        },
+    ];
+    for body in dataset.iter() {
+        let (status, code) = patch("unverified", body);
+        expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+        expect(code.as_str()).to_equal(err::E_PARAM)?;
+    }
+
+    // Services can verify unverified users.
+    let verified_at = time_str(&Timestamp::now());
+    let body = request::PatchAdminUser {
+        data: Some(request::PatchAdminUserData {
+            verified_at: Some(verified_at.clone()),
+            name: Some("name".to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let (status, _) = patch("unverified", &body);
+    expect(status).to_equal(StatusCode::NO_CONTENT)?;
+    let cond = QueryCond {
+        user_id: Some("unverified"),
+        ..Default::default()
+    };
+    match runtime.block_on(async { model.user().get(&cond).await }) {
+        Err(e) => return Err(format!("get user error: {}", e)),
+        Ok(None) => return Err("get no user".to_string()),
+        Ok(Some(user)) => {
+            expect(user.verified_at.map(|t| time_str(&t))).to_equal(Some(verified_at))?;
+            expect(user.expired_at).to_equal(None)?;
+            expect(user.name.as_str()).to_equal("unverified")?;
+        }
+    }
+
+    // Services cannot verify verified users and patch administrators.
+    for user_id in ["unverified", "admin"] {
+        let (status, code) = patch(user_id, &body);
+        expect(status).to_equal(StatusCode::FORBIDDEN)?;
+        expect(code.as_str()).to_equal(err::E_PERM)?;
+    }
+    Ok(())
+}
+
 pub fn patch_admin_invalid_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
     let state = state.get(STATE).unwrap();
@@ -1285,6 +1418,69 @@ pub fn delete_admin(context: &mut SpecContext<TestState>) -> Result<(), String> 
         },
     }
 
+    // Data of the user and tokens of the user's clients are deleted together.
+    let model = routes_state.model.clone();
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(1);
+    let token_data = [
+        ("user", "public", "user-public"),
+        ("user", "user-client", "user-client"),
+        ("admin", "user-client", "admin-user-client"),
+    ];
+    if let Err(e) = runtime.block_on(async {
+        model
+            .client()
+            .add(&create_client("user-client", "user", None))
+            .await?;
+        for (user_id, client_id, id) in token_data.iter() {
+            model
+                .access_token()
+                .add(&AccessToken {
+                    access_token: id.to_string(),
+                    refresh_token: None,
+                    expires_at,
+                    scope: None,
+                    client_id: client_id.to_string(),
+                    redirect_uri: "".to_string(),
+                    user_id: user_id.to_string(),
+                })
+                .await?;
+            model
+                .refresh_token()
+                .add(&RefreshToken {
+                    refresh_token: id.to_string(),
+                    expires_at,
+                    scope: None,
+                    client_id: client_id.to_string(),
+                    redirect_uri: "".to_string(),
+                    user_id: user_id.to_string(),
+                })
+                .await?;
+            model
+                .authorization_code()
+                .add(&AuthorizationCode {
+                    code: id.to_string(),
+                    expires_at,
+                    redirect_uri: "".to_string(),
+                    scope: None,
+                    client_id: client_id.to_string(),
+                    user_id: user_id.to_string(),
+                })
+                .await?;
+        }
+        model
+            .login_session()
+            .add(&LoginSession {
+                session_id: "user-session".to_string(),
+                expires_at,
+                user_id: "user".to_string(),
+                client_id: "public".to_string(),
+                redirect_uri: "".to_string(),
+            })
+            .await
+    }) {
+        return Err(format!("add user data error: {}", e));
+    }
+
     let req = server.delete("/auth/api/v1/user/user").add_header(
         header::AUTHORIZATION,
         HeaderValue::from_str(format!("Bearer {}", token).as_str()).unwrap(),
@@ -1302,6 +1498,38 @@ pub fn delete_admin(context: &mut SpecContext<TestState>) -> Result<(), String> 
             None => (),
             Some(_) => return Err("delete user fail".to_string()),
         },
+    }
+    match runtime.block_on(async {
+        let cond = ClientQueryCond {
+            client_id: Some("user-client"),
+            ..Default::default()
+        };
+        let mut remains = vec![];
+        if model.client().get(&cond).await?.is_some() {
+            remains.push("client".to_string());
+        }
+        for (_, _, id) in token_data.iter() {
+            if model.access_token().get(id).await?.is_some() {
+                remains.push(format!("access token {}", id));
+            }
+            if model.refresh_token().get(id).await?.is_some() {
+                remains.push(format!("refresh token {}", id));
+            }
+            if model.authorization_code().get(id).await?.is_some() {
+                remains.push(format!("authorization code {}", id));
+            }
+        }
+        if model.login_session().get("user-session").await?.is_some() {
+            remains.push("login session".to_string());
+        }
+        Ok::<Vec<String>, Box<dyn std::error::Error>>(remains)
+    }) {
+        Err(e) => return Err(format!("get user data error: {}", e)),
+        Ok(remains) => {
+            if remains.len() > 0 {
+                return Err(format!("data not deleted: {:?}", remains));
+            }
+        }
     }
 
     let req = server.delete("/auth/api/v1/user/admin").add_header(
@@ -1874,7 +2102,20 @@ fn test_patch_admin_admin(
         return Err(format!("add user {} error: {}", user_id, e));
     }
     let user_old = get_user_model(runtime, state, user_id)?;
-    let user_token = get_token(runtime, state, user_id)?;
+    // Unverified users cannot log in, so add the token directly.
+    let user_token = "user_patch_admin_token";
+    let access = AccessToken {
+        access_token: user_token.to_string(),
+        refresh_token: None,
+        expires_at: Timestamp::now() + SignedDuration::from_hours(1),
+        scope: None,
+        client_id: "public".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        user_id: user_id.to_string(),
+    };
+    if let Err(e) = runtime.block_on(async { state.model.access_token().add(&access).await }) {
+        return Err(format!("add token error: {}", e));
+    }
 
     let app = Router::new().merge(routes::new_service(&state));
     let server = TestServer::new(app);
@@ -2234,6 +2475,16 @@ fn get_user_model(runtime: &Runtime, state: &routes::State, user_id: &str) -> Re
             Some(user) => return Ok(user),
         },
     }
+}
+
+/// To add the user `svc` with the service role and returns the token.
+fn add_service_user(runtime: &Runtime, state: &routes::State) -> Result<String, String> {
+    let roles = HashMap::from([(Role::SERVICE.to_string(), true)]);
+    let user = create_user("svc", Timestamp::now(), roles);
+    if let Err(e) = runtime.block_on(async { state.model.user().add(&user).await }) {
+        return Err(format!("add service user error: {}", e));
+    }
+    get_token(runtime, state, "svc")
 }
 
 fn add_user_model(runtime: &Runtime, state: &routes::State, user_id: &str) -> Result<(), String> {

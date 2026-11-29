@@ -68,16 +68,21 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 
 ## 認證服務（auth）
 
-| JSON5                     | 命令列參數                | 環境變數                  | 預設值                    | 說明 |
-| -                         | -                         | -                         | -                         | - |
-| auth.db.engine            | auth.db.engine            | AUTH_DB_ENGINE            | sqlite                    | 使用的資料庫種類 |
-| auth.db.mongodb.url       | auth.db.mongodb.url       | AUTH_DB_MONGODB_URL       | mongodb://localhost:27017 | MongoDB 連線的 URL |
-| auth.db.mongodb.database  | auth.db.mongodb.database  | AUTH_DB_MONGODB_DATABASE  | auth                      | MongoDB 資料庫名稱 |
-| auth.db.mongodb.poolSize  | auth.db.mongodb.poolsize  | AUTH_DB_MONGODB_POOLSIZE  |                           | MongoDB 最大連線數量 |
-| auth.db.sqlite.path       | auth.db.sqlite.path       | AUTH_DB_SQLITE_PATH       | auth.db                   | SQLite 檔案位置 |
-| auth.db.templates.login   | auth.db.templates         | AUTH_TEMPLATES            |                           | 登入頁面樣板位址 |
-| auth.db.templates.grant   | auth.db.templates         | AUTH_TEMPLATES            |                           | 授權頁面樣板位址 |
-| auth.db.apiScopes         | auth.api-scopes           | AUTH_API_SCOPES           |                           | API 權限設定 |
+| JSON5                         | 命令列參數                           | 環境變數                            | 預設值                       | 說明 |
+| -                             | -                               | -                               | -                         | - |
+| auth.db.engine                | auth.db.engine                  | AUTH_DB_ENGINE                  | sqlite                    | 使用的資料庫種類 |
+| auth.db.mongodb.url           | auth.db.mongodb.url             | AUTH_DB_MONGODB_URL             | mongodb://localhost:27017 | MongoDB 連線的 URL |
+| auth.db.mongodb.database      | auth.db.mongodb.database        | AUTH_DB_MONGODB_DATABASE        | auth                      | MongoDB 資料庫名稱 |
+| auth.db.mongodb.poolSize      | auth.db.mongodb.poolsize        | AUTH_DB_MONGODB_POOLSIZE        |                           | MongoDB 最大連線數量 |
+| auth.db.sqlite.path           | auth.db.sqlite.path             | AUTH_DB_SQLITE_PATH             | auth.db                   | SQLite 檔案位置 |
+| auth.templates.login          | auth.templates                  | AUTH_TEMPLATES                  |                           | 登入頁面樣板位址 |
+| auth.templates.grant          | auth.templates                  | AUTH_TEMPLATES                  |                           | 授權頁面樣板位址 |
+| auth.apiScopes                | auth.api-scopes                 | AUTH_API_SCOPES                 |                           | API 權限設定 |
+| auth.unverifiedUser.retention | auth.unverified-user.retention  | AUTH_UNVERIFIED_USER_RETENTION  | 2592000                   | 過期的未驗證使用者保留多少秒後刪除 |
+| auth.unverifiedUser.interval  | auth.unverified-user.interval   | AUTH_UNVERIFIED_USER_INTERVAL   | 3600                      | 檢查過期未驗證使用者的間隔秒數 |
+| auth.login.trustedProxies     | auth.login.trusted-proxies      | AUTH_LOGIN_TRUSTED_PROXIES      |                           | 可信任的 reverse proxy |
+| auth.login.accountMaxFailures | auth.login.account-max-failures | AUTH_LOGIN_ACCOUNT_MAX_FAILURES | 5                         | 帳號連續失敗幾次後鎖定，0 表示關閉 |
+| auth.login.ipMaxAttempts      | auth.login.ip-max-attempts      | AUTH_LOGIN_IP_MAX_ATTEMPTS      | 20                        | 同一 IP 每分鐘最多嘗試次數，0 表示關閉 |
 
 ### 詳細說明
 
@@ -89,6 +94,22 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
         --auth.templates='{"login":"xxx"}'
         ```
     - 詳細說明請參考 [**OAuth2 認證**](../dev/oauth2.md)。
+- 未驗證的使用者
+    - 帶 `expiredAt` 建立的使用者在驗證之前都是未驗證的，不能登入。
+    - `expiredAt` 早於 `retention` 秒之前的未驗證使用者，會連同他的 client、令牌和登入 session 一起刪除。每 `interval` 秒檢查一次。
+- 登入次數限制
+    - 同一帳號連續失敗 `accountMaxFailures` 次（預設 5 次）會被鎖定。鎖定時間從 1 分鐘開始，之後每失敗一次加倍，最長 1 小時。登入成功後歸零。
+    - 同一個 IP 每分鐘最多嘗試 `ipMaxAttempts` 次（預設 20 次）。
+    - `accountMaxFailures` 或 `ipMaxAttempts` 設為 0 可以關閉該項限制。
+    - 超過限制時，不論帳號是否存在，登入頁都會顯示「嘗試次數太多」，並回應 **429 Too Many Requests**。自訂的登入樣板可以顯示 `error` 變數。
+    - 計數存放在各 instance 的記憶體。
+- 可信任的 proxy
+    - reverse proxy 的 IP 位址或 CIDR 網段，例如 `["10.0.0.0/8", "127.0.0.1"]`。
+    - 只有來自可信任 proxy 的請求，才會從 `X-Forwarded-For` 取得 client 的 IP，否則使用連線的來源位址。
+    - 命令列參數和環境變數都要用 JSON string，比如
+        ```
+        --auth.login.trusted-proxies='["10.0.0.0/8"]'
+        ```
 - API scopes
     - **auth** 模組提供了以下幾個 scope 可供設定給對應的 API，限制 client 可以存取的範圍：
         - `auth.tokeninfo.get`: 授權 client 讀取令牌的資料。

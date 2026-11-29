@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, net::SocketAddr, time::Duration};
 
 use axum::{
     Router,
-    body::Bytes,
+    body::{Body, Bytes},
+    extract::{ConnectInfo, Request},
     http::{HeaderValue, Method, StatusCode, header},
     response::IntoResponse,
     routing,
@@ -11,8 +12,12 @@ use axum_test::TestServer;
 use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use tokio::runtime::Runtime;
+use tower::ServiceExt;
 
 use sylvia_iot_auth::{
+    libs::config::{
+        Config, Db as DbConfig, Login, MongoDb as MongoDbConfig, Sqlite as SqliteConfig,
+    },
     models::{
         access_token::AccessToken,
         login_session::LoginSession,
@@ -24,7 +29,7 @@ use sylvia_iot_auth::{
         oauth2::middleware::{AuthService, RoleScopeType},
     },
 };
-use sylvia_iot_corelib::strings;
+use sylvia_iot_corelib::{constants::DbEngine, strings};
 
 use super::{
     super::{libs::create_user, read_location},
@@ -41,6 +46,7 @@ const INVALID_SCOPE: &'static str = "invalid_scope";
 const UNSUPPORTED_GRANT_TYPE: &'static str = "unsupported_grant_type";
 const UNSUPPORTED_RESPONSE_TYPE: &'static str = "unsupported_response_type";
 const ALLOW_VALUE: &'static str = "yes";
+const TOO_MANY_ATTEMPTS: &'static str = "Too many attempts";
 
 pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
@@ -1109,6 +1115,326 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
         StatusCode::OK,
         "",
     )?;
+
+    // Unverified users cannot log in, use tokens or refresh tokens.
+    let mut user = create_user("unverified", now, HashMap::new());
+    user.verified_at = None;
+    let access = AccessToken {
+        access_token: "access_token_unverified".to_string(),
+        refresh_token: Some("refresh_token_unverified".to_string()),
+        user_id: "unverified".to_string(),
+        ..access
+    };
+    let refresh = RefreshToken {
+        refresh_token: "refresh_token_unverified".to_string(),
+        user_id: "unverified".to_string(),
+        ..refresh
+    };
+    if let Err(e) = runtime.block_on(async {
+        model.user().add(&user).await?;
+        model.access_token().add(&access).await?;
+        model.refresh_token().add(&refresh).await
+    }) {
+        return Err(format!("add unverified user error: {}", e));
+    }
+    test_post_login(
+        runtime,
+        routes_state,
+        Some(&params),
+        None,
+        ("unverified", "unverified"),
+        StatusCode::BAD_REQUEST,
+        INVALID_AUTH,
+    )?;
+    let req = server.get("/auth/api/v1/auth/tokeninfo").add_header(
+        header::AUTHORIZATION,
+        HeaderValue::from_str("Bearer access_token_unverified").unwrap(),
+    );
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::UNAUTHORIZED)?;
+    let mut refresh_params = request::PostRefreshRequest {
+        grant_type: "refresh_token".to_string(),
+        refresh_token: "refresh_token_unverified".to_string(),
+        scope: None,
+        client_id: None,
+    };
+    test_post_refresh(
+        runtime,
+        routes_state,
+        Some(&mut refresh_params),
+        None,
+        StatusCode::BAD_REQUEST,
+        INVALID_GRANT,
+    )?;
+    Ok(())
+}
+
+pub fn post_login_limit(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+    let model = routes_state.model.clone();
+
+    let user = create_user("limit", Timestamp::now(), HashMap::new());
+    if let Err(e) = runtime.block_on(async { model.user().add(&user).await }) {
+        return Err(format!("add user error: {}", e));
+    }
+    let params = request::GetAuthRequest {
+        response_type: "code".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        client_id: "public".to_string(),
+        scope: None,
+        state: None,
+    };
+    let login = |auth: (&str, &str), status: StatusCode, error: &str| {
+        test_post_login(
+            runtime,
+            routes_state,
+            Some(&params),
+            None,
+            auth,
+            status,
+            error,
+        )
+    };
+
+    // Failures less than the threshold do not lock the account, and a success clears failures.
+    for _ in 0..4 {
+        login(("limit", "wrong"), StatusCode::BAD_REQUEST, INVALID_AUTH)?;
+    }
+    login(("limit", "limit"), StatusCode::FOUND, "")?;
+    // Five consecutive failures lock the account (case insensitive) even with the correct password.
+    for _ in 0..5 {
+        login(("LIMIT", "wrong"), StatusCode::BAD_REQUEST, INVALID_AUTH)?;
+    }
+    login(
+        ("limit", "limit"),
+        StatusCode::TOO_MANY_REQUESTS,
+        TOO_MANY_ATTEMPTS,
+    )?;
+    // Nonexistent accounts get the same response.
+    for _ in 0..5 {
+        login(("nobody", "wrong"), StatusCode::BAD_REQUEST, INVALID_AUTH)?;
+    }
+    login(
+        ("nobody", "wrong"),
+        StatusCode::TOO_MANY_REQUESTS,
+        TOO_MANY_ATTEMPTS,
+    )?;
+
+    // One IP address can try 20 times per minute. Attempts of locked accounts are counted without
+    // verifying passwords. `X-Forwarded-For` of untrusted peers is ignored.
+    let login_from = |auth: (&str, &str), peer: &str, forwarded_for: Option<&str>| {
+        test_post_login_from(runtime, routes_state, &params, auth, peer, forwarded_for)
+    };
+    for _ in 0..20 {
+        let status = login_from(("nobody", "wrong"), "192.0.2.1:1234", Some("192.0.2.2"))?;
+        expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    }
+    let status = login_from(("other", "wrong"), "192.0.2.1:1235", Some("192.0.2.3"))?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    let status = login_from(("other", "wrong"), "192.0.2.2:1234", None)?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    // IPv4-mapped IPv6 addresses are the same as IPv4 addresses.
+    let status = login_from(("other", "wrong"), "[::ffff:192.0.2.1]:1234", None)?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+
+    // `X-Forwarded-For` of trusted proxies is used. Trusted addresses in the list are skipped.
+    let login = Login {
+        trusted_proxies: Some(vec![
+            "10.0.0.0/8".to_string(),
+            "2001:db8::/32".to_string(),
+            "198.51.100.1".to_string(),
+        ]),
+        ..Default::default()
+    };
+    let trusted = new_routes_state(runtime, state, login)?;
+    let login_from = |auth: (&str, &str), peer: &str, forwarded_for: Option<&str>| {
+        test_post_login_from(runtime, &trusted, &params, auth, peer, forwarded_for)
+    };
+    for _ in 0..5 {
+        let status = login_from(("nobody", "wrong"), "10.0.0.1:1234", None)?;
+        expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    }
+    for _ in 0..19 {
+        let forwarded_for = Some("203.0.113.1, 10.1.1.1, 198.51.100.1");
+        let status = login_from(("nobody", "wrong"), "[2001:db8::1]:1234", forwarded_for)?;
+        expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    }
+    let status = login_from(
+        ("other", "wrong"),
+        "10.2.2.2:1234",
+        Some("203.0.113.1, 10.1.1.1"),
+    )?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    let status = login_from(("other", "wrong"), "10.2.2.2:1234", Some("203.0.113.1"))?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    // Invalid `X-Forwarded-For` values stop at the last valid address.
+    let status = login_from(("other", "wrong"), "10.2.2.2:1234", Some("bad, 10.3.3.3"))?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    // Untrusted peers.
+    let status = login_from(("other", "wrong"), "203.0.113.2:1234", Some("203.0.113.1"))?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+
+    // Invalid trusted proxies.
+    for proxy in ["bad", "10.0.0.0/33", "2001:db8::/129", "10.0.0.0/x"] {
+        let login = Login {
+            trusted_proxies: Some(vec![proxy.to_string()]),
+            ..Default::default()
+        };
+        if new_routes_state(runtime, state, login).is_ok() {
+            return Err(format!("trusted proxy {} should be invalid", proxy));
+        }
+    }
+
+    // Configured limits.
+    let login = Login {
+        account_max_failures: Some(2),
+        ip_max_attempts: Some(3),
+        ..Default::default()
+    };
+    let custom = new_routes_state(runtime, state, login)?;
+    let login = |auth: (&str, &str), status: StatusCode, error: &str| {
+        test_post_login(runtime, &custom, Some(&params), None, auth, status, error)
+    };
+    for _ in 0..2 {
+        login(("custom", "wrong"), StatusCode::BAD_REQUEST, INVALID_AUTH)?;
+    }
+    login(
+        ("custom", "wrong"),
+        StatusCode::TOO_MANY_REQUESTS,
+        TOO_MANY_ATTEMPTS,
+    )?;
+    let login_from = |auth: (&str, &str), peer: &str| {
+        test_post_login_from(runtime, &custom, &params, auth, peer, None)
+    };
+    for _ in 0..3 {
+        let status = login_from(("custom", "wrong"), "192.0.2.1:1234")?;
+        expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    }
+    let status = login_from(("other", "wrong"), "192.0.2.1:1234")?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+
+    // 0 disables the account limit.
+    let login = Login {
+        account_max_failures: Some(0),
+        ..Default::default()
+    };
+    let no_account = new_routes_state(runtime, state, login)?;
+    for _ in 0..6 {
+        let auth = ("custom", "wrong");
+        let status = StatusCode::BAD_REQUEST;
+        test_post_login(
+            runtime,
+            &no_account,
+            Some(&params),
+            None,
+            auth,
+            status,
+            INVALID_AUTH,
+        )?;
+    }
+
+    // 0 disables the IP limit. Attempts of locked accounts do not verify passwords.
+    let login = Login {
+        account_max_failures: Some(1),
+        ip_max_attempts: Some(0),
+        ..Default::default()
+    };
+    let no_ip = new_routes_state(runtime, state, login)?;
+    let login_from = |auth: (&str, &str), peer: &str| {
+        test_post_login_from(runtime, &no_ip, &params, auth, peer, None)
+    };
+    let status = login_from(("custom", "wrong"), "192.0.2.1:1234")?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    for _ in 0..25 {
+        let status = login_from(("custom", "wrong"), "192.0.2.1:1234")?;
+        expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    }
+    let status = login_from(("other", "wrong"), "192.0.2.1:1234")?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)
+}
+
+pub fn unverified_cleanup(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+    let model = routes_state.model.clone();
+
+    // Only unverified users expired longer than the retention (30 days by default) are deleted.
+    let now = Timestamp::now();
+    let old = now - SignedDuration::from_hours(31 * 24);
+    let dataset = [
+        ("cleanup-old", None, Some(old), false),
+        (
+            "cleanup-recent",
+            None,
+            Some(now - SignedDuration::from_hours(24)),
+            true,
+        ),
+        ("cleanup-verified", Some(now), Some(old), true),
+    ];
+    for (user_id, verified_at, expired_at, _) in dataset.iter() {
+        let mut user = create_user(user_id, now, HashMap::new());
+        user.verified_at = *verified_at;
+        user.expired_at = *expired_at;
+        if let Err(e) = runtime.block_on(async { model.user().add(&user).await }) {
+            return Err(format!("add user error: {}", e));
+        }
+    }
+    let access = AccessToken {
+        access_token: "access_token_cleanup".to_string(),
+        refresh_token: None,
+        expires_at: now + SignedDuration::from_hours(1),
+        scope: None,
+        client_id: "public".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        user_id: "cleanup-old".to_string(),
+    };
+    if let Err(e) = runtime.block_on(async { model.access_token().add(&access).await }) {
+        return Err(format!("add token error: {}", e));
+    }
+
+    // A new state starts the cleanup immediately.
+    let _new_state = new_routes_state(runtime, state, Login::default())?;
+    let mut deleted = false;
+    for _ in 0..50 {
+        let cond = UserQueryCond {
+            user_id: Some("cleanup-old"),
+            account: None,
+        };
+        match runtime.block_on(async { model.user().get(&cond).await }) {
+            Err(e) => return Err(format!("get user error: {}", e)),
+            Ok(None) => {
+                deleted = true;
+                break;
+            }
+            Ok(Some(_)) => {
+                runtime.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await })
+            }
+        }
+    }
+    expect(deleted).to_equal(true)?;
+    match runtime.block_on(async { model.access_token().get("access_token_cleanup").await }) {
+        Err(e) => return Err(format!("get token error: {}", e)),
+        Ok(token) => expect(token.is_none()).to_equal(true)?,
+    }
+    for (user_id, _, _, exist) in dataset.iter() {
+        let cond = UserQueryCond {
+            user_id: Some(user_id),
+            account: None,
+        };
+        match runtime.block_on(async { model.user().get(&cond).await }) {
+            Err(e) => return Err(format!("get user error: {}", e)),
+            Ok(user) => {
+                if user.is_some() != *exist {
+                    return Err(format!("user {} exist: {}", user_id, user.is_some()));
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -2027,7 +2353,47 @@ fn test_post_login(
             }
             return Ok(None);
         }
+        StatusCode::TOO_MANY_REQUESTS => {
+            if !resp.text().contains(expect_error) {
+                return Err(format!("unexpected 429 page: {}", resp.text()));
+            }
+            return Ok(None);
+        }
         _ => return Err(format!("unexpect status code: {}", status)),
+    }
+}
+
+/// To post login with the peer address and `X-Forwarded-For`, and returns the status code.
+fn test_post_login_from(
+    runtime: &Runtime,
+    state: &routes::State,
+    params: &request::GetAuthRequest,
+    auth: (&str, &str),
+    peer: &str,
+    forwarded_for: Option<&str>,
+) -> Result<StatusCode, String> {
+    let app = Router::new().merge(routes::new_service(&state));
+    let body = serde_urlencoded::to_string(&request::PostLoginRequest {
+        account: auth.0.to_string(),
+        password: auth.1.to_string(),
+        state: serde_urlencoded::to_string(params).unwrap(),
+    })
+    .unwrap();
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri("/auth/oauth2/login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+    if let Some(value) = forwarded_for {
+        builder = builder.header("x-forwarded-for", value);
+    }
+    let req = match builder.body(Body::from(body)) {
+        Err(e) => return Err(format!("build request error: {}", e)),
+        Ok(req) => req,
+    };
+    match runtime.block_on(async { app.oneshot(req).await }) {
+        Err(e) => Err(format!("post login error: {}", e)),
+        Ok(resp) => Ok(resp.status()),
     }
 }
 
@@ -2265,7 +2631,7 @@ fn test_post_token_client(
     auth_header: Option<&str>,
     expect_status: StatusCode,
     expect_error: &str,
-) -> Result<Option<response::AccessToken>, String> {
+) -> Result<Option<response::ClientAccessToken>, String> {
     let app = Router::new().merge(routes::new_service(&state));
     let server = TestServer::new(app);
 
@@ -2296,11 +2662,12 @@ fn test_post_token_client(
     }
     match status {
         StatusCode::OK => {
-            let body: response::AccessToken = resp.json();
+            let body: response::ClientAccessToken = resp.json();
             if body.access_token.len() == 0 {
                 return Err("access token empty".to_string());
-            } else if body.refresh_token.len() == 0 {
-                return Err("refresh token empty".to_string());
+            } else if body.refresh_token.is_some() {
+                // RFC 6749 section 4.4.3.
+                return Err("should not have refresh token".to_string());
             } else if body.token_type.to_lowercase().as_str() != "bearer" {
                 return Err(format!("wrong token type: {}", body.token_type.as_str()));
             } else if body.expires_in == 0 {
@@ -2419,6 +2786,38 @@ fn test_post_refresh(
             return Ok(None);
         }
         _ => return Err(format!("unexpect status code: {}", status)),
+    }
+}
+
+/// To create another route state with the same database and the specified login configuration.
+fn new_routes_state(
+    runtime: &Runtime,
+    state: &TestState,
+    login: Login,
+) -> Result<routes::State, String> {
+    let mut sqlite_path = std::env::temp_dir();
+    sqlite_path.push(crate::TEST_SQLITE_PATH);
+    let conf = Config {
+        db: Some(DbConfig {
+            engine: Some(match state.mongodb.is_some() {
+                false => DbEngine::SQLITE.to_string(),
+                true => DbEngine::MONGODB.to_string(),
+            }),
+            mongodb: Some(MongoDbConfig {
+                url: Some(crate::TEST_MONGODB_URL.to_string()),
+                database: Some(crate::TEST_MONGODB_DB.to_string()),
+                pool_size: None,
+            }),
+            sqlite: Some(SqliteConfig {
+                path: Some(sqlite_path.to_str().unwrap().to_string()),
+            }),
+        }),
+        login: Some(login),
+        ..Default::default()
+    };
+    match runtime.block_on(async { routes::new_state("/auth", &conf).await }) {
+        Err(e) => Err(format!("create route state error: {}", e)),
+        Ok(state) => Ok(state),
     }
 }
 

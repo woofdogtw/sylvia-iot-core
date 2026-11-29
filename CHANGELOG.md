@@ -11,6 +11,9 @@
 - **sylvia-iot-corelib**: Add the `timestamp` module with `now_ms()` (the current time with milliseconds precision), `from_millis()` (milliseconds to `jiff::Timestamp`) and `serialize()` (serde serializer with the format of `strings::time_str()`).
 - **sylvia-iot-corelib**: Add the `client_config` module (the top level `client` configuration) for timeouts, CA certificates and skipping certificate verification of HTTP and message queue clients.
 - **sylvia-iot-corelib**: Add `strings::json_has_nul()` to check NUL characters in JSON.
+- **sylvia-iot-auth**: Delete unverified users whose `expiredAt` is older than `unverifiedUser.retention` (default 30 days) every `unverifiedUser.interval` (default 1 hour), together with their clients, tokens, authorization codes and login sessions.
+- **sylvia-iot-auth**: Limit login attempts. An account is locked for 1, 2, 4... minutes (up to 1 hour) after `login.accountMaxFailures` (default 5) consecutive failures, and one IP address can try `login.ipMaxAttempts` (default 20) times per minute. 0 disables the limit. The login page responds `429 Too Many Requests` with the `error` template variable. Add `login.trustedProxies` to read client IP addresses from `X-Forwarded-For`.
+- **sylvia-iot-auth**: Services can create unverified users with `POST /user` and verify them with `PATCH /user/{userId}`.
 - **sylvia-iot-coremgr**: Add `apiScheme` and `apiPort` of RabbitMQ and EMQX management APIs.
 - **sylvia-iot-sdk**: Re-export `client_config` and `timestamp` of **sylvia-iot-corelib** in `util`.
 - **sylvia-iot-sdk**: Add `status_watch()` and `wait_ready()` to `mq::ApplicationMgr` and `mq::NetworkMgr`.
@@ -27,6 +30,11 @@
 - **general-mq**: MQTT uses MQTT 5 with `rumqttc-v5-next` instead of MQTT 3.1.1 with `rumqttc`. The broker must support MQTT 5. MQTT receivers acknowledge messages in `ack()` and `nack()` instead of before handling them, and the new `receive_maximum` limits unacknowledged messages. `send_msg()` of reliable MQTT queues waits for PUBACK with `confirm_timeout_millis`, and receivers check SUBACK.
 - **general-mq**: Connections and queues detect status changes by events instead of checking every `reconnect_millis`. Errors of queue event handlers wrap the original errors as `source()`.
 - **sylvia-iot-corelib**: `logger::JsonEncoder` and `logger::Log4jEncoder` are public. `logger::init()` prints the error instead of panicking when a logger has been set.
+- **sylvia-iot-auth**: The client credentials grant uses the flow of `oxide-auth`. Client secrets are compared in constant time, and refresh tokens are not issued (RFC 6749 section 4.4.3).
+- **sylvia-iot-auth**: Unverified users cannot log in, use tokens or refresh tokens.
+- **sylvia-iot-auth**: `DELETE /user/{userId}` also deletes clients, tokens (including tokens issued to the user's clients), authorization codes and login sessions of the user.
+- **sylvia-iot-auth**: `routes::State` has `login_limiter`.
+- **sylvia-iot-coremgr**: `DELETE /user/{userId}` also deletes units owned by the user, including their resources in the broker and message brokers.
 - **sylvia-iot-coremgr**: The embedded rumqttd listens to MQTT 5 instead of MQTT 3.1.1.
 - **sylvia-iot-sdk**: `mq::Options` and `api::http::ClientOptions` are `#[non_exhaustive]` with `new()` and setters. `api::http::Error` and `mq::DataMqStatus` are `#[non_exhaustive]`. `api::http::Client::new()` returns `Result`.
 
@@ -36,8 +44,10 @@
 - **sylvia-iot-corelib**: `http::Json`, `http::Path` and `http::Query` reject NUL characters with `err_param`. SQLite statements were truncated at NUL characters and responded 503.
 - **sylvia-iot-auth**: Fix doc tests.
 - **sylvia-iot-auth**: OAuth2 APIs reject NUL characters in queries, forms and Basic authentication users.
+- **sylvia-iot-auth**: Fix configuration names of templates and API scopes in the configuration document.
 - **sylvia-iot-broker**: SQLite `add_bulk()` of devices and device routes changed values containing `);`.
 - **sylvia-iot-broker**: Drop network messages with NUL characters, and respond `err_param` to application downlink data with NUL characters. Database errors of these messages caused NACK and redelivery endlessly.
+- **sylvia-iot-broker**: Fix the path of `DELETE /broker/api/v1/unit/user/{userId}` in the API document.
 - **sylvia-iot-data**: Drop messages with NUL characters. Database errors of these messages caused NACK and redelivery endlessly.
 - **sylvia-iot-sdk**: Fix doc tests.
 

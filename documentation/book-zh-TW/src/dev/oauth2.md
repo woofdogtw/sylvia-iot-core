@@ -16,8 +16,10 @@ Sylvia-IoT 的 HTTP API 需要透過 OAuth2 取得令牌（access token）來存
 
 使用 **coremgr-cli** 可以使用上述的資訊取得令牌，如果您想建立自己的帳號和客戶端，除了使用 CLI，以下將說明帳號的細節。
 
-- 帳號的部分，密碼是結合了 **鹽**（salt）和 [**PBKDF2**](https://en.wikipedia.org/wiki/PBKDF2) 加密的結果，迭代次數 **10000**。
+- 帳號的部分，密碼是結合了 **鹽**（salt）以 [**PBKDF2**](https://en.wikipedia.org/wiki/PBKDF2)-HMAC-SHA256 雜湊的結果，迭代次數 **600000**，格式為 `$pbkdf2-sha256$i=600000$[十六進位雜湊值]`。
 把 `salt` 和 `password` 替換成您指定的鹽和雜湊運算後的密碼即可。其他欄位也可以替換成您指定的。
+    - 舊版沒有前綴的雜湊值（迭代 10000 次）仍可登入，並會在登入後自動升級。
+    - 帳號必須設定 `verifiedAt`，且沒有被停用（`disabledAt`）或過期（`expiredAt`）才能登入。
 - 客戶端的部分，替換 `clientId` 和 `redirectUri`。重新導向網址（redirect URI）的部分需要帶入客戶端的位址。
 假如您的服務需要透過 **http://localhost** 或是 **https://network.example.com** 存取，且接收 authorization code 的路徑在 **/network/redirect**，那內容可以填入 `["http://localhost/network/redirect","https://network.example.com/network/redirect"]`。
 
@@ -117,6 +119,7 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
         - `password`: 密碼。
             - 由於使用明碼，建議使用 HTTPS 以及可信任的瀏覽器元件（webview）。
         - `state`: 前一個步驟中的 state 內容。
+    - 登入嘗試次數會依帳號和 IP 位址限制，超過時會回應 `429 Too Many Requests` 並顯示登入頁面。請參考 [**設定檔**](../guide/configuration.md) 中的 `auth.login`。
 - `GET /auth/oauth2/authorize`
     - 認證客戶端參數與 session ID，然後顯示客戶端的權限需求。
     - Query 參數會在前一個步驟後自動帶入。
@@ -133,10 +136,13 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
 - `POST /auth/oauth2/token`
     - 認證客戶端資訊以及 authorization code，並產生令牌。
     - HTTP body 參數：
-        - `grant_type`: 必須為 `authorization_code`。
-        - `code`: authorization code 的值。
-        - `redirect_uri`: 客戶端得重新導向位址。
-        - `client_id`: 客戶端識別碼。
+        - `grant_type`: `authorization_code`，或是 client credentials 流程使用 `client_credentials`。
+        - `code`: authorization code 的值。僅用於 `authorization_code`。
+        - `redirect_uri`: 客戶端的重新導向位址。僅用於 `authorization_code`。
+        - `client_id`: 客戶端識別碼。用於沒有 secret 的客戶端。
+        - `scope`: (**可選**) 存取權限範圍。僅用於 `client_credentials`。
+    - 有 secret 的客戶端必須使用 HTTP Basic 認證（`Authorization: Basic` 搭配 `client_id:client_secret`），而不是 `client_id`。
+    - Client credentials 流程僅限有 secret 的客戶端。令牌的擁有者是該客戶端的擁有者，且不會產生 refresh token。
     - 回傳內容：
         - `access_token`: 令牌。可存取 Sylvia-IoT HTTP API。
         - `refresh_token`: 當令牌失效時，以此重新取得令牌。
@@ -161,6 +167,7 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
 - `scope_path`: 這個用來決定按下「登入」按鈕時要發送 `POST /login` 請求的位址。
     - Sylvia-IoT 的預設是 `SCHEME://SERVER_HOST/auth`。`SCHEME://SERVER_HOST` 是 `GET /auth` 時候的資訊。
 - `state`: 當 `GET /auth` 成功時，**sylvia-iot-auth** 會產生 state 內容並帶入樣板中。
+- `error`:（選用）登入嘗試超過限制時的錯誤訊息，例如「嘗試次數太多」。其他情況下沒有定義。
 
 在客戶端授權畫面，請預留以下的變數：
 
@@ -170,5 +177,5 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
 
 您可以只實作登入或是授權網頁的內容，並且提供 [**設定檔**](../guide/configuration.md) 中的下列參數：
 
-- `auth.db.templates.login`: 登入頁面樣板的路徑。
-- `auth.db.templates.grant`: 授權頁面樣板的路徑。
+- `auth.templates.login`: 登入頁面樣板的路徑。
+- `auth.templates.grant`: 授權頁面樣板的路徑。

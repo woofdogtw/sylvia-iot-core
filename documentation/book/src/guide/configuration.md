@@ -79,16 +79,21 @@ provided in the **Authentication Service** section for more details.
 
 ## Authentication Service (auth)
 
-| JSON5                     | CLI Parameters            | Environment Variables     | Default                   | Description |
-| -                         | -                         | -                         | -                         | - |
-| auth.db.engine            | auth.db.engine            | AUTH_DB_ENGINE            | sqlite                    | Database type |
-| auth.db.mongodb.url       | auth.db.mongodb.url       | AUTH_DB_MONGODB_URL       | mongodb://localhost:27017 | MongoDB connection URL |
-| auth.db.mongodb.database  | auth.db.mongodb.database  | AUTH_DB_MONGODB_DATABASE  | auth                      | MongoDB database name |
-| auth.db.mongodb.poolSize  | auth.db.mongodb.poolsize  | AUTH_DB_MONGODB_POOLSIZE  |                           | Maximum number of MongoDB connections |
-| auth.db.sqlite.path       | auth.db.sqlite.path       | AUTH_DB_SQLITE_PATH       | auth.db                   | SQLite file location |
-| auth.db.templates.login   | auth.db.templates         | AUTH_TEMPLATES            |                           | Login page template file location |
-| auth.db.templates.grant   | auth.db.templates         | AUTH_TEMPLATES            |                           | Authorization page template file location |
-| auth.db.apiScopes         | auth.api-scopes           | AUTH_API_SCOPES           |                           | API scope settings |
+| JSON5                         | CLI Parameters                  | Environment Variables           | Default                   | Description |
+| -                             | -                               | -                               | -                         | - |
+| auth.db.engine                | auth.db.engine                  | AUTH_DB_ENGINE                  | sqlite                    | Database type |
+| auth.db.mongodb.url           | auth.db.mongodb.url             | AUTH_DB_MONGODB_URL             | mongodb://localhost:27017 | MongoDB connection URL |
+| auth.db.mongodb.database      | auth.db.mongodb.database        | AUTH_DB_MONGODB_DATABASE        | auth                      | MongoDB database name |
+| auth.db.mongodb.poolSize      | auth.db.mongodb.poolsize        | AUTH_DB_MONGODB_POOLSIZE        |                           | Maximum number of MongoDB connections |
+| auth.db.sqlite.path           | auth.db.sqlite.path             | AUTH_DB_SQLITE_PATH             | auth.db                   | SQLite file location |
+| auth.templates.login          | auth.templates                  | AUTH_TEMPLATES                  |                           | Login page template file location |
+| auth.templates.grant          | auth.templates                  | AUTH_TEMPLATES                  |                           | Authorization page template file location |
+| auth.apiScopes                | auth.api-scopes                 | AUTH_API_SCOPES                 |                           | API scope settings |
+| auth.unverifiedUser.retention | auth.unverified-user.retention  | AUTH_UNVERIFIED_USER_RETENTION  | 2592000                   | Seconds to keep expired unverified users before deleting them |
+| auth.unverifiedUser.interval  | auth.unverified-user.interval   | AUTH_UNVERIFIED_USER_INTERVAL   | 3600                      | Seconds between checks of expired unverified users |
+| auth.login.trustedProxies     | auth.login.trusted-proxies      | AUTH_LOGIN_TRUSTED_PROXIES      |                           | Trusted reverse proxies |
+| auth.login.accountMaxFailures | auth.login.account-max-failures | AUTH_LOGIN_ACCOUNT_MAX_FAILURES | 5                         | Consecutive failures to lock an account, 0 to disable |
+| auth.login.ipMaxAttempts      | auth.login.ip-max-attempts      | AUTH_LOGIN_IP_MAX_ATTEMPTS      | 20                        | Maximum attempts of one IP address per minute, 0 to disable |
 
 ### Detailed Explanation
 
@@ -103,6 +108,29 @@ provided in the **Authentication Service** section for more details.
         --auth.templates='{"login":"xxx"}'
         ```
     - For more details, please refer to [**OAuth2 Authentication**](../dev/oauth2.md).
+- Unverified users:
+    - Users created with `expiredAt` are unverified until they are verified. Unverified users cannot
+      log in.
+    - Unverified users whose `expiredAt` is older than `retention` seconds are deleted with their
+      clients, tokens and login sessions. The check runs every `interval` seconds.
+- Login limits:
+    - An account is locked after `accountMaxFailures` (default 5) consecutive failures. The lock
+      time starts from 1 minute and doubles for each further failure, up to 1 hour. A successful
+      login clears the failures.
+    - One IP address can try at most `ipMaxAttempts` (default 20) times per minute.
+    - Set `accountMaxFailures` or `ipMaxAttempts` to 0 to disable the limit.
+    - The login page shows "too many attempts" with **429 Too Many Requests** when the limit is
+      reached, whether the account exists or not. Custom login templates can show the `error`
+      variable.
+    - The counters are kept in memory of each instance.
+- Trusted proxies:
+    - IP addresses or CIDR networks of reverse proxies, such as `["10.0.0.0/8", "127.0.0.1"]`.
+    - The client IP address is read from `X-Forwarded-For` only when the request comes from a
+      trusted proxy. Otherwise, the peer address is used.
+    - Both command-line parameters and environment variables should use JSON strings. For example:
+        ```
+        --auth.login.trusted-proxies='["10.0.0.0/8"]'
+        ```
 - API scopes
     - The **auth** module provides the following scopes that can be configured for corresponding
       APIs to limit the scope of access for clients:

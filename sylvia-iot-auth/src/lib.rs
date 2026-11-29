@@ -4,7 +4,7 @@
 //!
 //! - OAuth2 authorization that supports the following grant flows:
 //!     - Authorization code
-//!     - Client credentials (to be implemented)
+//!     - Client credentials
 //! - User management.
 //! - Client management.
 //!

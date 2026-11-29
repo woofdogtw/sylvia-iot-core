@@ -4,6 +4,7 @@ use axum::{
     Router,
     body::Body,
     extract::{Path, Request, State},
+    http::{StatusCode, header},
     response::IntoResponse,
     routing,
 };
@@ -16,7 +17,7 @@ use serde_json::{Deserializer, Map, Value};
 
 use sylvia_iot_corelib::err::ErrResp;
 
-use super::{super::State as AppState, ListResp, api_bridge, list_api_bridge};
+use super::{super::State as AppState, ListResp, api_bridge, list_api_bridge, unit};
 
 #[derive(Deserialize)]
 struct UserIdPath {
@@ -222,6 +223,8 @@ async fn patch_admin_user(
 }
 
 /// `DELETE /{base}/api/v1/user/{userId}`
+///
+/// Deletes the user in auth first (auth checks the permission), then deletes units of the user.
 async fn delete_admin_user(
     state: State<AppState>,
     Path(param): Path<UserIdPath>,
@@ -231,5 +234,16 @@ async fn delete_admin_user(
     let api_path = format!("{}/api/v1/user/{}", state.auth_base, param.user_id);
     let client = state.client.clone();
 
-    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+    let token = req.headers().get(header::AUTHORIZATION).cloned();
+    let resp = api_bridge(FN_NAME, &client, req, api_path.as_str()).await;
+    if resp.status() != StatusCode::NO_CONTENT {
+        return resp;
+    }
+    if let Some(token) = token {
+        let user_id = param.user_id.as_str();
+        if let Err(resp) = unit::delete_user_units(FN_NAME, &state, &token, user_id).await {
+            return resp;
+        }
+    }
+    resp
 }

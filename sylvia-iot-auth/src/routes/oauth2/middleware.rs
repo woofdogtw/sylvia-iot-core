@@ -12,7 +12,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use futures::future::BoxFuture;
-use jiff::Timestamp;
 use oxide_auth::code_grant::resource::{Error as ResourceError, Request as OxideResourceRequest};
 use oxide_auth_async::code_grant;
 use tower::{Layer, Service};
@@ -137,13 +136,9 @@ where
                         return Ok(e.into_response());
                     }
                     Some(user) => {
-                        // Tokens of disabled or expired users are invalid, the same as logging in.
-                        if user.disabled_at.is_some()
-                            || user
-                                .expired_at
-                                .is_some_and(|expired_at| Timestamp::now() >= expired_at)
-                        {
-                            let e = ErrResp::ErrAuth(Some("user disabled or expired".to_string()));
+                        // Tokens of inactive users are invalid, the same as logging in.
+                        if !user.is_active() {
+                            let e = ErrResp::ErrAuth(Some("user inactive".to_string()));
                             return Ok(e.into_response());
                         }
                         if let Some((api_roles, api_scopes)) = role_scopes.get(req.method()) {

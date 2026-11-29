@@ -47,6 +47,7 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
                 "POST /user with invalid parameters",
                 userapi::post_admin_invalid_param,
             );
+            context.it("POST /user by services", userapi::post_admin_service);
             context.it(
                 "POST /user with invalid token",
                 userapi::post_admin_invalid_token,
@@ -111,6 +112,10 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
             context.it(
                 "PATCH /user/{userId} with invalid parameters",
                 userapi::patch_admin_invalid_param,
+            );
+            context.it(
+                "PATCH /user/{userId} by services",
+                userapi::patch_admin_service,
             );
             context.it(
                 "PATCH /user/{userId} with invalid token",

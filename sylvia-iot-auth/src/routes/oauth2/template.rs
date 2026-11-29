@@ -38,6 +38,9 @@ pub const LOGIN: &'static str = "\
     <form action=\"{{scope_path}}/oauth2/login\" method=\"post\">\
         <h2 class=\"text-center\">Log in</h2>\
         <input type=\"hidden\" name=\"state\" value=\"{{state}}\">\
+        {% if error %}\
+        <div class=\"alert alert-danger\" role=\"alert\">{{error}}</div>\
+        {% endif %}\
         <div class=\"form-group\">\
             <input type=\"text\" class=\"form-control\" name=\"account\" placeholder=\"Username\" required autofocus>\
         </div>\
