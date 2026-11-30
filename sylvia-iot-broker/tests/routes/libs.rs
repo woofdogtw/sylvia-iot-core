@@ -36,7 +36,7 @@ use sylvia_iot_broker::{
     },
     routes,
 };
-use sylvia_iot_corelib::{constants::DbEngine, err, strings};
+use sylvia_iot_corelib::{constants::DbEngine, err, msg::Format, strings};
 
 use crate::{TestState, WAIT_COUNT, WAIT_TICK};
 
@@ -110,6 +110,7 @@ pub fn create_unit(name: &str, owner_id: &str) -> Unit {
 pub fn create_application(name: &str, host: &str, unit_id: &str) -> Application {
     let now = Timestamp::now();
     Application {
+        format: Format::Json,
         application_id: name.to_string(),
         code: name.to_string(),
         unit_id: unit_id.to_string(),
@@ -126,6 +127,7 @@ pub fn create_application(name: &str, host: &str, unit_id: &str) -> Application 
 pub fn create_network(name: &str, host: &str, unit_id: &str) -> Network {
     let now = Timestamp::now();
     Network {
+        format: Format::Json,
         network_id: name.to_string(),
         code: name.to_string(),
         unit_id: match unit_id.len() {

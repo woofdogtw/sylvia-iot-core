@@ -23,9 +23,15 @@ use general_mq::{
     },
 };
 
+use sylvia_iot_corelib::{
+    msg::{self as msg_util, Format},
+    timestamp,
+};
+
 use super::{
-    Connection, DataMqStatus, MgrStatus, Options, conn_key, get_connection, new_data_queues,
-    prefetch_value, remove_connection, serialize_hex,
+    Connection, DataMqStatus, MgrStatus, Options, conn_key, get_connection,
+    msg::{self, Message as _},
+    new_data_queues, prefetch_value, remove_connection, serialize_hex,
 };
 
 /// Uplink data from broker to application.
@@ -325,18 +331,30 @@ impl ApplicationMgr {
             return Err(Box::new(err));
         }
 
-        let payload = serde_json::to_vec(&DlDataInner {
-            correlation_id: data.correlation_id.as_str(),
-            device_id: data.device_id.as_deref(),
-            network_code: data.network_code.as_deref(),
-            network_addr: data.network_addr.as_deref(),
-            data: data.data.as_slice(),
-            extension: data.extension.as_ref(),
-        })?;
+        let payload = match self.opts.format {
+            Format::Json => serde_json::to_vec(&DlDataInner {
+                correlation_id: data.correlation_id.as_str(),
+                device_id: data.device_id.as_deref(),
+                network_code: data.network_code.as_deref(),
+                network_addr: data.network_addr.as_deref(),
+                data: data.data.as_slice(),
+                extension: data.extension.as_ref(),
+            })?,
+            Format::Protobuf => msg::ApplicationDlData {
+                correlation_id: data.correlation_id.clone(),
+                device_id: data.device_id.clone(),
+                network_code: data.network_code.clone(),
+                network_addr: data.network_addr.clone(),
+                data: data.data.clone(),
+                extension: data.extension.as_ref().map(msg_util::json_to_bytes),
+            }
+            .encode_to_vec(),
+        };
         let queue = { (*self.dldata.lock().unwrap()).clone() };
-        queue.check_msg_size(payload.len())?;
+        queue.check_msg_size(payload.len(), self.opts.format.content_type())?;
+        let content_type = self.opts.format.content_type();
         task::spawn(async move {
-            let _ = queue.send_msg(payload).await;
+            let _ = queue.send_msg(payload, content_type).await;
         });
         Ok(())
     }
@@ -383,50 +401,66 @@ impl MessageHandler for MgrMqEventHandler {
         const _FN_NAME: &'static str = "ApplicationMgr.on_message";
 
         let queue_name = queue.name();
+        let format = match Format::from_content_type(msg.content_type()) {
+            None => {
+                let _ = msg.ack().await;
+                return;
+            }
+            Some(format) => format,
+        };
         if queue_name.cmp(self.mgr.uldata.lock().unwrap().name()) == Ordering::Equal {
-            let data = match serde_json::from_slice::<UlDataInner>(msg.payload()) {
-                Err(_) => {
-                    let _ = msg.ack().await;
-                    return;
-                }
-                Ok(data) => {
-                    let data_bytes = match data.data.len() {
-                        0 => vec![],
-                        _ => match hex::decode(data.data.as_ref()) {
+            let data = match format {
+                Format::Protobuf => match decode_uldata(msg.payload()) {
+                    Err(_) => {
+                        let _ = msg.ack().await;
+                        return;
+                    }
+                    Ok(data) => data,
+                },
+                Format::Json => match serde_json::from_slice::<UlDataInner>(msg.payload()) {
+                    Err(_) => {
+                        let _ = msg.ack().await;
+                        return;
+                    }
+                    Ok(data) => {
+                        let data_bytes = match data.data.len() {
+                            0 => vec![],
+                            _ => match hex::decode(data.data.as_ref()) {
+                                Err(_) => {
+                                    let _ = msg.ack().await;
+                                    return;
+                                }
+                                Ok(data) => data,
+                            },
+                        };
+                        let time = match data.time.parse::<Timestamp>() {
                             Err(_) => {
                                 let _ = msg.ack().await;
                                 return;
                             }
-                            Ok(data) => data,
-                        },
-                    };
-                    let time = match data.time.parse::<Timestamp>() {
-                        Err(_) => {
-                            let _ = msg.ack().await;
-                            return;
+                            Ok(time) => time,
+                        };
+                        let publish = match data.publish.parse::<Timestamp>() {
+                            Err(_) => {
+                                let _ = msg.ack().await;
+                                return;
+                            }
+                            Ok(publish) => publish,
+                        };
+                        UlData {
+                            data_id: data.data_id,
+                            time,
+                            publish,
+                            device_id: data.device_id,
+                            network_id: data.network_id,
+                            network_code: data.network_code,
+                            network_addr: data.network_addr,
+                            is_public: data.is_public,
+                            data: data_bytes,
+                            extension: data.extension,
                         }
-                        Ok(time) => time,
-                    };
-                    let publish = match data.publish.parse::<Timestamp>() {
-                        Err(_) => {
-                            let _ = msg.ack().await;
-                            return;
-                        }
-                        Ok(publish) => publish,
-                    };
-                    UlData {
-                        data_id: data.data_id,
-                        time,
-                        publish,
-                        device_id: data.device_id,
-                        network_id: data.network_id,
-                        network_code: data.network_code,
-                        network_addr: data.network_addr,
-                        is_public: data.is_public,
-                        data: data_bytes,
-                        extension: data.extension,
                     }
-                }
+                },
             };
             let handler = { self.mgr.handler.lock().unwrap().clone() };
             let _ = match handler.on_uldata(&self.mgr, Box::new(data)).await {
@@ -434,7 +468,7 @@ impl MessageHandler for MgrMqEventHandler {
                 Ok(_) => msg.ack().await,
             };
         } else if queue_name.cmp(self.mgr.dldata_resp.lock().unwrap().name()) == Ordering::Equal {
-            let data = match serde_json::from_slice::<DlDataResp>(msg.payload()) {
+            let data = match decode_dldata_resp(msg.payload(), format) {
                 Err(_) => {
                     let _ = msg.ack().await;
                     return;
@@ -447,7 +481,7 @@ impl MessageHandler for MgrMqEventHandler {
                 Ok(_) => msg.ack().await,
             };
         } else if queue_name.cmp(self.mgr.dldata_result.lock().unwrap().name()) == Ordering::Equal {
-            let data = match serde_json::from_slice::<DlDataResult>(msg.payload()) {
+            let data = match decode_dldata_result(msg.payload(), format) {
                 Err(_) => {
                     let _ = msg.ack().await;
                     return;
@@ -459,6 +493,55 @@ impl MessageHandler for MgrMqEventHandler {
                 Err(_) => msg.nack().await,
                 Ok(_) => msg.ack().await,
             };
+        }
+    }
+}
+
+fn decode_uldata(payload: &[u8]) -> Result<UlData, String> {
+    let data = msg::ApplicationUlData::decode(payload).map_err(|e| e.to_string())?;
+    let extension = match data.extension.as_ref() {
+        None => None,
+        Some(ext) => Some(msg_util::bytes_to_json(ext)?),
+    };
+    Ok(UlData {
+        data_id: data.data_id,
+        time: timestamp::from_millis(data.time),
+        publish: timestamp::from_millis(data.publish),
+        device_id: data.device_id,
+        network_id: data.network_id,
+        network_code: data.network_code,
+        network_addr: data.network_addr,
+        is_public: data.is_public,
+        data: data.data,
+        extension,
+    })
+}
+
+fn decode_dldata_resp(payload: &[u8], format: Format) -> Result<DlDataResp, String> {
+    match format {
+        Format::Json => serde_json::from_slice::<DlDataResp>(payload).map_err(|e| e.to_string()),
+        Format::Protobuf => {
+            let data = msg::ApplicationDlDataResp::decode(payload).map_err(|e| e.to_string())?;
+            Ok(DlDataResp {
+                correlation_id: data.correlation_id,
+                data_id: data.data_id,
+                error: data.error,
+                message: data.message,
+            })
+        }
+    }
+}
+
+fn decode_dldata_result(payload: &[u8], format: Format) -> Result<DlDataResult, String> {
+    match format {
+        Format::Json => serde_json::from_slice::<DlDataResult>(payload).map_err(|e| e.to_string()),
+        Format::Protobuf => {
+            let data = msg::DlDataResult::decode(payload).map_err(|e| e.to_string())?;
+            Ok(DlDataResult {
+                data_id: data.data_id,
+                status: data.status,
+                message: data.message,
+            })
         }
     }
 }

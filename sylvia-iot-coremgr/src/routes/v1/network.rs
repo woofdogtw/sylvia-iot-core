@@ -24,6 +24,7 @@ use sylvia_iot_broker::libs::mq::MAX_DATA_MSG_SIZE;
 use sylvia_iot_corelib::{
     err::ErrResp,
     http::{Json, Path},
+    msg::Format,
     role::Role,
     strings,
 };
@@ -63,6 +64,8 @@ struct Network {
     modified_at: String,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    #[serde(default)]
+    format: Format,
     name: String,
     info: Map<String, Value>,
 }
@@ -82,6 +85,7 @@ struct CsvItem {
     modified_at: String,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    format: Format,
     name: String,
     info: Option<String>,
 }
@@ -97,7 +101,7 @@ struct UlData {
 }
 
 const CSV_FIELDS: &'static [u8] =
-    b"\xEF\xBB\xBFnetworkId,code,unitId,createdAt,modifiedAt,hostUri,name,info\n";
+    b"\xEF\xBB\xBFnetworkId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,format,name,info\n";
 
 pub fn new_service(scope_path: &str, state: &AppState) -> Router {
     Router::new().nest(
@@ -413,6 +417,7 @@ async fn get_network_list(state: State<AppState>, req: Request) -> impl IntoResp
                                 created_at: v.created_at,
                                 modified_at: v.modified_at,
                                 host_uri: v.host_uri,
+                                format: v.format,
                                 name: v.name,
                                 info: None,
                             };
@@ -555,6 +560,7 @@ async fn patch_network(
 
     let data = &body.data;
     if data.host_uri.is_none()
+        && data.format.is_none()
         && data.name.is_none()
         && data.info.is_none()
         && data.ttl.is_none()
@@ -599,6 +605,7 @@ async fn patch_network(
     }
 
     let mut patch_data = request::PatchNetworkData {
+        format: data.format.clone(),
         name: data.name.clone(),
         info: data.info.clone(),
         ..Default::default()
@@ -685,7 +692,11 @@ async fn patch_network(
     }
 
     // Send request body to the sylvia-iot-broker.
-    if patch_data.host_uri.is_some() || patch_data.name.is_some() || patch_data.info.is_some() {
+    if patch_data.host_uri.is_some()
+        || patch_data.format.is_some()
+        || patch_data.name.is_some()
+        || patch_data.info.is_some()
+    {
         let network_id = param.network_id.as_str();
         let uri = format!("{}/api/v1/network/{}", broker_base, network_id);
         let mut builder = client

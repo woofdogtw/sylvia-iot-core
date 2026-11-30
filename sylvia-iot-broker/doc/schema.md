@@ -23,6 +23,7 @@
         createdAt: Date,                // creation time
         modifiedAt: Date,               // modification time
         hostUri: string,                // host URI for the queues
+        format: string,                 // format of messages that the broker sends: json, protobuf
         name: string,                   // display name
         info: object                    // other information
     }
@@ -41,6 +42,7 @@
         createdAt: Date,                // creation time
         modifiedAt: Date,               // modification time
         hostUri: string,                // host URI for the queues
+        format: string,                 // format of messages that the broker sends: json, protobuf
         name: string,                   // display name
         info: object                    // other information
     }

@@ -166,6 +166,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             host_uri: TEST_AMQP_HOST_URI.to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     let network_id = match libs::create_network(runtime, routes_state, TOKEN_MANAGER, &network) {

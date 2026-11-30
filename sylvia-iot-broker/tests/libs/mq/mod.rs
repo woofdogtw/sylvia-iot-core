@@ -33,9 +33,23 @@ pub fn suite(mq_engine: &'static str) -> Suite<TestState> {
             context.it("close()", application::close);
 
             context.it("uldata", application::uldata);
+            context.it("uldata in protobuf", application::uldata_protobuf);
             context.it("dldata", application::dldata);
+            context.it("dldata in protobuf", application::dldata_protobuf);
             context.it("dldata with wrong parameters", application::dldata_wrong);
+            context.it(
+                "dldata in protobuf with wrong parameters",
+                application::dldata_wrong_protobuf,
+            );
             context.it("dldata-result", application::dldata_result);
+            context.it(
+                "dldata-result in protobuf",
+                application::dldata_result_protobuf,
+            );
+            context.it(
+                "uldata with changing format",
+                application::uldata_switch_format,
+            );
 
             context.after_each(after_each_fn);
         });
@@ -47,14 +61,27 @@ pub fn suite(mq_engine: &'static str) -> Suite<TestState> {
             context.it("close()", network::close);
 
             context.it("uldata", network::uldata);
+            context.it("uldata in protobuf", network::uldata_protobuf);
             context.it("uldata with wrong parameters", network::uldata_wrong);
+            context.it(
+                "uldata in protobuf with wrong parameters",
+                network::uldata_wrong_protobuf,
+            );
             context.it("dldata", network::dldata);
+            context.it("dldata in protobuf", network::dldata_protobuf);
             context.it("dldata-result", network::dldata_result);
+            context.it("dldata-result in protobuf", network::dldata_result_protobuf);
             context.it(
                 "dldata-result with wrong parameters",
                 network::dldata_result_wrong,
             );
+            context.it(
+                "dldata-result in protobuf with wrong parameters",
+                network::dldata_result_wrong_protobuf,
+            );
             context.it("ctrl", network::ctrl);
+            context.it("ctrl in protobuf", network::ctrl_protobuf);
+            context.it("dldata with changing format", network::dldata_switch_format);
 
             context.after_each(after_each_fn);
         });
@@ -62,6 +89,7 @@ pub fn suite(mq_engine: &'static str) -> Suite<TestState> {
         context.describe("control channel", |context| {
             context.it("new()", control::new);
             context.it("new() with wrong opts", control::new_wrong_opts);
+            context.it("encode() and decode()", control::encode_decode);
 
             context.after_each(after_each_fn);
         });

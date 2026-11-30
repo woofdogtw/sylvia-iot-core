@@ -18,7 +18,8 @@ use general_mq::{
     Queue,
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
 };
-use sylvia_iot_corelib::strings;
+use sylvia_iot_broker::libs::mq::msg::{self, Format, Message as _};
+use sylvia_iot_corelib::{strings, timestamp};
 
 use super::{super::config::DataData as DataMqConfig, Connection, new_data_queue};
 use crate::models::{
@@ -204,20 +205,9 @@ impl MessageHandler for DataHandler {
         const FN_NAME: &'static str = "DataHandler::on_message";
         let queue_name = queue.name();
 
-        if strings::json_has_nul(msg.payload()) {
-            warn!("[{}] {} NUL character", FN_NAME, queue_name);
-            if let Err(e) = msg.ack().await {
-                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-            }
-            return;
-        }
-        let data_msg = match serde_json::from_slice::<RecvDataMsg>(msg.payload()) {
+        let data_msg = match decode(msg.as_ref()) {
             Err(e) => {
-                let src_str: String = String::from_utf8_lossy(msg.payload()).into();
-                warn!(
-                    "[{}] {} parse JSON error: {}, src: {}",
-                    FN_NAME, queue_name, e, src_str
-                );
+                warn!("[{}] {} decode error: {}", FN_NAME, queue_name, e);
                 if let Err(e) = msg.ack().await {
                     error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
                 }
@@ -225,311 +215,341 @@ impl MessageHandler for DataHandler {
             }
             Ok(msg) => msg,
         };
-        match data_msg {
-            RecvDataMsg::AppDlData { data } => {
-                let data = ApplicationDlData {
-                    data_id: data.data_id,
-                    proc: match data.proc.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse application_dldata proc \"{}\" error: {}",
-                                FN_NAME, queue_name, data.proc, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(proc) => proc,
-                    },
-                    resp: None,
-                    status: data.status,
-                    unit_id: data.unit_id,
-                    device_id: data.device_id,
-                    network_code: data.network_code,
-                    network_addr: data.network_addr,
-                    profile: data.profile,
-                    data: data.data,
-                    extension: data.extension,
-                };
-                let mut is_err = false;
-                if let Err(e) = self.model.application_dldata().add(&data).await {
-                    error!(
-                        "[{}] {} add application_dldata error: {}",
-                        FN_NAME, queue_name, e
-                    );
-                    is_err = true;
-                }
-                if is_err {
-                    time::sleep(Duration::from_secs(1)).await;
-                    if let Err(e) = msg.nack().await {
-                        error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
-                    }
-                    return;
-                }
-            }
-            RecvDataMsg::AppDlDataResult { data } => {
+        let result = match data_msg {
+            msg::DataKind::ApplicationUlData(data) => match to_app_uldata(data) {
+                Err(e) => Err(e),
+                Ok(data) => Ok(self
+                    .model
+                    .application_uldata()
+                    .add(&data)
+                    .await
+                    .map_err(|e| e.to_string())),
+            },
+            msg::DataKind::ApplicationDlData(data) => match to_app_dldata(data) {
+                Err(e) => Err(e),
+                Ok(data) => Ok(self
+                    .model
+                    .application_dldata()
+                    .add(&data)
+                    .await
+                    .map_err(|e| e.to_string())),
+            },
+            msg::DataKind::ApplicationDlDataResult(data) => {
                 // FIXME: wait 1 second to wait for the associated dldata has been written in DB.
                 time::sleep(Duration::from_secs(1)).await;
-
                 let cond = ApplicationDlDataCond {
                     data_id: data.data_id.as_str(),
                 };
                 let updates = ApplicationDlDataUpdate {
-                    resp: match data.resp.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse application_dldata resp \"{}\" error: {}",
-                                FN_NAME, queue_name, data.resp, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(resp) => resp,
-                    },
+                    resp: timestamp::from_millis(data.resp),
                     status: data.status,
                 };
-                let mut is_err = false;
-                if let Err(e) = self
+                Ok(self
                     .model
                     .application_dldata()
                     .update(&cond, &updates)
                     .await
-                {
-                    error!(
-                        "[{}] {} update application_dldata error: {}",
-                        FN_NAME, queue_name, e
-                    );
-                    is_err = true;
-                }
-                if is_err {
-                    time::sleep(Duration::from_secs(1)).await;
-                    if let Err(e) = msg.nack().await {
-                        error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
-                    }
-                    return;
-                }
+                    .map_err(|e| e.to_string()))
             }
-            RecvDataMsg::AppUlData { data } => {
-                let data = ApplicationUlData {
-                    data_id: data.data_id,
-                    proc: match data.proc.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse application_uldata proc \"{}\" error: {}",
-                                FN_NAME, queue_name, data.proc, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(proc) => proc,
-                    },
-                    publish: match data.publish.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse application_uldata publish \"{}\" error: {}",
-                                FN_NAME, queue_name, data.publish, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(publish) => publish,
-                    },
-                    unit_code: data.unit_code,
-                    network_code: data.network_code,
-                    network_addr: data.network_addr,
-                    unit_id: data.unit_id,
-                    device_id: data.device_id,
-                    time: match data.time.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse application_uldata time \"{}\" error: {}",
-                                FN_NAME, queue_name, data.time, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(time) => time,
-                    },
-                    profile: data.profile,
-                    data: data.data,
-                    extension: data.extension,
-                };
-                let mut is_err = false;
-                if let Err(e) = self.model.application_uldata().add(&data).await {
-                    error!(
-                        "[{}] {} add application_uldata error: {}",
-                        FN_NAME, queue_name, e
-                    );
-                    is_err = true;
-                }
-                if is_err {
-                    time::sleep(Duration::from_secs(1)).await;
-                    if let Err(e) = msg.nack().await {
-                        error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
-                    }
-                    return;
-                }
-            }
-            RecvDataMsg::NetDlData { data } => {
-                let data = NetworkDlData {
-                    data_id: data.data_id,
-                    proc: match data.proc.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse network_dldata proc \"{}\" error: {}",
-                                FN_NAME, queue_name, data.proc, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(proc) => proc,
-                    },
-                    publish: match data.publish.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse network_dldata publish \"{}\" error: {}",
-                                FN_NAME, queue_name, data.publish, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(publish) => publish,
-                    },
-                    resp: None,
-                    status: data.status,
-                    unit_id: data.unit_id,
-                    device_id: data.device_id,
-                    network_code: data.network_code,
-                    network_addr: data.network_addr,
-                    profile: data.profile,
-                    data: data.data,
-                    extension: data.extension,
-                };
-                let mut is_err = false;
-                if let Err(e) = self.model.network_dldata().add(&data).await {
-                    error!(
-                        "[{}] {} add network_dldata error: {}",
-                        FN_NAME, queue_name, e
-                    );
-                    is_err = true;
-                }
-                if is_err {
-                    time::sleep(Duration::from_secs(1)).await;
-                    if let Err(e) = msg.nack().await {
-                        error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
-                    }
-                    return;
-                }
-            }
-            RecvDataMsg::NetDlDataResult { data } => {
+            msg::DataKind::NetworkUlData(data) => match to_net_uldata(data) {
+                Err(e) => Err(e),
+                Ok(data) => Ok(self
+                    .model
+                    .network_uldata()
+                    .add(&data)
+                    .await
+                    .map_err(|e| e.to_string())),
+            },
+            msg::DataKind::NetworkDlData(data) => match to_net_dldata(data) {
+                Err(e) => Err(e),
+                Ok(data) => Ok(self
+                    .model
+                    .network_dldata()
+                    .add(&data)
+                    .await
+                    .map_err(|e| e.to_string())),
+            },
+            msg::DataKind::NetworkDlDataResult(data) => {
                 // FIXME: wait 1 second to wait for the associated dldata has been written in DB.
                 time::sleep(Duration::from_secs(1)).await;
-
                 let cond = NetworkDlDataCond {
                     data_id: data.data_id.as_str(),
                 };
                 let updates = NetworkDlDataUpdate {
-                    resp: match data.resp.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse network_dldata resp \"{}\" error: {}",
-                                FN_NAME, queue_name, data.resp, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(resp) => resp,
-                    },
+                    resp: timestamp::from_millis(data.resp),
                     status: data.status,
                 };
-                let mut is_err = false;
-                if let Err(e) = self.model.network_dldata().update(&cond, &updates).await {
-                    error!(
-                        "[{}] {} update network_dldata error: {}",
-                        FN_NAME, queue_name, e
-                    );
-                    is_err = true;
-                }
-                if is_err {
-                    time::sleep(Duration::from_secs(1)).await;
-                    if let Err(e) = msg.nack().await {
-                        error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
-                    }
-                    return;
-                }
+                Ok(self
+                    .model
+                    .network_dldata()
+                    .update(&cond, &updates)
+                    .await
+                    .map_err(|e| e.to_string()))
             }
-            RecvDataMsg::NetUlData { data } => {
-                let data = NetworkUlData {
-                    data_id: data.data_id,
-                    proc: match data.proc.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse network_uldata proc \"{}\" error: {}",
-                                FN_NAME, queue_name, data.proc, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(proc) => proc,
-                    },
-                    unit_code: data.unit_code,
-                    network_code: data.network_code,
-                    network_addr: data.network_addr,
-                    unit_id: data.unit_id,
-                    device_id: data.device_id,
-                    time: match data.time.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse network_uldata time \"{}\" error: {}",
-                                FN_NAME, queue_name, data.time, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(time) => time,
-                    },
-                    profile: data.profile,
-                    data: data.data,
-                    extension: data.extension,
-                };
-                let mut is_err = false;
-                if let Err(e) = self.model.network_uldata().add(&data).await {
-                    error!(
-                        "[{}] {} add network_uldata error: {}",
-                        FN_NAME, queue_name, e
-                    );
-                    is_err = true;
+        };
+        match result {
+            Err(e) => warn!("[{}] {} invalid data: {}", FN_NAME, queue_name, e),
+            Ok(Err(e)) => {
+                error!("[{}] {} write data error: {}", FN_NAME, queue_name, e);
+                time::sleep(Duration::from_secs(1)).await;
+                if let Err(e) = msg.nack().await {
+                    error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
                 }
-                if is_err {
-                    time::sleep(Duration::from_secs(1)).await;
-                    if let Err(e) = msg.nack().await {
-                        error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
-                    }
-                    return;
-                }
+                return;
             }
+            Ok(Ok(_)) => (),
         }
         if let Err(e) = msg.ack().await {
             error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
         }
     }
+}
+
+/// To decode the message in Protobuf or JSON (no content type). Messages with NUL characters are
+/// invalid.
+fn decode(msg: &dyn Message) -> Result<msg::DataKind, String> {
+    let payload = msg.payload();
+    match Format::from_content_type(msg.content_type()) {
+        None => Err(format!("unknown content type {:?}", msg.content_type())),
+        Some(Format::Json) => {
+            if strings::json_has_nul(payload) {
+                return Err("NUL character".to_string());
+            }
+            match serde_json::from_slice::<RecvDataMsg>(payload) {
+                Err(e) => Err(e.to_string()),
+                Ok(data) => json_to_msg(data),
+            }
+        }
+        Some(Format::Protobuf) => match msg::DataMsg::decode(payload) {
+            Err(e) => Err(e.to_string()),
+            Ok(data) => match data.kind {
+                None => Err("no kind".to_string()),
+                Some(kind) => {
+                    check_nul(&kind)?;
+                    Ok(kind)
+                }
+            },
+        },
+    }
+}
+
+/// To check NUL characters of Protobuf messages.
+fn check_nul(kind: &msg::DataKind) -> Result<(), String> {
+    let (strs, extension): (Vec<Option<&String>>, Option<&Vec<u8>>) = match kind {
+        msg::DataKind::ApplicationUlData(d) => (
+            vec![
+                Some(&d.data_id),
+                d.unit_code.as_ref(),
+                Some(&d.network_code),
+                Some(&d.network_addr),
+                Some(&d.unit_id),
+                Some(&d.device_id),
+                Some(&d.profile),
+            ],
+            d.extension.as_ref(),
+        ),
+        msg::DataKind::ApplicationDlData(d) => (
+            vec![
+                Some(&d.data_id),
+                Some(&d.unit_id),
+                d.device_id.as_ref(),
+                d.network_code.as_ref(),
+                d.network_addr.as_ref(),
+                Some(&d.profile),
+            ],
+            d.extension.as_ref(),
+        ),
+        msg::DataKind::NetworkUlData(d) => (
+            vec![
+                Some(&d.data_id),
+                d.unit_code.as_ref(),
+                Some(&d.network_code),
+                Some(&d.network_addr),
+                d.unit_id.as_ref(),
+                d.device_id.as_ref(),
+                Some(&d.profile),
+            ],
+            d.extension.as_ref(),
+        ),
+        msg::DataKind::NetworkDlData(d) => (
+            vec![
+                Some(&d.data_id),
+                Some(&d.unit_id),
+                Some(&d.device_id),
+                Some(&d.network_code),
+                Some(&d.network_addr),
+                Some(&d.profile),
+            ],
+            d.extension.as_ref(),
+        ),
+        msg::DataKind::ApplicationDlDataResult(d) | msg::DataKind::NetworkDlDataResult(d) => {
+            (vec![Some(&d.data_id)], None)
+        }
+    };
+    if strs.iter().flatten().any(|v| v.contains('\0'))
+        || extension.is_some_and(|ext| strings::json_has_nul(ext))
+    {
+        return Err("NUL character".to_string());
+    }
+    Ok(())
+}
+
+/// To convert the JSON message of older brokers.
+fn json_to_msg(data: RecvDataMsg) -> Result<msg::DataKind, String> {
+    let ms = |name: &str, time: &str| match time.parse::<Timestamp>() {
+        Err(e) => Err(format!("parse {} \"{}\" error: {}", name, time, e)),
+        Ok(time) => Ok(time.as_millisecond()),
+    };
+    let bytes = |data: &str| hex::decode(data).map_err(|e| format!("invalid data: {}", e));
+    let ext = |ext: Option<Map<String, Value>>| ext.as_ref().map(msg::json_to_bytes);
+    Ok(match data {
+        RecvDataMsg::AppUlData { data: d } => {
+            msg::DataKind::ApplicationUlData(msg::DataApplicationUlData {
+                proc: ms("proc", d.proc.as_str())?,
+                publish: ms("pub", d.publish.as_str())?,
+                time: ms("time", d.time.as_str())?,
+                data: bytes(d.data.as_str())?,
+                extension: ext(d.extension),
+                data_id: d.data_id,
+                unit_code: d.unit_code,
+                network_code: d.network_code,
+                network_addr: d.network_addr,
+                unit_id: d.unit_id,
+                device_id: d.device_id,
+                profile: d.profile,
+            })
+        }
+        RecvDataMsg::AppDlData { data: d } => {
+            msg::DataKind::ApplicationDlData(msg::DataApplicationDlData {
+                proc: ms("proc", d.proc.as_str())?,
+                data: bytes(d.data.as_str())?,
+                extension: ext(d.extension),
+                data_id: d.data_id,
+                status: d.status,
+                unit_id: d.unit_id,
+                device_id: d.device_id,
+                network_code: d.network_code,
+                network_addr: d.network_addr,
+                profile: d.profile,
+            })
+        }
+        RecvDataMsg::AppDlDataResult { data: d } => {
+            msg::DataKind::ApplicationDlDataResult(msg::DataDlDataResult {
+                resp: ms("resp", d.resp.as_str())?,
+                data_id: d.data_id,
+                status: d.status,
+            })
+        }
+        RecvDataMsg::NetUlData { data: d } => {
+            msg::DataKind::NetworkUlData(msg::DataNetworkUlData {
+                proc: ms("proc", d.proc.as_str())?,
+                time: ms("time", d.time.as_str())?,
+                data: bytes(d.data.as_str())?,
+                extension: ext(d.extension),
+                data_id: d.data_id,
+                unit_code: d.unit_code,
+                network_code: d.network_code,
+                network_addr: d.network_addr,
+                unit_id: d.unit_id,
+                device_id: d.device_id,
+                profile: d.profile,
+            })
+        }
+        RecvDataMsg::NetDlData { data: d } => {
+            msg::DataKind::NetworkDlData(msg::DataNetworkDlData {
+                proc: ms("proc", d.proc.as_str())?,
+                publish: ms("pub", d.publish.as_str())?,
+                data: bytes(d.data.as_str())?,
+                extension: ext(d.extension),
+                data_id: d.data_id,
+                status: d.status,
+                unit_id: d.unit_id,
+                device_id: d.device_id,
+                network_code: d.network_code,
+                network_addr: d.network_addr,
+                profile: d.profile,
+            })
+        }
+        RecvDataMsg::NetDlDataResult { data: d } => {
+            msg::DataKind::NetworkDlDataResult(msg::DataDlDataResult {
+                resp: ms("resp", d.resp.as_str())?,
+                data_id: d.data_id,
+                status: d.status,
+            })
+        }
+    })
+}
+
+/// To convert the extension in JSON bytes.
+fn to_extension(extension: Option<Vec<u8>>) -> Result<Option<Map<String, Value>>, String> {
+    match extension {
+        None => Ok(None),
+        Some(ext) => msg::bytes_to_json(ext.as_slice()).map(Some),
+    }
+}
+
+fn to_app_uldata(d: msg::DataApplicationUlData) -> Result<ApplicationUlData, String> {
+    Ok(ApplicationUlData {
+        data_id: d.data_id,
+        proc: timestamp::from_millis(d.proc),
+        publish: timestamp::from_millis(d.publish),
+        unit_code: d.unit_code,
+        network_code: d.network_code,
+        network_addr: d.network_addr,
+        unit_id: d.unit_id,
+        device_id: d.device_id,
+        time: timestamp::from_millis(d.time),
+        profile: d.profile,
+        data: hex::encode(d.data),
+        extension: to_extension(d.extension)?,
+    })
+}
+
+fn to_app_dldata(d: msg::DataApplicationDlData) -> Result<ApplicationDlData, String> {
+    Ok(ApplicationDlData {
+        data_id: d.data_id,
+        proc: timestamp::from_millis(d.proc),
+        resp: None,
+        status: d.status,
+        unit_id: d.unit_id,
+        device_id: d.device_id,
+        network_code: d.network_code,
+        network_addr: d.network_addr,
+        profile: d.profile,
+        data: hex::encode(d.data),
+        extension: to_extension(d.extension)?,
+    })
+}
+
+fn to_net_uldata(d: msg::DataNetworkUlData) -> Result<NetworkUlData, String> {
+    Ok(NetworkUlData {
+        data_id: d.data_id,
+        proc: timestamp::from_millis(d.proc),
+        unit_code: d.unit_code,
+        network_code: d.network_code,
+        network_addr: d.network_addr,
+        unit_id: d.unit_id,
+        device_id: d.device_id,
+        time: timestamp::from_millis(d.time),
+        profile: d.profile,
+        data: hex::encode(d.data),
+        extension: to_extension(d.extension)?,
+    })
+}
+
+fn to_net_dldata(d: msg::DataNetworkDlData) -> Result<NetworkDlData, String> {
+    Ok(NetworkDlData {
+        data_id: d.data_id,
+        proc: timestamp::from_millis(d.proc),
+        publish: timestamp::from_millis(d.publish),
+        resp: None,
+        status: d.status,
+        unit_id: d.unit_id,
+        device_id: d.device_id,
+        network_code: d.network_code,
+        network_addr: d.network_addr,
+        profile: d.profile,
+        data: hex::encode(d.data),
+        extension: to_extension(d.extension)?,
+    })
 }

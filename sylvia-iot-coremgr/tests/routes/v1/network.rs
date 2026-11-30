@@ -18,7 +18,7 @@ use general_mq::{
 };
 use sylvia_iot_broker::libs::mq::MAX_DATA_MSG_SIZE;
 use sylvia_iot_broker::models::{Model, device, network};
-use sylvia_iot_corelib::{constants::ContentType, err, timestamp};
+use sylvia_iot_corelib::{constants::ContentType, err, msg::Format, timestamp};
 use sylvia_iot_coremgr::{
     libs::{
         config::MqHost,
@@ -60,6 +60,8 @@ struct PostNetworkData {
     #[serde(rename = "hostUri")]
     host_uri: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     info: Option<Map<String, Value>>,
@@ -78,6 +80,8 @@ struct PatchNetwork {
 struct PatchNetworkData {
     #[serde(rename = "hostUri", skip_serializing_if = "Option::is_none")]
     host_uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,6 +137,7 @@ struct GetNetworkResData {
     modified_at: String,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    format: String,
     name: String,
     info: Map<String, Value>,
     ttl: Option<usize>,
@@ -249,7 +254,7 @@ pub fn get_list(context: &mut SpecContext<TestState>) -> Result<(), String> {
         routes_state,
         "/coremgr/api/v1/network/list",
         TOKEN_MANAGER,
-        "networkId,code,unitId,createdAt,modifiedAt,hostUri,name,info",
+        "networkId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,format,name,info",
     )
 }
 
@@ -278,6 +283,7 @@ pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: Some(info),
             ttl: Some(1000),
@@ -296,11 +302,21 @@ pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
         true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
     };
     param.data.info = None;
+    param.data.format = Some("protobuf".to_string());
     let info = create_network(runtime, routes_state, &param)?;
     runtime.block_on(async {
         let host = param.data.host_uri.as_str();
         check_queue(host, info.password.as_str(), UNIT_CODE, NET2_CODE).await
     })?;
+    let cond = network::QueryCond {
+        network_id: Some(info.network_id.as_str()),
+        ..Default::default()
+    };
+    match runtime.block_on(async { broker_db.network().get(&cond).await }) {
+        Err(e) => return Err(format!("get network error: {}", e)),
+        Ok(None) => return Err("network not found".to_string()),
+        Ok(Some(item)) => expect(item.format).to_equal(Format::Protobuf)?,
+    }
 
     param.data.unit_id = None;
     param.data.code = NETP_CODE.to_string();
@@ -409,6 +425,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -439,6 +456,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -462,6 +480,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -482,6 +501,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: format!("://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -502,6 +522,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: "mqtt://".to_string(),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -522,6 +543,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: "mqtt://".to_string(),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -542,6 +564,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
             code: NET_CODE.to_string(),
             unit_id: None,
             host_uri: "mqtt://".to_string(),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -581,6 +604,7 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: Some(1000),
@@ -649,6 +673,7 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -668,6 +693,7 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: Some(format!("amqp://{}", host)),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: Some(info),
             ttl: Some(1000),
@@ -688,6 +714,7 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: Some(0),
@@ -708,7 +735,29 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: None,
+            format: None,
             name: Some("changed name".to_string()),
+            info: None,
+            ttl: None,
+            length: None,
+            password: None,
+        },
+    };
+    test_patch(
+        runtime,
+        routes_state,
+        &param,
+        network_id,
+        UNIT_CODE,
+        NET_CODE,
+    )?;
+
+    // Step 4-1.
+    let param = PatchNetwork {
+        data: PatchNetworkData {
+            host_uri: None,
+            format: Some("protobuf".to_string()),
+            name: None,
             info: None,
             ttl: None,
             length: None,
@@ -734,6 +783,7 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             }),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -754,6 +804,7 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -784,6 +835,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -797,6 +849,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -816,6 +869,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: None,
+            format: None,
             name: Some("name".to_string()),
             info: None,
             ttl: None,
@@ -848,6 +902,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -867,6 +922,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: Some(format!("amqp://{}", host)),
+            format: None,
             name: None,
             info: Some(bad_info),
             ttl: None,
@@ -886,6 +942,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: Some(format!("amqp://{}", host)),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -905,6 +962,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: Some(format!("amqp://{}", host)),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -924,6 +982,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -943,6 +1002,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: Some(format!("://{}", host)),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -962,6 +1022,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchNetwork {
         data: PatchNetworkData {
             host_uri: Some("mqtt://".to_string()),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1003,6 +1064,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -1088,6 +1150,7 @@ pub fn stats(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -1198,6 +1261,7 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -1242,6 +1306,7 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -1331,6 +1396,7 @@ pub fn uldata_invalid(context: &mut SpecContext<TestState>) -> Result<(), String
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -1415,6 +1481,7 @@ pub fn post_not_owner(context: &mut SpecContext<TestState>) -> Result<(), String
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: "amqp://127.0.0.2".to_string(),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1464,6 +1531,7 @@ pub fn patch_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Strin
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1477,6 +1545,7 @@ pub fn patch_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Strin
     let body = PatchNetwork {
         data: PatchNetworkData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1509,6 +1578,7 @@ pub fn patch_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Strin
             code: NETP_CODE.to_string(),
             unit_id: None,
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1560,6 +1630,7 @@ pub fn delete_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Stri
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1596,6 +1667,7 @@ pub fn delete_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Stri
             code: NETP_CODE.to_string(),
             unit_id: None,
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1660,6 +1732,7 @@ pub fn hosts(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: NET_CODE.to_string(),
             unit_id: Some(UNIT_CODE.to_string()),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1716,6 +1789,7 @@ pub fn hosts(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut body = PatchNetwork {
         data: PatchNetworkData {
             host_uri: Some("amqp://mq.example.com".to_string()),
+            format: None,
             name: Some("name".to_string()),
             info: None,
             ttl: None,
@@ -1927,6 +2001,9 @@ fn test_patch(
     }
     if let Some(host_uri) = param.data.host_uri.as_ref() {
         expect(host_uri.as_str()).to_equal(body.host_uri.as_str())?;
+    }
+    if let Some(format) = param.data.format.as_ref() {
+        expect(format.as_str()).to_equal(body.format.as_str())?;
     }
     if let Some(name) = param.data.name.as_ref() {
         expect(name.as_str()).to_equal(body.name.as_str())?;

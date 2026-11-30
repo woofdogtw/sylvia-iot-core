@@ -192,6 +192,7 @@ Create an application and get the default password.
         - This code will be the **user name** of the queue connection.
     - *string* `unitId`: The associated unit ID.
     - *string* `hostUri`: The application queue URI. See [Host URIs](#host_uri).
+    - *string* `format`: (**optional**) The format of messages that the broker sends to the application. `json` (default) or `protobuf`. The broker receives both formats from the application. See the broker's [message.md](../../sylvia-iot-broker/doc/message.md#formats).
         - The **authority** part of URI will be ignored.
     - *string* `name`: (**optional**) Display name.
     - *object* `info`: (**optional**) Other information.
@@ -309,6 +310,7 @@ Get application list.
         - *string* `createdAt`: Creation time in RFC 3339 format.
         - *string* `modifiedAt`: Modification time in RFC 3339 format.
         - *string* `hostUri`: The application queue URI without credentials. See [Host URIs](#host_uri).
+        - *string* `format`: The format of messages that the broker sends to the application. `json` or `protobuf`.
         - *string* `name`: Display name.
         - *object* `info`: Other information.
 
@@ -325,6 +327,7 @@ Get application list.
                     "createdAt": "2021-12-31T04:15:52.438Z",
                     "modifiedAt": "2021-12-31T04:15:52.438Z",
                     "hostUri": "amqp://localhost/sylvia",
+                    "format": "json",
                     "name": "Meter application",
                     "info": {
                         "description": "This is the meter program"
@@ -338,6 +341,7 @@ Get application list.
                     "createdAt": "2021-12-31T04:14:23.709Z",
                     "modifiedAt": "2021-12-31T04:14:23.709Z",
                     "hostUri": "amqp://localhost/sylvia",
+                    "format": "json",
                     "name": "Position tracker application",
                     "info": {
                         "description": "This is the position tracker application with maps"
@@ -359,6 +363,7 @@ Get application list.
                 "createdAt": "2021-12-31T04:15:52.438Z",
                 "modifiedAt": "2021-12-31T04:15:52.438Z",
                 "hostUri": "amqp://localhost/sylvia",
+                "format": "json",
                 "name": "Meter application",
                 "info": {
                     "description": "This is the meter program"
@@ -372,6 +377,7 @@ Get application list.
                 "createdAt": "2021-12-31T04:14:23.709Z",
                 "modifiedAt": "2021-12-31T04:14:23.709Z",
                 "hostUri": "amqp://localhost/sylvia",
+                "format": "json",
                 "name": "Position tracker application",
                 "info": {
                     "description": "This is the position tracker application with maps"
@@ -383,7 +389,7 @@ Get application list.
     - **Example (format=`csv`)**
 
         ```
-        applicationId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,name,info
+        applicationId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,format,name,info
         1640924152438-eVJe8UhY,meter,1640923958516-qvdFNpOV,sylvia,2021-12-31T04:15:52.438Z,2021-12-31T04:15:52.438Z,amqp://localhost/sylvia,Meter application,{"description":"This is the meter program"}
         ```
 
@@ -426,6 +432,7 @@ Update the specified application information.
 
 - *object* `data`:
     - *string* `hostUri`: (**optional**) The application queue URI. Changing this value will reconnect to the new message queue. See [Host URIs](#host_uri).
+    - *string* `format`: (**optional**) The format of messages that the broker sends to the application. `json` or `protobuf`. Change to `protobuf` after the application supports Protocol Buffers.
     - *string* `name`: (**optional**) The display name.
     - *object* `info`: (**optional**) Other information. You must provide full of fields, or all fields will be replaced with the new value.
     - *number* `ttl`: (**optional for AMQP**) Message TTL in milliseconds. **0** is no limit.
@@ -552,6 +559,7 @@ Create a network.
     - *string | null* `unitId`: The associated unit ID for private network.
         - **null**: (**for admin or manager only**) the public network.
     - *string* `hostUri`: The network queue URI. See [Host URIs](#host_uri).
+    - *string* `format`: (**optional**) The format of messages that the broker sends to the network. `json` (default) or `protobuf`. The broker receives both formats from the network. See the broker's [message.md](../../sylvia-iot-broker/doc/message.md#formats).
     - *string* `name`: (**optional**) Display name.
     - *object* `info`: (**optional**) Other information.
     - *number* `ttl`: (**optional for AMQP**) Message TTL in milliseconds. **0** is no limit.
@@ -668,6 +676,7 @@ Get network list.
         - *string* `createdAt`: Creation time in RFC 3339 format.
         - *string* `modifiedAt`: Modification time in RFC 3339 format.
         - *string* `hostUri`: The network queue URI without credentials. See [Host URIs](#host_uri).
+        - *string* `format`: The format of messages that the broker sends to the network. `json` or `protobuf`.
         - *string* `name`: Display name.
         - *object* `info`: Other information.
 
@@ -684,6 +693,7 @@ Get network list.
                     "createdAt": "2021-12-31T04:16:13.420Z",
                     "modifiedAt": "2021-12-31T04:16:13.420Z",
                     "hostUri": "amqp://localhost/sylvia",
+                    "format": "json",
                     "name": "Sylvia unit's private LoRa network",
                     "info": {
                         "description": "This is the private LoRa network"
@@ -697,6 +707,7 @@ Get network list.
                     "createdAt": "2021-12-31T04:16:53.217Z",
                     "modifiedAt": "2021-12-31T04:16:53.217Z",
                     "hostUri": "amqp://localhost/sylvia",
+                    "format": "json",
                     "name": "Public Zigbee network",
                     "info": {
                         "description": "This is the public Zigbee network"
@@ -718,6 +729,7 @@ Get network list.
                 "createdAt": "2021-12-31T04:16:13.420Z",
                 "modifiedAt": "2021-12-31T04:16:13.420Z",
                 "hostUri": "amqp://localhost/sylvia",
+                "format": "json",
                 "name": "Sylvia unit's private LoRa network",
                 "info": {
                     "description": "This is the private LoRa network"
@@ -731,6 +743,7 @@ Get network list.
                 "createdAt": "2021-12-31T04:16:53.217Z",
                 "modifiedAt": "2021-12-31T04:16:53.217Z",
                 "hostUri": "amqp://localhost/sylvia",
+                "format": "json",
                 "name": "Public Zigbee network",
                 "info": {
                     "description": "This is the public Zigbee network"
@@ -742,7 +755,7 @@ Get network list.
     - **Example (format=`csv`)**
 
         ```
-        networkId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,name,info
+        networkId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,format,name,info
         1640924173420-BNg2lwo3,lora,1640923958516-qvdFNpOV,sylvia,2021-12-31T04:16:13.420Z,2021-12-31T04:16:13.420Z,amqp://localhost/sylvia,Sylvia unit's private LoRa network,{"description":"This is the private LoRa network"}
         ```
 
@@ -785,6 +798,7 @@ Update the specified network information.
 
 - *object* `data`:
     - *string* `hostUri`: (**optional**) The network queue URI. Changing this value will reconnect to the new message queue. See [Host URIs](#host_uri).
+    - *string* `format`: (**optional**) The format of messages that the broker sends to the network. `json` or `protobuf`. Change to `protobuf` after the network supports Protocol Buffers.
     - *string* `name`: (**optional**) The display name.
     - *object* `info`: (**optional**) Other information. You must provide full of fields, or all fields will be replaced with the new value.
     - *number* `ttl`: (**optional for AMQP**) Message TTL in milliseconds. Without this is no limit.

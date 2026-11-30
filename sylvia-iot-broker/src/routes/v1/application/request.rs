@@ -18,6 +18,7 @@ pub struct PostApplicationData {
     pub unit_id: String,
     #[serde(rename = "hostUri")]
     pub host_uri: String,
+    pub format: Option<String>,
     pub name: Option<String>,
     pub info: Option<Map<String, Value>>,
 }
@@ -49,6 +50,7 @@ pub struct PatchApplicationBody {
 pub struct PatchApplicationData {
     #[serde(rename = "hostUri")]
     pub host_uri: Option<String>,
+    pub format: Option<String>,
     pub name: Option<String>,
     pub info: Option<Map<String, Value>>,
 }

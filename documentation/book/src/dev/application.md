@@ -13,6 +13,16 @@ timing of queues and related data.
 
 - [**This document**](https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/doc/message.md#between-broker-and-application) 
   defines the data content of the queues between the Broker and application services.
+- Messages are in JSON or [**Protocol Buffers**](https://protobuf.dev/) format. See
+  [**Formats**](https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/doc/message.md#formats)
+  for details.
+    - The Broker sends messages in the `format` of the application (`json` by default), which can be
+      changed by the HTTP API.
+    - The Broker detects the format of each received message by its content type (the AMQP
+      `content-type` property or the MQTT 5 `Content Type` property). Messages without content type
+      are JSON.
+    - The Protocol Buffers messages are defined in
+      [**sylvia-iot-broker.proto**](https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/proto/sylvia-iot-broker.proto).
 - Data channels use unicast mode.
     - AMQP properties:
         - durable: true
@@ -39,10 +49,10 @@ timing of queues and related data.
     - If the device is on the **public network**, you must use the `deviceId`. Sylvia-IoT adopts
       this approach to prevent application services from sending data arbitrarily to devices that do
       not belong to their own unit.
-- The size of a downlink data message (in compact JSON format) must not exceed 1032192 bytes
-  (1 MiB - 16 KiB). The Broker reserves 16 KiB of the 1 MiB MQTT maximum packet size for the fields
-  that it adds when forwarding the data. Oversized data will be responded with the `err_param`
-  error in `dldata-resp`.
+- The size of a downlink data message (in compact JSON format, estimated for Protocol Buffers
+  messages) must not exceed 1032192 bytes (1 MiB - 16 KiB). The Broker reserves 16 KiB of the
+  1 MiB MQTT maximum packet size for the fields that it adds when forwarding the data. Oversized
+  data will be responded with the `err_param` error in `dldata-resp`.
 - Currently, the control channel is not supported. Changes to devices must rely on application
   services to request the Sylvia-IoT HTTP APIs or manage the list of devices themselves.
 
@@ -58,6 +68,8 @@ to use it:
   AMQP/MQTT properties.
 - Register an `EventHandler` to receive real-time updates when the queue status changes or data is
   delivered.
+- The `format` of `Options` determines the format of messages sent to the Broker. Received
+  messages are decoded by their content types.
 - You can use `send_dldata()` to send data to the Broker.
 - When using MQTT, `send_dldata()` returns an error directly for the data that exceeds the MQTT
   maximum packet size (1 MiB).

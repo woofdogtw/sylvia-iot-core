@@ -97,6 +97,8 @@ struct AmqpMessage {
     delivery_tag: u64,
     /// Hold the consumer callback content.
     content: Vec<u8>,
+    /// The content type of the message.
+    content_type: Option<String>,
 }
 
 /// The [`amqprs::consumer::AsyncConsumer`] implementation.
@@ -175,7 +177,11 @@ impl AmqpQueue {
 
     /// To check if the message can be sent. AMQP has no message size limit in the client side, so
     /// this always returns `Ok`.
-    pub fn check_msg_size(&self, _payload_len: usize) -> Result<(), Error> {
+    pub fn check_msg_size(
+        &self,
+        _payload_len: usize,
+        _content_type: Option<&str>,
+    ) -> Result<(), Error> {
         Ok(())
     }
 
@@ -288,7 +294,11 @@ impl GmqQueue for AmqpQueue {
         Ok(())
     }
 
-    async fn send_msg(&self, payload: Vec<u8>) -> Result<(), Box<dyn StdError + Send + Sync>> {
+    async fn send_msg(
+        &self,
+        payload: Vec<u8>,
+        content_type: Option<&str>,
+    ) -> Result<(), Box<dyn StdError + Send + Sync>> {
         if self.opts.is_recv {
             return Err(Box::new(Error::QueueIsReceiver));
         }
@@ -304,6 +314,9 @@ impl GmqQueue for AmqpQueue {
         let mut prop = BasicProperties::default();
         if self.opts.persistent {
             prop.with_persistence(true);
+        }
+        if let Some(content_type) = content_type {
+            prop.with_content_type(content_type);
         }
         // Broadcast messages without subscribers are not errors, so only unicast is mandatory.
         let mandatory = self.opts.reliable && !self.opts.broadcast;
@@ -430,6 +443,10 @@ impl Message for AmqpMessage {
         &self.content
     }
 
+    fn content_type(&self) -> Option<&str> {
+        self.content_type.as_deref()
+    }
+
     async fn ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
         let args = BasicAckArguments {
             delivery_tag: self.delivery_tag,
@@ -456,7 +473,7 @@ impl AsyncConsumer for Consumer {
         &mut self,
         channel: &Channel,
         deliver: Deliver,
-        _basic_properties: BasicProperties,
+        basic_properties: BasicProperties,
         content: Vec<u8>,
     ) {
         let queue = self.queue.clone();
@@ -470,6 +487,7 @@ impl AsyncConsumer for Consumer {
             channel: channel.clone(),
             delivery_tag: deliver.delivery_tag(),
             content,
+            content_type: basic_properties.content_type().cloned(),
         });
 
         task::spawn(async move {

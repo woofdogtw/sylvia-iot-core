@@ -7,12 +7,13 @@ use sylvia_iot_broker::models::network::{
     ListOptions, ListQueryCond, Network, NetworkModel, QueryCond, SortCond, SortKey,
     UpdateQueryCond, Updates,
 };
-use sylvia_iot_corelib::timestamp;
+use sylvia_iot_corelib::{msg::Format, timestamp};
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let network = Network {
+        format: Format::Json,
         network_id: "network_id_add_none".to_string(),
         code: "code_add_none".to_string(),
         unit_id: None,
@@ -49,6 +50,7 @@ pub fn add(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
     info_object.insert("array".to_string(), Value::Array(info_object_array));
     info.insert("object".to_string(), Value::Object(info_object));
     let network = Network {
+        format: Format::Json,
         network_id: "network_id_add_some".to_string(),
         code: "code_add_some".to_string(),
         unit_id: Some("unit_id_add_some".to_string()),
@@ -81,6 +83,7 @@ pub fn add(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
 pub fn add_dup(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let mut network = Network {
+        format: Format::Json,
         network_id: "network_id_add".to_string(),
         code: "code_add".to_string(),
         unit_id: None,
@@ -134,6 +137,7 @@ pub fn add_special(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), St
     let mut info = Map::<String, Value>::new();
     info.insert("key".to_string(), Value::String(SPECIAL.to_string()));
     let mut network = Network {
+        format: Format::Json,
         network_id: format!("network_id_{}", SPECIAL),
         code: format!("code_{}", SPECIAL),
         unit_id: Some(format!("unit_id_{}", SPECIAL)),
@@ -188,6 +192,7 @@ pub fn add_special(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), St
     let updates = Updates {
         modified_at: Some(network.modified_at),
         host_uri: Some(network.host_uri.as_str()),
+        format: None,
         name: Some(network.name.as_str()),
         info: Some(&network.info),
     };
@@ -220,6 +225,7 @@ pub fn del_by_network_id(runtime: &Runtime, model: &dyn NetworkModel) -> Result<
     let network_id_del = "network_id_del";
     let network_id_not_del = "network_id_not_del";
     let mut network = Network {
+        format: Format::Json,
         network_id: network_id_del.to_string(),
         code: "code_del".to_string(),
         unit_id: None,
@@ -265,6 +271,7 @@ pub fn del_twice(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), Stri
     let now = timestamp::now_ms();
     let network_id_del = "network_id_del";
     let network = Network {
+        format: Format::Json,
         network_id: network_id_del.to_string(),
         code: "code_del".to_string(),
         unit_id: None,
@@ -297,6 +304,7 @@ pub fn del_by_unit_id(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(),
     let network_id_not_del = "network_id_not_del";
     let network_id_not_del2 = "network_id_not_del2";
     let mut network = Network {
+        format: Format::Json,
         network_id: network_id_del1.to_string(),
         code: "code_del".to_string(),
         unit_id: Some("unit_id_del".to_string()),
@@ -399,6 +407,7 @@ pub fn del_by_unit_network(runtime: &Runtime, model: &dyn NetworkModel) -> Resul
     let network_id_del = "network_id_del";
     let network_id_not_del = "network_id_not_del";
     let mut network = Network {
+        format: Format::Json,
         network_id: network_id_del.to_string(),
         code: "code_del".to_string(),
         unit_id: Some("unit_id_del".to_string()),
@@ -446,6 +455,7 @@ pub fn update(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String>
     let network_id_update = "network_id_update";
     let unit_id_update = "unit_id_update";
     let network = Network {
+        format: Format::Json,
         network_id: network_id_update.to_string(),
         code: "code_update".to_string(),
         unit_id: Some(unit_id_update.to_string()),
@@ -502,6 +512,7 @@ pub fn update(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String>
     let updates = Updates {
         modified_at: Some(now),
         host_uri: Some("host_uri_update_all"),
+        format: None,
         name: Some("name_update_all"),
         info: Some(&info),
     };
@@ -531,6 +542,7 @@ pub fn update(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String>
     let updates = Updates {
         modified_at: Some(now),
         host_uri: Some("host_uri_update"),
+        format: None,
         name: Some(""),
         info: Some(&info),
     };
@@ -578,6 +590,7 @@ pub fn update_invalid(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(),
     let updates = Updates {
         modified_at: None,
         host_uri: None,
+        format: None,
         name: None,
         info: None,
     };
@@ -591,6 +604,7 @@ pub fn update_invalid(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(),
 pub fn count(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let mut network = Network {
+        format: Format::Json,
         network_id: "network_id_count1_1".to_string(),
         code: "code_count1_1".to_string(),
         unit_id: Some("unit_id_count".to_string()),
@@ -786,6 +800,7 @@ pub fn count_nul(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), Stri
 pub fn list(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let mut network = Network {
+        format: Format::Json,
         network_id: "network_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
         unit_id: Some("unit_id_list".to_string()),
@@ -1021,6 +1036,7 @@ pub fn list(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
 pub fn list_sort(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
     let mut now = timestamp::now_ms();
     let mut network = Network {
+        format: Format::Json,
         network_id: "network_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
         unit_id: Some("unit_id_list".to_string()),
@@ -1242,6 +1258,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), Stri
 pub fn list_offset_limit(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let mut network = Network {
+        format: Format::Json,
         network_id: "network_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
         unit_id: Some("unit_id_list".to_string()),
@@ -1337,6 +1354,7 @@ pub fn list_offset_limit(runtime: &Runtime, model: &dyn NetworkModel) -> Result<
 pub fn list_cursor(runtime: &Runtime, model: &dyn NetworkModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let mut network = Network {
+        format: Format::Json,
         network_id: "network_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
         unit_id: Some("unit_id_list".to_string()),

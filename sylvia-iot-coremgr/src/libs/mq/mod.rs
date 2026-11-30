@@ -14,6 +14,7 @@ use general_mq::{
 
 pub mod data;
 pub mod emqx;
+pub mod msg;
 pub mod rabbitmq;
 pub mod rumqttd;
 

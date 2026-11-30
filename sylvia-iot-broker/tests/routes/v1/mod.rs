@@ -728,6 +728,7 @@ pub fn suite(db_engine: &'static str, cache_engine: &'static str) -> Suite<TestS
 
         context.describe("control channel", |context| {
             context.it("wrong payload format", control::test_wrong_data);
+            context.it("JSON payload of previous versions", control::test_json_data);
 
             context.after_each(control::after_each_fn);
         });

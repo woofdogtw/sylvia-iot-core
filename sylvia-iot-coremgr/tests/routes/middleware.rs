@@ -13,7 +13,6 @@ use axum::{
 };
 use axum_test::TestServer;
 use laboratory::{SpecContext, Suite, describe, expect};
-use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use general_mq::{
@@ -22,7 +21,13 @@ use general_mq::{
     connection::GmqConnection,
     queue::{GmqQueue, Message, MessageHandler},
 };
-use sylvia_iot_coremgr::{libs::mq::Connection, routes::middleware::LogService};
+use sylvia_iot_coremgr::{
+    libs::mq::{
+        Connection,
+        msg::{self as mq_msg, DataKind, DataMsg, Message as _},
+    },
+    routes::middleware::LogService,
+};
 use tokio::time;
 
 use super::{
@@ -32,46 +37,9 @@ use super::{
 };
 use crate::{TestState, WAIT_COUNT, WAIT_TICK, libs::mq::emqx};
 
-#[derive(Deserialize)]
-#[serde(tag = "kind")]
-enum RecvDataMsg {
-    #[serde(rename = "operation")]
-    Operation { data: OperationData },
-}
-
-#[derive(Deserialize)]
-struct OperationData {
-    #[serde(rename = "dataId")]
-    _data_id: String,
-    #[serde(rename = "reqTime")]
-    _req_time: String,
-    #[serde(rename = "resTime")]
-    _res_time: String,
-    #[serde(rename = "latencyMs")]
-    latency_ms: i64,
-    #[serde(rename = "status")]
-    _status: isize,
-    #[serde(rename = "sourceIp")]
-    _source_ip: String,
-    #[serde(rename = "method")]
-    _method: String,
-    #[serde(rename = "path")]
-    _path: String,
-    #[serde(rename = "body")]
-    body: Option<Map<String, Value>>,
-    #[serde(rename = "userId")]
-    user_id: String,
-    #[serde(rename = "clientId")]
-    _client_id: String,
-    #[serde(rename = "errCode")]
-    _err_code: Option<String>,
-    #[serde(rename = "errMessage")]
-    _err_message: Option<String>,
-}
-
 #[derive(Clone)]
 struct TestHandler {
-    recv_data: Arc<Mutex<Vec<RecvDataMsg>>>,
+    recv_data: Arc<Mutex<Vec<DataKind>>>,
 }
 
 pub const STATE: &'static str = "routes/middleware";
@@ -173,12 +141,19 @@ impl MessageHandler for TestHandler {
     async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
         let _ = msg.ack().await;
 
-        let data = match serde_json::from_slice::<RecvDataMsg>(msg.payload()) {
+        if msg.content_type() != Some(mq_msg::PROTOBUF) {
+            println!("unexpected content type: {:?}", msg.content_type());
+            return;
+        }
+        let data = match DataMsg::decode(msg.payload()) {
             Err(e) => {
-                println!("unmarshal error: {}", e);
+                println!("decode error: {}", e);
                 return;
             }
-            Ok(data) => data,
+            Ok(data) => match data.kind {
+                None => return,
+                Some(kind) => kind,
+            },
         };
         {
             self.recv_data.lock().unwrap().push(data);
@@ -280,10 +255,11 @@ fn test_post(context: &mut SpecContext<TestState>) -> Result<(), String> {
         expect(data_recv.is_some()).to_equal(true)?;
         let d = data_recv.unwrap();
         match d {
-            RecvDataMsg::Operation { data } => {
+            DataKind::Operation(data) => {
                 expect(data.latency_ms >= 0).to_equal(true)?;
                 expect(data.user_id.as_str()).to_equal("manager")?;
-                expect(data.body).to_equal(Some(req_body))?;
+                let body = data.body.as_deref().map(|b| mq_msg::bytes_to_json(b));
+                expect(body).to_equal(Some(Ok(req_body)))?;
             }
         }
         Ok(())
@@ -343,10 +319,11 @@ fn test_patch_password(context: &mut SpecContext<TestState>) -> Result<(), Strin
         expect(data_recv.is_some()).to_equal(true)?;
         let d = data_recv.unwrap();
         match d {
-            RecvDataMsg::Operation { data } => {
+            DataKind::Operation(data) => {
                 expect(data.latency_ms >= 0).to_equal(true)?;
                 expect(data.user_id.as_str()).to_equal("manager")?;
-                expect(data.body).to_equal(Some(req_body))?;
+                let body = data.body.as_deref().map(|b| mq_msg::bytes_to_json(b));
+                expect(body).to_equal(Some(Ok(req_body)))?;
             }
         }
         Ok(())

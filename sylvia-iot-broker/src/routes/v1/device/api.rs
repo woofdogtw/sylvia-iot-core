@@ -44,7 +44,10 @@ use super::{
 use crate::{
     libs::{
         config::BrokerCtrl as CfgCtrl,
-        mq::{self, Connection},
+        mq::{
+            self, Connection, control,
+            msg::{self, BrokerCtrlOp},
+        },
     },
     models::{
         Cache,
@@ -64,20 +67,6 @@ enum RecvCtrlMsg {
     DelDevice { new: CtrlDelDevice },
     #[serde(rename = "del-device-bulk")]
     DelDeviceBulk { new: CtrlDelDeviceBulk },
-}
-
-/// Control message inside broker cluster.
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendCtrlMsg {
-    DelDevice {
-        operation: String,
-        new: CtrlDelDevice,
-    },
-    DelDeviceBulk {
-        operation: String,
-        new: CtrlDelDeviceBulk,
-    },
 }
 
 struct CtrlMsgOp;
@@ -122,70 +111,10 @@ struct CtrlReceiverHandler {
     cache: Option<Arc<dyn Cache>>,
 }
 
-/// Control message from broker to network servers.
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendNetCtrlMsg {
-    AddDevice {
-        time: String,
-        operation: String,
-        new: NetCtrlAddr,
-    },
-    AddDeviceBulk {
-        time: String,
-        operation: String,
-        new: NetCtrlAddrs,
-    },
-    AddDeviceRange {
-        time: String,
-        operation: String,
-        new: NetCtrlAddrRange,
-    },
-    DelDevice {
-        time: String,
-        operation: String,
-        new: NetCtrlAddr,
-    },
-    DelDeviceBulk {
-        time: String,
-        operation: String,
-        new: NetCtrlAddrs,
-    },
-    DelDeviceRange {
-        time: String,
-        operation: String,
-        new: NetCtrlAddrRange,
-    },
-}
-
 struct NetCtrlMsgOp;
-
-/// Shared structure to keep simple design.
-#[derive(Serialize)]
-struct NetCtrlAddr {
-    #[serde(rename = "networkAddr")]
-    network_addr: String,
-}
-
-/// Shared structure to keep simple design.
-#[derive(Serialize)]
-struct NetCtrlAddrs {
-    #[serde(rename = "networkAddrs")]
-    network_addrs: Vec<String>,
-}
-
-/// Shared structure to keep simple design.
-#[derive(Serialize)]
-struct NetCtrlAddrRange {
-    #[serde(rename = "startAddr")]
-    pub start_addr: String,
-    #[serde(rename = "endAddr")]
-    pub end_addr: String,
-}
 
 impl CtrlMsgOp {
     const DEL_DEVICE: &'static str = "del-device";
-    const DEL_DEVICE_BULK: &'static str = "del-device-bulk";
 }
 
 impl NetCtrlMsgOp {
@@ -418,17 +347,14 @@ pub async fn post_device(
 
     // Clear the not-exist device in cache.
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelDevice {
-            operation: CtrlMsgOp::DEL_DEVICE.to_string(),
-            new: CtrlDelDevice {
-                unit_id: device.unit_id,
-                unit_code: device.unit_code,
-                network_id: device.network_id,
-                network_code: device.network_code,
-                network_addr: device.network_addr.clone(),
-                device_id: device.device_id,
-            },
-        };
+        let msg = BrokerCtrlOp::DelDevice(msg::CtrlDelDevice {
+            unit_id: device.unit_id,
+            unit_code: device.unit_code,
+            network_id: device.network_id,
+            network_code: device.network_code,
+            network_addr: device.network_addr.clone(),
+            device_id: device.device_id,
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -438,12 +364,11 @@ pub async fn post_device(
         Some(unit_code) => gen_mgr_key(unit_code.as_str(), network.code.as_str()),
     };
     let msg_op = NetCtrlMsgOp::ADD_DEVICE;
-    let msg = SendNetCtrlMsg::AddDevice {
-        time: time_str(&Timestamp::now()),
-        operation: msg_op.to_string(),
-        new: NetCtrlAddr {
+    let msg = msg::NetworkCtrl {
+        time: Timestamp::now().as_millisecond(),
+        operation: Some(msg::NetworkCtrlOp::AddDevice(msg::NetworkCtrlAddr {
             network_addr: device.network_addr,
-        },
+        })),
     };
     let _ = send_net_ctrl_message(FN_NAME, &msg, msg_op, &state, &mgr_key).await;
 
@@ -553,17 +478,14 @@ pub async fn post_device_bulk(
     }
 
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelDeviceBulk {
-            operation: CtrlMsgOp::DEL_DEVICE_BULK.to_string(),
-            new: CtrlDelDeviceBulk {
-                unit_id: unit.unit_id,
-                unit_code: network.unit_code.clone(),
-                network_id: network.network_id,
-                network_code: network.code.clone(),
-                network_addrs: body.data.network_addrs.clone(),
-                device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
-            },
-        };
+        let msg = BrokerCtrlOp::DelDeviceBulk(msg::CtrlDelDeviceBulk {
+            unit_id: unit.unit_id,
+            unit_code: network.unit_code.clone(),
+            network_id: network.network_id,
+            network_code: network.code.clone(),
+            network_addrs: body.data.network_addrs.clone(),
+            device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -573,12 +495,11 @@ pub async fn post_device_bulk(
         Some(unit_code) => gen_mgr_key(unit_code.as_str(), network.code.as_str()),
     };
     let msg_op = NetCtrlMsgOp::ADD_DEVICE_BULK;
-    let msg = SendNetCtrlMsg::AddDeviceBulk {
-        time: time_str(&Timestamp::now()),
-        operation: msg_op.to_string(),
-        new: NetCtrlAddrs {
+    let msg = msg::NetworkCtrl {
+        time: Timestamp::now().as_millisecond(),
+        operation: Some(msg::NetworkCtrlOp::AddDeviceBulk(msg::NetworkCtrlAddrs {
             network_addrs: body.data.network_addrs,
-        },
+        })),
     };
     let _ = send_net_ctrl_message(FN_NAME, &msg, msg_op, &state, &mgr_key).await;
 
@@ -656,12 +577,11 @@ pub async fn post_device_bulk_del(
         Some(unit_code) => gen_mgr_key(unit_code.as_str(), network.code.as_str()),
     };
     let msg_op = NetCtrlMsgOp::DEL_DEVICE_BULK;
-    let msg = SendNetCtrlMsg::DelDeviceBulk {
-        time: time_str(&Timestamp::now()),
-        operation: msg_op.to_string(),
-        new: NetCtrlAddrs {
+    let msg = msg::NetworkCtrl {
+        time: Timestamp::now().as_millisecond(),
+        operation: Some(msg::NetworkCtrlOp::DelDeviceBulk(msg::NetworkCtrlAddrs {
             network_addrs: body.data.network_addrs,
-        },
+        })),
     };
     let _ = send_net_ctrl_message(FN_NAME, &msg, msg_op, &state, &mgr_key).await;
 
@@ -780,17 +700,14 @@ pub async fn post_device_range(
     }
 
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelDeviceBulk {
-            operation: CtrlMsgOp::DEL_DEVICE_BULK.to_string(),
-            new: CtrlDelDeviceBulk {
-                unit_id: unit.unit_id,
-                unit_code: network.unit_code.clone(),
-                network_id: network.network_id,
-                network_code: network.code.clone(),
-                network_addrs: devices.iter().map(|x| x.network_addr.clone()).collect(),
-                device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
-            },
-        };
+        let msg = BrokerCtrlOp::DelDeviceBulk(msg::CtrlDelDeviceBulk {
+            unit_id: unit.unit_id,
+            unit_code: network.unit_code.clone(),
+            network_id: network.network_id,
+            network_code: network.code.clone(),
+            network_addrs: devices.iter().map(|x| x.network_addr.clone()).collect(),
+            device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -800,13 +717,14 @@ pub async fn post_device_range(
         Some(unit_code) => gen_mgr_key(unit_code.as_str(), network.code.as_str()),
     };
     let msg_op = NetCtrlMsgOp::ADD_DEVICE_RANGE;
-    let msg = SendNetCtrlMsg::AddDeviceRange {
-        time: time_str(&Timestamp::now()),
-        operation: msg_op.to_string(),
-        new: NetCtrlAddrRange {
-            start_addr: body.data.start_addr,
-            end_addr: body.data.end_addr,
-        },
+    let msg = msg::NetworkCtrl {
+        time: Timestamp::now().as_millisecond(),
+        operation: Some(msg::NetworkCtrlOp::AddDeviceRange(
+            msg::NetworkCtrlAddrRange {
+                start_addr: body.data.start_addr,
+                end_addr: body.data.end_addr,
+            },
+        )),
     };
     let _ = send_net_ctrl_message(FN_NAME, &msg, msg_op, &state, &mgr_key).await;
 
@@ -904,13 +822,14 @@ pub async fn post_device_range_del(
         Some(unit_code) => gen_mgr_key(unit_code.as_str(), network.code.as_str()),
     };
     let msg_op = NetCtrlMsgOp::DEL_DEVICE_RANGE;
-    let msg = SendNetCtrlMsg::DelDeviceRange {
-        time: time_str(&Timestamp::now()),
-        operation: msg_op.to_string(),
-        new: NetCtrlAddrRange {
-            start_addr: body.data.start_addr,
-            end_addr: body.data.end_addr,
-        },
+    let msg = msg::NetworkCtrl {
+        time: Timestamp::now().as_millisecond(),
+        operation: Some(msg::NetworkCtrlOp::DelDeviceRange(
+            msg::NetworkCtrlAddrRange {
+                start_addr: body.data.start_addr,
+                end_addr: body.data.end_addr,
+            },
+        )),
     };
     let _ = send_net_ctrl_message(FN_NAME, &msg, msg_op, &state, &mgr_key).await;
 
@@ -1307,39 +1226,33 @@ pub async fn patch_device(
 
     // Delete device cache to update profile.
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelDevice {
-            operation: CtrlMsgOp::DEL_DEVICE.to_string(),
-            new: CtrlDelDevice {
-                unit_id: device.unit_id.clone(),
-                unit_code: device.unit_code.clone(),
-                network_id: device.network_id.clone(),
-                network_code: device.network_code.clone(),
-                network_addr: device.network_addr.clone(),
-                device_id: device.device_id.clone(),
-            },
-        };
+        let msg = BrokerCtrlOp::DelDevice(msg::CtrlDelDevice {
+            unit_id: device.unit_id.clone(),
+            unit_code: device.unit_code.clone(),
+            network_id: device.network_id.clone(),
+            network_code: device.network_code.clone(),
+            network_addr: device.network_addr.clone(),
+            device_id: device.device_id.clone(),
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
 
-        let msg = SendCtrlMsg::DelDevice {
-            operation: CtrlMsgOp::DEL_DEVICE.to_string(),
-            new: CtrlDelDevice {
-                unit_id: device.unit_id,
-                unit_code: device.unit_code.clone(),
-                network_id: match updates.network.as_ref() {
-                    None => device.network_id,
-                    Some((network_id, _)) => network_id.to_string(),
-                },
-                network_code: match updates.network.as_ref() {
-                    None => device.network_code.clone(),
-                    Some((_, network_code)) => network_code.to_string(),
-                },
-                network_addr: match updates.network_addr.as_ref() {
-                    None => device.network_addr.clone(),
-                    Some(addr) => addr.to_string(),
-                },
-                device_id: device.device_id,
+        let msg = BrokerCtrlOp::DelDevice(msg::CtrlDelDevice {
+            unit_id: device.unit_id,
+            unit_code: device.unit_code.clone(),
+            network_id: match updates.network.as_ref() {
+                None => device.network_id,
+                Some((network_id, _)) => network_id.to_string(),
             },
-        };
+            network_code: match updates.network.as_ref() {
+                None => device.network_code.clone(),
+                Some((_, network_code)) => network_code.to_string(),
+            },
+            network_addr: match updates.network_addr.as_ref() {
+                None => device.network_addr.clone(),
+                Some(addr) => addr.to_string(),
+            },
+            device_id: device.device_id,
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -1348,12 +1261,11 @@ pub async fn patch_device(
         let now = Timestamp::now();
 
         let msg_op = NetCtrlMsgOp::DEL_DEVICE;
-        let msg = SendNetCtrlMsg::DelDevice {
-            time: time_str(&now),
-            operation: msg_op.to_string(),
-            new: NetCtrlAddr {
+        let msg = msg::NetworkCtrl {
+            time: now.as_millisecond(),
+            operation: Some(msg::NetworkCtrlOp::DelDevice(msg::NetworkCtrlAddr {
                 network_addr: device.network_addr.clone(),
-            },
+            })),
         };
         let mgr_key = match device.unit_code.as_ref() {
             None => gen_mgr_key("", device.network_code.as_str()),
@@ -1362,15 +1274,14 @@ pub async fn patch_device(
         let _ = send_net_ctrl_message(FN_NAME, &msg, msg_op, &state, &mgr_key).await;
 
         let msg_op = NetCtrlMsgOp::ADD_DEVICE;
-        let msg = SendNetCtrlMsg::AddDevice {
-            time: time_str(&now),
-            operation: msg_op.to_string(),
-            new: NetCtrlAddr {
+        let msg = msg::NetworkCtrl {
+            time: now.as_millisecond(),
+            operation: Some(msg::NetworkCtrlOp::AddDevice(msg::NetworkCtrlAddr {
                 network_addr: match updates.network_addr {
                     None => device.network_addr,
                     Some(addr) => addr.to_string(),
                 },
-            },
+            })),
         };
         let mgr_key = match network.as_ref() {
             None => mgr_key,
@@ -1409,17 +1320,14 @@ pub async fn delete_device(
     del_device_rsc(FN_NAME, device_id, &state).await?;
 
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelDevice {
-            operation: CtrlMsgOp::DEL_DEVICE.to_string(),
-            new: CtrlDelDevice {
-                unit_id: device.unit_id,
-                unit_code: device.unit_code.clone(),
-                network_id: device.network_id,
-                network_code: device.network_code.clone(),
-                network_addr: device.network_addr.clone(),
-                device_id: device.device_id,
-            },
-        };
+        let msg = BrokerCtrlOp::DelDevice(msg::CtrlDelDevice {
+            unit_id: device.unit_id,
+            unit_code: device.unit_code.clone(),
+            network_id: device.network_id,
+            network_code: device.network_code.clone(),
+            network_addr: device.network_addr.clone(),
+            device_id: device.device_id,
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -1429,12 +1337,11 @@ pub async fn delete_device(
         Some(unit_code) => gen_mgr_key(unit_code.as_str(), device.network_code.as_str()),
     };
     let msg_op = NetCtrlMsgOp::DEL_DEVICE;
-    let msg = SendNetCtrlMsg::DelDevice {
-        time: time_str(&Timestamp::now()),
-        operation: msg_op.to_string(),
-        new: NetCtrlAddr {
+    let msg = msg::NetworkCtrl {
+        time: Timestamp::now().as_millisecond(),
+        operation: Some(msg::NetworkCtrlOp::DelDevice(msg::NetworkCtrlAddr {
             network_addr: device.network_addr,
-        },
+        })),
     };
     let _ = send_net_ctrl_message(FN_NAME, &msg, msg_op, &state, &mgr_key).await;
 
@@ -1736,20 +1643,17 @@ async fn del_device_rsc_bulk(
                 }
                 Ok((list, _)) => list,
             };
-            Some(SendCtrlMsg::DelDeviceBulk {
-                operation: CtrlMsgOp::DEL_DEVICE_BULK.to_string(),
-                new: CtrlDelDeviceBulk {
-                    unit_id: rm_cond.unit_id.clone(),
-                    unit_code: match network.unit_code.as_ref() {
-                        None => None,
-                        Some(code) => Some(code.clone()),
-                    },
-                    network_id: network.network_id.clone(),
-                    network_code: network.code.clone(),
-                    network_addrs: rm_cond.network_addrs.clone(),
-                    device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
+            Some(BrokerCtrlOp::DelDeviceBulk(msg::CtrlDelDeviceBulk {
+                unit_id: rm_cond.unit_id.clone(),
+                unit_code: match network.unit_code.as_ref() {
+                    None => None,
+                    Some(code) => Some(code.clone()),
                 },
-            })
+                network_id: network.network_id.clone(),
+                network_code: network.code.clone(),
+                network_addrs: rm_cond.network_addrs.clone(),
+                device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
+            }))
         }
     };
 
@@ -1796,26 +1700,12 @@ async fn del_device_rsc_bulk(
 /// Send delete control message.
 async fn send_del_ctrl_message(
     fn_name: &str,
-    msg: &SendCtrlMsg,
+    msg: &BrokerCtrlOp,
     state: &AppState,
 ) -> Result<(), ErrResp> {
-    let payload = match serde_json::to_vec(&msg) {
-        Err(e) => {
-            error!(
-                "[{}] marshal JSON for {} error: {}",
-                fn_name,
-                CtrlMsgOp::DEL_DEVICE,
-                e
-            );
-            return Err(ErrResp::ErrRsc(Some(format!(
-                "marshal control message error: {}",
-                e
-            ))));
-        }
-        Ok(payload) => payload,
-    };
+    let payload = control::encode(msg.clone());
     let ctrl_sender = { state.ctrl_senders.device.lock().unwrap().clone() };
-    if let Err(e) = ctrl_sender.send_msg(payload).await {
+    if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
         error!(
             "[{}] send control message for {} error: {}",
             fn_name,
@@ -1834,7 +1724,7 @@ async fn send_del_ctrl_message(
 /// Send network control message.
 async fn send_net_ctrl_message(
     fn_name: &str,
-    msg: &SendNetCtrlMsg,
+    msg: &msg::NetworkCtrl,
     msg_op: &str,
     state: &AppState,
     mgr_key: &str,
@@ -1845,12 +1735,8 @@ async fn send_net_ctrl_message(
             Some(mgr) => mgr.clone(),
         }
     };
-    match serde_json::to_vec(msg) {
-        Err(e) => warn!("[{}] marshal {} error: {}", fn_name, msg_op, e),
-        Ok(payload) => match mgr.send_ctrl(payload).await {
-            Err(e) => warn!("[{}] send {} error: {}", fn_name, msg_op, e),
-            Ok(_) => (),
-        },
+    if let Err(e) = mgr.send_ctrl(msg).await {
+        warn!("[{}] send {} error: {}", fn_name, msg_op, e);
     }
     Ok(())
 }
@@ -1942,7 +1828,7 @@ impl MessageHandler for CtrlReceiverHandler {
         const FN_NAME: &'static str = "CtrlReceiverHandler::on_message";
         let queue_name = queue.name();
 
-        let ctrl_msg = match serde_json::from_slice::<RecvCtrlMsg>(msg.payload()) {
+        let ctrl_msg = match decode_ctrl(msg.as_ref()) {
             Err(e) => {
                 let src_str: String = String::from_utf8_lossy(msg.payload()).into();
                 warn!(
@@ -1957,7 +1843,7 @@ impl MessageHandler for CtrlReceiverHandler {
             Ok(msg) => msg,
         };
         match ctrl_msg {
-            RecvCtrlMsg::DelDevice { new } => {
+            BrokerCtrlOp::DelDevice(new) => {
                 if let Some(cache) = self.cache.as_ref() {
                     let unit_code = match new.unit_code.as_ref() {
                         None => "",
@@ -2027,7 +1913,7 @@ impl MessageHandler for CtrlReceiverHandler {
                     }
                 }
             }
-            RecvCtrlMsg::DelDeviceBulk { new } => {
+            BrokerCtrlOp::DelDeviceBulk(new) => {
                 if let Some(cache) = self.cache.as_ref() {
                     for device_id in new.device_ids.iter() {
                         let device_id = device_id.as_str();
@@ -2101,10 +1987,39 @@ impl MessageHandler for CtrlReceiverHandler {
                     }
                 }
             }
+            _ => {
+                warn!("[{}] {} unsupported operation", FN_NAME, queue_name);
+            }
         }
 
         if let Err(e) = msg.ack().await {
             error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
         }
     }
+}
+
+/// To decode the control message in Protobuf or JSON.
+fn decode_ctrl(msg: &dyn Message) -> Result<BrokerCtrlOp, String> {
+    if let Some(op) = control::decode(msg)? {
+        return Ok(op);
+    }
+    let ctrl = serde_json::from_slice::<RecvCtrlMsg>(msg.payload()).map_err(|e| e.to_string())?;
+    Ok(match ctrl {
+        RecvCtrlMsg::DelDevice { new } => BrokerCtrlOp::DelDevice(msg::CtrlDelDevice {
+            unit_id: new.unit_id,
+            unit_code: new.unit_code,
+            network_id: new.network_id,
+            network_code: new.network_code,
+            network_addr: new.network_addr,
+            device_id: new.device_id,
+        }),
+        RecvCtrlMsg::DelDeviceBulk { new } => BrokerCtrlOp::DelDeviceBulk(msg::CtrlDelDeviceBulk {
+            unit_id: new.unit_id,
+            unit_code: new.unit_code,
+            network_id: new.network_id,
+            network_code: new.network_code,
+            network_addrs: new.network_addrs,
+            device_ids: new.device_ids,
+        }),
+    })
 }

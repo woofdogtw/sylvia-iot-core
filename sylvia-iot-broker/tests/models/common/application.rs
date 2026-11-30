@@ -7,12 +7,13 @@ use sylvia_iot_broker::models::application::{
     Application, ApplicationModel, ListOptions, ListQueryCond, QueryCond, SortCond, SortKey,
     UpdateQueryCond, Updates,
 };
-use sylvia_iot_corelib::timestamp;
+use sylvia_iot_corelib::{msg::Format, timestamp};
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let application = Application {
+        format: Format::Json,
         application_id: "application_id_add_none".to_string(),
         code: "code_add_none".to_string(),
         unit_id: "unit_id_add_none".to_string(),
@@ -49,6 +50,7 @@ pub fn add(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), String
     info_object.insert("array".to_string(), Value::Array(info_object_array));
     info.insert("object".to_string(), Value::Object(info_object));
     let application = Application {
+        format: Format::Json,
         application_id: "application_id_add_some".to_string(),
         code: "code_add_some".to_string(),
         unit_id: "unit_id_add_some".to_string(),
@@ -81,6 +83,7 @@ pub fn add(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), String
 pub fn add_dup(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let mut application = Application {
+        format: Format::Json,
         application_id: "application_id_add".to_string(),
         code: "code_add".to_string(),
         unit_id: "unit_id_add".to_string(),
@@ -135,6 +138,7 @@ pub fn del_by_application_id(
     let application_id_del = "application_id_del";
     let application_id_not_del = "application_id_not_del";
     let mut application = Application {
+        format: Format::Json,
         application_id: application_id_del.to_string(),
         code: "code_del".to_string(),
         unit_id: "unit_id_del".to_string(),
@@ -180,6 +184,7 @@ pub fn del_twice(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), 
     let now = timestamp::now_ms();
     let application_id_del = "application_id_del";
     let application = Application {
+        format: Format::Json,
         application_id: application_id_del.to_string(),
         code: "code_del".to_string(),
         unit_id: "unit_id_del".to_string(),
@@ -211,6 +216,7 @@ pub fn del_by_unit_id(runtime: &Runtime, model: &dyn ApplicationModel) -> Result
     let application_id_del2 = "application_id_del2";
     let application_id_not_del = "application_id_not_del";
     let mut application = Application {
+        format: Format::Json,
         application_id: application_id_del1.to_string(),
         code: "code_del".to_string(),
         unit_id: "unit_id_del".to_string(),
@@ -277,6 +283,7 @@ pub fn del_by_unit_application(
     let application_id_del = "application_id_del";
     let application_id_not_del = "application_id_not_del";
     let mut application = Application {
+        format: Format::Json,
         application_id: application_id_del.to_string(),
         code: "code_del".to_string(),
         unit_id: "unit_id_del".to_string(),
@@ -324,6 +331,7 @@ pub fn update(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), Str
     let application_id_update = "application_id_update";
     let unit_id_update = "unit_id_update";
     let application = Application {
+        format: Format::Json,
         application_id: application_id_update.to_string(),
         code: "code_update".to_string(),
         unit_id: unit_id_update.to_string(),
@@ -381,6 +389,7 @@ pub fn update(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), Str
     let updates = Updates {
         modified_at: Some(now),
         host_uri: Some("host_uri_update_all"),
+        format: None,
         name: Some("name_update_all"),
         info: Some(&info),
     };
@@ -411,6 +420,7 @@ pub fn update(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), Str
     let updates = Updates {
         modified_at: Some(now),
         host_uri: Some("host_uri_update"),
+        format: None,
         name: Some(""),
         info: Some(&info),
     };
@@ -459,6 +469,7 @@ pub fn update_invalid(runtime: &Runtime, model: &dyn ApplicationModel) -> Result
     let updates = Updates {
         modified_at: None,
         host_uri: None,
+        format: None,
         name: None,
         info: None,
     };
@@ -472,6 +483,7 @@ pub fn update_invalid(runtime: &Runtime, model: &dyn ApplicationModel) -> Result
 pub fn count(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let mut application = Application {
+        format: Format::Json,
         application_id: "application_id_count1_1".to_string(),
         code: "code_count1_1".to_string(),
         unit_id: "unit_id_count".to_string(),
@@ -667,6 +679,7 @@ pub fn count_nul(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), 
 pub fn list(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let mut application = Application {
+        format: Format::Json,
         application_id: "application_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),
@@ -902,6 +915,7 @@ pub fn list(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), Strin
 pub fn list_sort(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), String> {
     let mut now = timestamp::now_ms();
     let mut application = Application {
+        format: Format::Json,
         application_id: "application_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),
@@ -1123,6 +1137,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), 
 pub fn list_offset_limit(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let mut application = Application {
+        format: Format::Json,
         application_id: "application_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),
@@ -1218,6 +1233,7 @@ pub fn list_offset_limit(runtime: &Runtime, model: &dyn ApplicationModel) -> Res
 pub fn list_cursor(runtime: &Runtime, model: &dyn ApplicationModel) -> Result<(), String> {
     let now = timestamp::now_ms();
     let mut application = Application {
+        format: Format::Json,
         application_id: "application_id_list1_1".to_string(),
         code: "code_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),

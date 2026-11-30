@@ -1,12 +1,34 @@
 # Message Format
 
+## Formats
+
+The messages of the application and network queues support JSON and [Protocol Buffers](https://protobuf.dev/). The receiver detects the format of each message by its content type (the AMQP `content-type` property or the MQTT 5 `Content Type` property):
+
+- No content type or `application/json`: JSON as described in this document.
+- `application/x-protobuf` or `application/protobuf`: Protocol Buffers defined in [`proto/sylvia-iot-broker.proto`](../proto/sylvia-iot-broker.proto).
+- Others: the receiver acknowledges and drops the message with a warning log.
+
+JSON messages are sent without content type and Protocol Buffers messages are sent with `application/x-protobuf`.
+
+- The broker receives both formats from applications and networks.
+- The broker sends messages to an application or a network in its `format` (`json` by default, see `format` of applications and networks in [api.md](api.md)). The `dldata-resp` uses the format of the corresponding `dldata`.
+- The control channel and the data channel use Protocol Buffers. The receivers also accept JSON messages from previous versions.
+
+The Protocol Buffers messages have the same fields as JSON messages with the following differences:
+
+- Field names are in snake case, such as `data_id` for `dataId`.
+- Times are milliseconds since the Unix epoch (`int64`) instead of RFC 3339 strings.
+- `data` is raw bytes instead of a hexadecimal string.
+- `extension` is a JSON object in UTF-8 bytes.
+- `format` is the `Format` enum (`FORMAT_JSON` or `FORMAT_PROTOBUF`) instead of a string.
+
 ## Between Broker and Application
 
 ### Device and application data
 
 These messages are used between devices and applications with **unicast** and **reliable** queues.
 
-The size of a `dldata` message in compact JSON format must not exceed 1032192 bytes (1 MiB - 16 KiB). The broker reserves the rest of the 1 MiB MQTT maximum packet size for the fields that it adds when forwarding the data. The broker responds `err_param` error in `dldata-resp` for oversized data.
+The size of a `dldata` message in compact JSON format (estimated for Protocol Buffers messages) must not exceed 1032192 bytes (1 MiB - 16 KiB). The broker reserves the rest of the 1 MiB MQTT maximum packet size for the fields that it adds when forwarding the data. The broker responds `err_param` error in `dldata-resp` for oversized data.
 
     broker.application.[unit].[code].uldata: {
         dataId: string,                 // unique data ID
@@ -50,7 +72,7 @@ The size of a `dldata` message in compact JSON format must not exceed 1032192 by
 
 These messages are used between devices and applications with **unicast** and **reliable** queues.
 
-The size of an `uldata` message in compact JSON format must not exceed 1032192 bytes (1 MiB - 16 KiB). The broker reserves the rest of the 1 MiB MQTT maximum packet size for the fields that it adds when forwarding the data. The broker drops oversized data with a warning log.
+The size of an `uldata` message in compact JSON format (estimated for Protocol Buffers messages) must not exceed 1032192 bytes (1 MiB - 16 KiB). The broker reserves the rest of the 1 MiB MQTT maximum packet size for the fields that it adds when forwarding the data. The broker drops oversized data with a warning log.
 
     broker.network.[unit].[code].uldata: {
         time: string,                   // device time for this data in RFC 3339 format
@@ -85,6 +107,8 @@ These messages are used for notifying network servers that relative devices are 
         old: object | object[]          // (optional) old configuration(s)
     }
 
+The Protocol Buffers message is `NetworkCtrl` and the operation is one of the `operation` fields.
+
 The operations are:
 
 - `add-device`: to add a device.
@@ -111,6 +135,8 @@ The operations are:
 ## Control Channel
 
 The messages are used between `broker`s in the clulster for operating cache with **broadcast** and **best-effort** queues.
+
+The Protocol Buffers message is `BrokerCtrl` and the operation is one of the `operation` fields. The JSON format is:
 
     broker.ctrl.[function]: {           // function such as `application`, `network`, ...
         operation: string,              // operation
@@ -143,9 +169,15 @@ The messages are used between `broker`s in the clulster for operating cache with
             - *string* `id`: application ID.
             - *string* `name`: application code.
             - *number* `prefetch`: (**optional**) AMQP prefetch option.
+            - *boolean* `persistent`: AMQP persistent option.
             - *string* `sharedPrefix`: (**optional**) MQTT shared queue prefix option.
+            - *string* `format`: (**optional**) the format of messages to the application. `json` (default) or `protobuf`.
 - `del-manager`: to delete an application manager.
     - *string* `new`: the key of application managers.
+- `set-format`: to change the format of messages that the application manager sends.
+    - *object* `new`:
+        - *string* `key`: the key of application managers.
+        - *string* `format`: `json` or `protobuf`.
 
 ### `broker.ctrl.network` Operations
 
@@ -165,9 +197,15 @@ The messages are used between `broker`s in the clulster for operating cache with
             - *string* `id`: network ID. Empty for public network.
             - *string* `name`: network code. Empty for public network.
             - *number* `prefetch`: (**optional**) AMQP prefetch option.
+            - *boolean* `persistent`: AMQP persistent option.
             - *string* `sharedPrefix`: (**optional**) MQTT shared queue prefix option.
+            - *string* `format`: (**optional**) the format of messages to the network. `json` (default) or `protobuf`.
 - `del-manager`: to delete a network manager.
-    - *string* `new`: the key of application managers.
+    - *string* `new`: the key of network managers.
+- `set-format`: to change the format of messages that the network manager sends.
+    - *object* `new`:
+        - *string* `key`: the key of network managers.
+        - *string* `format`: `json` or `protobuf`.
 
 ### `broker.ctrl.device` Operations
 
@@ -179,36 +217,38 @@ The messages are used between `broker`s in the clulster for operating cache with
         - *string* `networkCode`: network code.
         - *string* `networkAddr`: network address.
         - *string* `deviceId`: device ID.
+- `del-device-bulk`: to delete devices in bulk.
+    - *object* `new`:
+        - *string* `unitId`: unit ID.
+        - *string | null* `unitCode`: unit code. **null** for public network.
+        - *string* `networkId`: network ID.
+        - *string* `networkCode`: network code.
+        - *string[]* `networkAddrs`: network addresses.
+        - *string[]* `deviceIds`: device IDs.
 
 ### `broker.ctrl.device-route` Operations
 
-- `del-route`: to delete a device route.
+- `del-device-route`: to delete the device routes of a device.
     - *object* `new`:
-        - *string* `routeId`: route ID.
-        - *string* `unitId`: unit ID.
-        - *string* `unitCode`: unit code.
-        - *string* `applicationId`: application ID.
-        - *string* `applicationCode`: application code.
         - *string* `deviceId`: device ID.
-        - *string* `networkId`: network ID.
-        - *string* `networkCode`: network code.
-        - *string* `networkAddr`: network address.
+- `del-device-route-bulk`: to delete the device routes of devices in bulk.
+    - *object* `new`:
+        - *string[]* `deviceIds`: device IDs.
 
 ### `broker.ctrl.network-route` Operations
 
-- `del-route`: to delete a network route.
+- `del-network-route`: to delete the network routes of a network.
     - *object* `new`:
-        - *string* `routeId`: route ID.
         - *string* `unitId`: unit ID.
-        - *string* `unitCode`: unit code.
-        - *string* `applicationId`: application ID.
-        - *string* `applicationCode`: application code.
+        - *string | null* `unitCode`: unit code. **null** for public network.
         - *string* `networkId`: network ID.
         - *string* `networkCode`: network code.
 
 ## Data Channel
 
 These messages are used from `broker` to `data` module(s) with **unicast** and **reliable** queues.
+
+The Protocol Buffers message is `DataMsg` and the kind is one of the `kind` fields. The JSON format is:
 
     broker.data: {
         kind: string,   // network-uldata, network-dldata, ...

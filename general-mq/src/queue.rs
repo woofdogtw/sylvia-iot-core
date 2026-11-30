@@ -76,8 +76,12 @@ pub trait GmqQueue: Send + Sync {
     /// To close the queue.
     async fn close(&mut self) -> Result<(), Box<dyn StdError + Send + Sync>>;
 
-    /// To send a message (for **senders** only).
-    async fn send_msg(&self, payload: Vec<u8>) -> Result<(), Box<dyn StdError + Send + Sync>>;
+    /// To send a message with the optional content type (for **senders** only).
+    async fn send_msg(
+        &self,
+        payload: Vec<u8>,
+        content_type: Option<&str>,
+    ) -> Result<(), Box<dyn StdError + Send + Sync>>;
 }
 
 /// The operations for incoming messages.
@@ -85,6 +89,9 @@ pub trait GmqQueue: Send + Sync {
 pub trait Message: Send + Sync {
     /// To get the payload.
     fn payload(&self) -> &[u8];
+
+    /// To get the content type of the payload if the sender sets it.
+    fn content_type(&self) -> Option<&str>;
 
     /// Use this if the message is processed successfully.
     async fn ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>>;

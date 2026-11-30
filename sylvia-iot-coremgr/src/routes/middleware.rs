@@ -15,14 +15,15 @@ use axum::{
 use futures::future::BoxFuture;
 use jiff::Timestamp;
 use reqwest;
-use serde::{self, Deserialize, Serialize};
+use serde::{self, Deserialize};
 use serde_json::{Map, Value};
 use tower::{Layer, Service};
 
 use general_mq::{Queue, queue::GmqQueue};
-use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, strings, timestamp};
+use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, strings};
 
 use super::BODY_LIMIT;
+use crate::libs::mq::msg::{self, Message as _};
 
 #[derive(Clone)]
 pub struct GetTokenInfoData {
@@ -72,50 +73,7 @@ struct GetTokenInfoDataInner {
     _scopes: Vec<String>,
 }
 
-/// The data is borrowed because it is only serialized.
-#[derive(Serialize)]
-struct SendDataMsg<'a> {
-    kind: &'static str,
-    data: SendDataKind<'a>,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendDataKind<'a> {
-    Operation {
-        #[serde(rename = "dataId")]
-        data_id: String,
-        #[serde(rename = "reqTime", serialize_with = "timestamp::serialize")]
-        req_time: Timestamp,
-        #[serde(rename = "resTime", serialize_with = "timestamp::serialize")]
-        res_time: Timestamp,
-        #[serde(rename = "latencyMs")]
-        latency_ms: i64,
-        status: isize,
-        #[serde(rename = "sourceIp")]
-        source_ip: &'a str,
-        method: &'a str,
-        path: &'a str,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        body: Option<&'a Map<String, Value>>,
-        #[serde(rename = "userId")]
-        user_id: &'a str,
-        #[serde(rename = "clientId")]
-        client_id: &'a str,
-        #[serde(rename = "errCode", skip_serializing_if = "Option::is_none")]
-        err_code: Option<&'a str>,
-        #[serde(rename = "errMessage", skip_serializing_if = "Option::is_none")]
-        err_message: Option<&'a str>,
-    },
-}
-
-struct DataMsgKind;
-
 const DATA_ID_RAND_LEN: usize = 12;
-
-impl DataMsgKind {
-    const OPERATION: &'static str = "operation";
-}
 
 impl LogService {
     pub fn new(client: reqwest::Client, auth_uri: String, queue: Option<Queue>) -> Self {
@@ -212,13 +170,14 @@ where
 
             // Do the request.
             let res = svc.call(req).await?;
-            let (err_code, err_message) = match res.status().is_success() {
-                false => {
-                    // TODO: extract (code, message) pair of response body.
-                    (None, None)
-                }
-                true => (None, None),
-            };
+            let (err_code, err_message): (Option<String>, Option<String>) =
+                match res.status().is_success() {
+                    false => {
+                        // TODO: extract (code, message) pair of response body.
+                        (None, None)
+                    }
+                    true => (None, None),
+                };
 
             // Send log.
             let auth_token = match auth_token.as_ref() {
@@ -230,27 +189,24 @@ where
                 Ok(token_info) => token_info,
             };
             let res_time = Timestamp::now();
-            let msg = SendDataMsg {
-                kind: DataMsgKind::OPERATION,
-                data: SendDataKind::Operation {
+            let msg = msg::DataMsg {
+                kind: Some(msg::DataKind::Operation(msg::DataOperation {
                     data_id: strings::random_id(&req_time, DATA_ID_RAND_LEN),
-                    req_time,
-                    res_time,
+                    req_time: req_time.as_millisecond(),
+                    res_time: res_time.as_millisecond(),
                     latency_ms: res_time.as_millisecond() - req_time.as_millisecond(),
-                    status: res.status().as_u16() as isize,
-                    source_ip: source_ip.as_str(),
-                    method: method.as_str(),
-                    path: path.as_str(),
-                    body: log_body.as_ref(),
-                    user_id: token_info.data.user_id.as_str(),
-                    client_id: token_info.data.client_id.as_str(),
+                    status: res.status().as_u16() as i32,
+                    source_ip,
+                    method: method.to_string(),
+                    path,
+                    body: log_body.as_ref().map(msg::json_to_bytes),
+                    user_id: token_info.data.user_id,
+                    client_id: token_info.data.client_id,
                     err_code,
                     err_message,
-                },
+                })),
             };
-            if let Ok(payload) = serde_json::to_vec(&msg) {
-                let _ = q.send_msg(payload).await;
-            }
+            let _ = q.send_msg(msg.encode_to_vec(), Some(msg::PROTOBUF)).await;
             Ok(res)
         })
     }

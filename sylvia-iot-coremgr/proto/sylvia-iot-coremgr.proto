@@ -1,0 +1,33 @@
+// Protobuf messages of sylvia-iot-coremgr queues. See `doc/message.md`.
+//
+// - Times are milliseconds since the Unix epoch.
+// - `body` is a JSON object in UTF-8 bytes.
+//
+// The Rust types are written by hand in `src/libs/mq/msg.rs` with the same tags.
+
+syntax = "proto3";
+
+package sylvia_iot.coremgr.v1;
+
+// coremgr.data
+message DataMsg {
+    oneof kind {
+        DataOperation operation = 1;
+    }
+}
+
+message DataOperation {
+    string data_id = 1;
+    int64 req_time = 2;
+    int64 res_time = 3;
+    int64 latency_ms = 4;
+    int32 status = 5;
+    string source_ip = 6;
+    string method = 7;
+    string path = 8;
+    optional bytes body = 9;
+    string user_id = 10;
+    string client_id = 11;
+    optional string err_code = 12;
+    optional string err_message = 13;
+}

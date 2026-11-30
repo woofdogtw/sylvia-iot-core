@@ -21,6 +21,7 @@ use general_mq::{
 use sylvia_iot_broker::libs::mq::{
     Connection, MAX_DATA_MSG_SIZE, MgrStatus, Options,
     application::{ApplicationMgr, DlData, DlDataResp, DlDataResult, EventHandler, UlData},
+    msg::{self, Format, Message as _},
 };
 
 use super::{STATE, new_connection};
@@ -94,19 +95,22 @@ struct TestHandler {
 struct TestUlDataHandler {
     // Use Mutex to implement interior mutability.
     status_connected: Arc<Mutex<bool>>,
-    recv_uldata: Arc<Mutex<Vec<Box<AppUlData>>>>,
+    recv_uldata: Arc<Mutex<Vec<Box<UlData>>>>,
+    recv_content_types: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 struct TestDlDataRespHandler {
     // Use Mutex to implement interior mutability.
     status_connected: Arc<Mutex<bool>>,
-    recv_data_resp: Arc<Mutex<Vec<Box<AppDlDataResp>>>>,
+    recv_data_resp: Arc<Mutex<Vec<Box<DlDataResp>>>>,
+    recv_content_types: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 struct TestDlDataResultHandler {
     // Use Mutex to implement interior mutability.
     status_connected: Arc<Mutex<bool>>,
-    recv_data_result: Arc<Mutex<Vec<Box<AppDlDataResult>>>>,
+    recv_data_result: Arc<Mutex<Vec<Box<DlDataResult>>>>,
+    recv_content_types: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl TestHandler {
@@ -177,6 +181,7 @@ impl TestUlDataHandler {
         TestUlDataHandler {
             status_connected: Arc::new(Mutex::new(false)),
             recv_uldata: Arc::new(Mutex::new(vec![])),
+            recv_content_types: Arc::new(Mutex::new(vec![])),
         }
     }
 }
@@ -186,6 +191,7 @@ impl TestDlDataRespHandler {
         TestDlDataRespHandler {
             status_connected: Arc::new(Mutex::new(false)),
             recv_data_resp: Arc::new(Mutex::new(vec![])),
+            recv_content_types: Arc::new(Mutex::new(vec![])),
         }
     }
 }
@@ -195,6 +201,7 @@ impl TestDlDataResultHandler {
         TestDlDataResultHandler {
             status_connected: Arc::new(Mutex::new(false)),
             recv_data_result: Arc::new(Mutex::new(vec![])),
+            recv_content_types: Arc::new(Mutex::new(vec![])),
         }
     }
 }
@@ -212,15 +219,40 @@ impl MqEventHandler for TestUlDataHandler {
 
 #[async_trait]
 impl MqMessageHandler for TestUlDataHandler {
-    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
-        let data = match serde_json::from_slice::<AppUlData>(msg.payload()) {
-            Err(_) => return,
-            Ok(data) => Box::new(data),
+    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, mq_msg: Box<dyn Message>) {
+        let data = match mq_msg.content_type() {
+            None => match serde_json::from_slice::<AppUlData>(mq_msg.payload()) {
+                Err(_) => return,
+                Ok(data) => UlData {
+                    data_id: data.data_id,
+                    time: msg::time_to_ms(data.time.as_str()),
+                    publish: msg::time_to_ms(data.publish.as_str()),
+                    device_id: data.device_id,
+                    network_id: data.network_id,
+                    network_code: data.network_code,
+                    network_addr: data.network_addr,
+                    is_public: data.is_public,
+                    profile: data.profile,
+                    data: match hex::decode(data.data.as_str()) {
+                        Err(_) => return,
+                        Ok(data) => data,
+                    },
+                    extension: data.extension.as_ref().map(msg::json_to_bytes),
+                },
+            },
+            Some(_) => match UlData::decode(mq_msg.payload()) {
+                Err(_) => return,
+                Ok(data) => data,
+            },
         };
         {
-            self.recv_uldata.lock().unwrap().push(data);
+            self.recv_uldata.lock().unwrap().push(Box::new(data));
+            self.recv_content_types
+                .lock()
+                .unwrap()
+                .push(mq_msg.content_type().map(|t| t.to_string()));
         }
-        let _ = msg.ack().await;
+        let _ = mq_msg.ack().await;
     }
 }
 
@@ -237,15 +269,30 @@ impl MqEventHandler for TestDlDataRespHandler {
 
 #[async_trait]
 impl MqMessageHandler for TestDlDataRespHandler {
-    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
-        let data = match serde_json::from_slice::<AppDlDataResp>(msg.payload()) {
-            Err(_) => return,
-            Ok(data) => Box::new(data),
+    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, mq_msg: Box<dyn Message>) {
+        let data = match mq_msg.content_type() {
+            None => match serde_json::from_slice::<AppDlDataResp>(mq_msg.payload()) {
+                Err(_) => return,
+                Ok(data) => DlDataResp {
+                    correlation_id: data.correlation_id,
+                    data_id: data.data_id,
+                    error: data.error,
+                    message: data.message,
+                },
+            },
+            Some(_) => match DlDataResp::decode(mq_msg.payload()) {
+                Err(_) => return,
+                Ok(data) => data,
+            },
         };
         {
-            self.recv_data_resp.lock().unwrap().push(data);
+            self.recv_data_resp.lock().unwrap().push(Box::new(data));
+            self.recv_content_types
+                .lock()
+                .unwrap()
+                .push(mq_msg.content_type().map(|t| t.to_string()));
         }
-        let _ = msg.ack().await;
+        let _ = mq_msg.ack().await;
     }
 }
 
@@ -262,13 +309,29 @@ impl MqEventHandler for TestDlDataResultHandler {
 
 #[async_trait]
 impl MqMessageHandler for TestDlDataResultHandler {
-    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
-        let data = match serde_json::from_slice::<AppDlDataResult>(msg.payload()) {
-            Err(_) => return,
-            Ok(data) => Box::new(data),
+    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, mq_msg: Box<dyn Message>) {
+        let data = match mq_msg.content_type() {
+            None => match serde_json::from_slice::<AppDlDataResult>(mq_msg.payload()) {
+                Err(_) => return,
+                Ok(data) => DlDataResult {
+                    data_id: data.data_id,
+                    status: data.status,
+                    message: data.message,
+                },
+            },
+            Some(_) => match DlDataResult::decode(mq_msg.payload()) {
+                Err(_) => return,
+                Ok(data) => data,
+            },
         };
-        self.recv_data_result.lock().unwrap().push(data);
-        let _ = msg.ack().await;
+        {
+            self.recv_data_result.lock().unwrap().push(Box::new(data));
+            self.recv_content_types
+                .lock()
+                .unwrap()
+                .push(mq_msg.content_type().map(|t| t.to_string()));
+        }
+        let _ = mq_msg.ack().await;
     }
 }
 
@@ -435,437 +498,24 @@ pub fn close(context: &mut SpecContext<TestState>) -> Result<(), String> {
     }
 }
 
-/// Test generating uldata.
+/// Test generating uldata in JSON.
 pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let mut state = context.state.borrow_mut();
-    let state = state.get_mut(STATE).unwrap();
-    let runtime = state.runtime.as_ref().unwrap();
-    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
-
-    let conn = new_connection(runtime, mq_engine)?;
-    state.mq_conn = Some(conn.clone());
-    let conn_pool = Arc::new(Mutex::new(HashMap::new()));
-    let host_uri = conn_host_uri(mq_engine)?;
-    let handler = Arc::new(TestHandler::new());
-
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_application".to_string(),
-        name: "code_application".to_string(),
-        prefetch: state.amqp_prefetch,
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
-    let mgr = ApplicationMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
-    state.app_mgrs = Some(vec![mgr.clone()]);
-
-    let queue_handler = Arc::new(TestUlDataHandler::new());
-    let _queue_result = match conn {
-        Connection::Amqp(conn, _) => {
-            let opts = QueueOptions::Amqp(
-                AmqpQueueOptions::new(
-                    "broker.application.unit_code.code_application.uldata".to_string(),
-                )
-                .is_recv(true)
-                .reliable(true)
-                .broadcast(false),
-                &conn,
-            );
-            let mut queue_result = Queue::new(opts)?;
-            queue_result.set_handler(queue_handler.clone());
-            queue_result.set_msg_handler(queue_handler.clone());
-            if let Err(e) = queue_result.connect() {
-                return Err(format!("connect uldata queue error: {}", e));
-            }
-            queue_result
-        }
-        Connection::Mqtt(conn, _) => {
-            let opts = QueueOptions::Mqtt(
-                MqttQueueOptions::new(
-                    "broker.application.unit_code.code_application.uldata".to_string(),
-                )
-                .is_recv(true)
-                .reliable(true)
-                .broadcast(false),
-                &conn,
-            );
-            let mut queue_result = Queue::new(opts)?;
-            queue_result.set_handler(queue_handler.clone());
-            queue_result.set_msg_handler(queue_handler.clone());
-            if let Err(e) = queue_result.connect() {
-                return Err(format!("connect uldata queue error: {}", e));
-            }
-            queue_result
-        }
-    };
-
-    runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if *queue_handler.status_connected.lock().unwrap() {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if !*queue_handler.status_connected.lock().unwrap() {
-            return Err("send queue not connected".to_string());
-        }
-        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
-        if mgr.wait_ready(timeout).await.is_err() {
-            return Err("manager not ready".to_string());
-        }
-
-        let data1 = UlData {
-            data_id: "1".to_string(),
-            time: "time1".to_string(),
-            publish: "pub1".to_string(),
-            device_id: "device_id1".to_string(),
-            network_id: "network_id1".to_string(),
-            network_code: "network_code1".to_string(),
-            network_addr: "network_addr1".to_string(),
-            is_public: true,
-            profile: "".to_string(),
-            data: "da01".to_string(),
-            extension: None,
-        };
-        if let Err(e) = mgr.send_uldata(&data1) {
-            return Err(format!("send data1 error: {}", e));
-        }
-        let mut ext = Map::<String, Value>::new();
-        ext.insert("key".to_string(), Value::String("value".to_string()));
-        let data2 = UlData {
-            data_id: "2".to_string(),
-            time: "time2".to_string(),
-            publish: "pub2".to_string(),
-            device_id: "device_id2".to_string(),
-            network_id: "network_id2".to_string(),
-            network_code: "network_code2".to_string(),
-            network_addr: "network_addr2".to_string(),
-            is_public: false,
-            profile: "profile".to_string(),
-            data: "da02".to_string(),
-            extension: Some(ext),
-        };
-        if let Err(e) = mgr.send_uldata(&data2) {
-            return Err(format!("send data2 error: {}", e));
-        }
-        let data3 = UlData {
-            data_id: "3".to_string(),
-            time: "time3".to_string(),
-            publish: "pub3".to_string(),
-            device_id: "device_id3".to_string(),
-            network_id: "network_id3".to_string(),
-            network_code: "network_code3".to_string(),
-            network_addr: "network_addr3".to_string(),
-            is_public: true,
-            profile: "".to_string(),
-            data: "".to_string(),
-            extension: None,
-        };
-        if let Err(e) = mgr.send_uldata(&data3) {
-            return Err(format!("send data3 error: {}", e));
-        }
-
-        for _ in 0..WAIT_COUNT {
-            if queue_handler.recv_uldata.lock().unwrap().len() < 3 {
-                time::sleep(Duration::from_millis(WAIT_TICK)).await;
-                continue;
-            }
-        }
-        if queue_handler.recv_uldata.lock().unwrap().len() < 3 {
-            return Err(format!(
-                "receive {}/3 data",
-                queue_handler.recv_uldata.lock().unwrap().len()
-            ));
-        }
-
-        for i in 0..3 {
-            let data = match { queue_handler.recv_uldata.lock().unwrap().pop() } {
-                None => return Err(format!("only receive {}/3 data", i)),
-                Some(data) => data,
-            };
-            let data_id = data.data_id.as_str();
-            if data_id == "1" {
-                expect(data.time.as_str()).equals(data1.time.as_str())?;
-                expect(data.publish.as_str()).equals(data1.publish.as_str())?;
-                expect(data.device_id.as_str()).equals(data1.device_id.as_str())?;
-                expect(data.network_id.as_str()).equals(data1.network_id.as_str())?;
-                expect(data.network_code.as_str()).equals(data1.network_code.as_str())?;
-                expect(data.network_addr.as_str()).equals(data1.network_addr.as_str())?;
-                expect(data.is_public).equals(data1.is_public)?;
-                expect(data.profile.as_str()).equals(data1.profile.as_str())?;
-                expect(data.data.as_str()).equals(data1.data.as_str())?;
-                expect(data.extension.as_ref()).equals(data1.extension.as_ref())?;
-            } else if data_id == "2" {
-                expect(data.time.as_str()).equals(data2.time.as_str())?;
-                expect(data.publish.as_str()).equals(data2.publish.as_str())?;
-                expect(data.device_id.as_str()).equals(data2.device_id.as_str())?;
-                expect(data.network_id.as_str()).equals(data2.network_id.as_str())?;
-                expect(data.network_code.as_str()).equals(data2.network_code.as_str())?;
-                expect(data.network_addr.as_str()).equals(data2.network_addr.as_str())?;
-                expect(data.is_public).equals(data2.is_public)?;
-                expect(data.profile.as_str()).equals(data2.profile.as_str())?;
-                expect(data.data.as_str()).equals(data2.data.as_str())?;
-                expect(data.extension.as_ref()).equals(data2.extension.as_ref())?;
-            } else if data_id == "3" {
-                expect(data.time.as_str()).equals(data3.time.as_str())?;
-                expect(data.publish.as_str()).equals(data3.publish.as_str())?;
-                expect(data.device_id.as_str()).equals(data3.device_id.as_str())?;
-                expect(data.network_id.as_str()).equals(data3.network_id.as_str())?;
-                expect(data.network_code.as_str()).equals(data3.network_code.as_str())?;
-                expect(data.network_addr.as_str()).equals(data3.network_addr.as_str())?;
-                expect(data.is_public).equals(data3.is_public)?;
-                expect(data.profile.as_str()).equals(data3.profile.as_str())?;
-                expect(data.data.as_str()).equals(data3.data.as_str())?;
-                expect(data.extension.as_ref()).equals(data3.extension.as_ref())?;
-            } else {
-                return Err(format!("receive wrong data {}", data_id));
-            }
-        }
-
-        if let Err(e) = mgr.close().await {
-            return Err(format!("close manager error: {}", e));
-        }
-        Ok(())
-    })?;
-    Ok(())
+    test_uldata(context, Format::Json)
 }
 
-/// Test receiving dldata and test dldata-resp.
+/// Test generating uldata in protobuf.
+pub fn uldata_protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_uldata(context, Format::Protobuf)
+}
+
+/// Test receiving dldata and test dldata-resp in JSON.
 pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let mut state = context.state.borrow_mut();
-    let state = state.get_mut(STATE).unwrap();
-    let runtime = state.runtime.as_ref().unwrap();
-    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
+    test_dldata(context, Format::Json)
+}
 
-    let conn = new_connection(runtime, mq_engine)?;
-    state.mq_conn = Some(conn.clone());
-    let conn_pool = Arc::new(Mutex::new(HashMap::new()));
-    let host_uri = conn_host_uri(mq_engine)?;
-    let handler = Arc::new(TestHandler::new());
-
-    let opts = Options {
-        unit_id: "unit_id".to_string(),
-        unit_code: "unit_code".to_string(),
-        id: "id_application".to_string(),
-        name: "code_application".to_string(),
-        prefetch: state.amqp_prefetch,
-        shared_prefix: state.mqtt_shared_prefix.clone(),
-        ..Default::default()
-    };
-    let mgr = ApplicationMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
-    state.app_mgrs = Some(vec![mgr.clone()]);
-
-    let recv_dldata_count;
-    let recv_dldata_resp_count;
-    let queue_handler = Arc::new(TestDlDataRespHandler::new());
-    let (queue_send, _queue_resp) = match conn {
-        Connection::Amqp(conn, _) => {
-            recv_dldata_count = 3;
-            recv_dldata_resp_count = 2;
-            let opts = QueueOptions::Amqp(
-                AmqpQueueOptions::new(
-                    "broker.application.unit_code.code_application.dldata".to_string(),
-                )
-                .is_recv(false)
-                .reliable(true)
-                .broadcast(false),
-                &conn,
-            );
-            let mut queue_send = Queue::new(opts)?;
-            if let Err(e) = queue_send.connect() {
-                return Err(format!("connect dldata queue error: {}", e));
-            }
-
-            let opts = QueueOptions::Amqp(
-                AmqpQueueOptions::new(
-                    "broker.application.unit_code.code_application.dldata-resp".to_string(),
-                )
-                .is_recv(true)
-                .reliable(true)
-                .broadcast(false),
-                &conn,
-            );
-            let mut queue_resp = Queue::new(opts)?;
-            queue_resp.set_handler(queue_handler.clone());
-            queue_resp.set_msg_handler(queue_handler.clone());
-            if let Err(e) = queue_resp.connect() {
-                return Err(format!("connect dldata-resp queue error: {}", e));
-            }
-            (queue_send, queue_resp)
-        }
-        Connection::Mqtt(conn, _) => {
-            recv_dldata_count = 2;
-            recv_dldata_resp_count = 1;
-            let opts = QueueOptions::Mqtt(
-                MqttQueueOptions::new(
-                    "broker.application.unit_code.code_application.dldata".to_string(),
-                )
-                .is_recv(false)
-                .reliable(true)
-                .broadcast(false),
-                &conn,
-            );
-            let mut queue_send = Queue::new(opts)?;
-            if let Err(e) = queue_send.connect() {
-                return Err(format!("connect dldata queue error: {}", e));
-            }
-
-            let opts = QueueOptions::Mqtt(
-                MqttQueueOptions::new(
-                    "broker.application.unit_code.code_application.dldata-resp".to_string(),
-                )
-                .is_recv(true)
-                .reliable(true)
-                .broadcast(false),
-                &conn,
-            );
-            let mut queue_resp = Queue::new(opts)?;
-            queue_resp.set_handler(queue_handler.clone());
-            queue_resp.set_msg_handler(queue_handler.clone());
-            if let Err(e) = queue_resp.connect() {
-                return Err(format!("connect dldata-resp queue error: {}", e));
-            }
-            (queue_send, queue_resp)
-        }
-    };
-
-    runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if *queue_handler.status_connected.lock().unwrap() {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
-        if !*queue_handler.status_connected.lock().unwrap() {
-            return Err("send queue not connected".to_string());
-        }
-        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
-        if mgr.wait_ready(timeout).await.is_err() {
-            return Err("manager not ready".to_string());
-        }
-
-        let mut ext = Map::<String, Value>::new();
-        ext.insert("key".to_string(), Value::String("value".to_string()));
-        let send_data1 = AppDlData {
-            correlation_id: "1".to_string(),
-            device_id: Some("device1".to_string()),
-            data: "da01".to_string(),
-            extension: Some(ext),
-            ..Default::default()
-        };
-        let payload = match serde_json::to_vec(&send_data1) {
-            Err(e) => return Err(format!("generate payload 1 error: {}", e)),
-            Ok(data) => data,
-        };
-        if let Err(e) = queue_send.send_msg(payload).await {
-            return Err(format!("send DlData 1 error: {}", e));
-        }
-        let send_data2 = AppDlData {
-            correlation_id: "2".to_string(),
-            network_code: Some("code".to_string()),
-            network_addr: Some("addr2".to_string()),
-            data: "da02".to_string(),
-            extension: None,
-            ..Default::default()
-        };
-        let payload = match serde_json::to_vec(&send_data2) {
-            Err(e) => return Err(format!("generate payload 2 error: {}", e)),
-            Ok(data) => data,
-        };
-        if let Err(e) = queue_send.send_msg(payload).await {
-            return Err(format!("send DlData 2 error: {}", e));
-        }
-        for _ in 0..WAIT_COUNT {
-            if handler.recv_dldata.lock().unwrap().len() < recv_dldata_count {
-                time::sleep(Duration::from_millis(WAIT_TICK)).await;
-                continue;
-            } else if queue_handler.recv_data_resp.lock().unwrap().len() < recv_dldata_resp_count {
-                time::sleep(Duration::from_millis(WAIT_TICK)).await;
-                continue;
-            }
-        }
-        if handler.recv_dldata.lock().unwrap().len() < recv_dldata_count {
-            return Err(format!("receive {} dldata", {
-                handler.recv_dldata.lock().unwrap().len()
-            }));
-        } else if queue_handler.recv_data_resp.lock().unwrap().len() < recv_dldata_resp_count {
-            return Err(format!("receive {} dldata-resp", {
-                queue_handler.recv_data_resp.lock().unwrap().len()
-            }));
-        }
-
-        let mut recv_1_count = recv_dldata_count - 1;
-        let mut recv_2_count = 1;
-        for _ in 0..recv_dldata_count {
-            let recv_data = match { handler.recv_dldata.lock().unwrap().pop() } {
-                None => return Err("receive no data".to_string()),
-                Some(data) => data,
-            };
-            let correlation_id = recv_data.correlation_id.as_str();
-            if correlation_id == "1" {
-                if recv_1_count == 0 {
-                    return Err("receive data-1 more than expect".to_string());
-                }
-                recv_1_count -= 1;
-                expect(recv_data.device_id.as_ref()).equals(send_data1.device_id.as_ref())?;
-                expect(recv_data.network_code.as_ref()).equals(send_data1.network_code.as_ref())?;
-                expect(recv_data.network_addr.as_ref()).equals(send_data1.network_addr.as_ref())?;
-                expect(recv_data.data.as_str()).equals(send_data1.data.as_str())?;
-                expect(recv_data.extension.as_ref()).equals(send_data1.extension.as_ref())?;
-            } else if correlation_id == "2" {
-                if recv_2_count == 0 {
-                    return Err("receive data-2 more than expect".to_string());
-                }
-                recv_2_count -= 1;
-                expect(recv_data.device_id.as_ref()).equals(send_data2.device_id.as_ref())?;
-                expect(recv_data.network_code.as_ref()).equals(send_data2.network_code.as_ref())?;
-                expect(recv_data.network_addr.as_ref()).equals(send_data2.network_addr.as_ref())?;
-                expect(recv_data.data.as_str()).equals(send_data2.data.as_str())?;
-                expect(recv_data.extension.as_ref()).equals(send_data2.extension.as_ref())?;
-            } else {
-                return Err(format!("receive wrong data correlation {}", correlation_id));
-            }
-        }
-
-        let mut recv_1_count = 1;
-        let mut recv_2_count = 1;
-        for _ in 0..recv_dldata_resp_count {
-            let resp = match { queue_handler.recv_data_resp.lock().unwrap().pop() } {
-                None => return Err("receive no response".to_string()),
-                Some(resp) => resp,
-            };
-            let correlation_id = resp.correlation_id.as_str();
-            if correlation_id == "1" {
-                if recv_1_count == 0 {
-                    return Err("receive resp-1 more than expect".to_string());
-                }
-                recv_1_count -= 1;
-                expect(resp.data_id).equals(Some("1".to_string()))?;
-                expect(resp.error).equals(None)?;
-                expect(resp.message).equals(None)?;
-            } else if correlation_id == "2" {
-                if recv_2_count == 0 {
-                    return Err("receive resp-2 more than expect".to_string());
-                }
-                recv_2_count -= 1;
-                expect(resp.data_id).equals(None)?;
-                expect(resp.error).equals(Some("2".to_string()))?;
-                expect(resp.message).equals(Some("message 2".to_string()))?;
-            } else {
-                return Err(format!(
-                    "receive wrong response correlation {}",
-                    correlation_id
-                ));
-            }
-        }
-
-        if let Err(e) = mgr.close().await {
-            return Err(format!("close manager error: {}", e));
-        }
-        Ok(())
-    })?;
-    Ok(())
+/// Test receiving dldata and test dldata-resp in protobuf.
+pub fn dldata_protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_dldata(context, Format::Protobuf)
 }
 
 /// Test dldata with wrong parameters.
@@ -976,7 +626,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             return Err("manager not ready".to_string());
         }
 
-        if let Err(e) = queue_send.send_msg("{}".as_bytes().to_vec()).await {
+        if let Err(e) = queue_send.send_msg("{}".as_bytes().to_vec(), None).await {
             return Err(format!("send DlData 0 error: {}", e));
         }
         let send_data1 = AppDlData {
@@ -988,7 +638,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 1 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload).await {
+        if let Err(e) = queue_send.send_msg(payload, None).await {
             return Err(format!("send DlData 1 error: {}", e));
         }
         let send_data2 = AppDlData {
@@ -1000,7 +650,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 2 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload).await {
+        if let Err(e) = queue_send.send_msg(payload, None).await {
             return Err(format!("send DlData 2 error: {}", e));
         }
         let send_data3 = AppDlData {
@@ -1013,7 +663,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 3 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload).await {
+        if let Err(e) = queue_send.send_msg(payload, None).await {
             return Err(format!("send DlData 3 error: {}", e));
         }
         let send_data4 = AppDlData {
@@ -1027,7 +677,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 4 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload).await {
+        if let Err(e) = queue_send.send_msg(payload, None).await {
             return Err(format!("send DlData 4 error: {}", e));
         }
         let send_data5 = AppDlData {
@@ -1041,7 +691,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 5 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload).await {
+        if let Err(e) = queue_send.send_msg(payload, None).await {
             return Err(format!("send DlData 5 error: {}", e));
         }
         let send_data6 = AppDlData {
@@ -1054,7 +704,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 6 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload).await {
+        if let Err(e) = queue_send.send_msg(payload, None).await {
             return Err(format!("send DlData 6 error: {}", e));
         }
         let send_data7 = AppDlData {
@@ -1068,7 +718,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 7 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload).await {
+        if let Err(e) = queue_send.send_msg(payload, None).await {
             return Err(format!("send DlData 7 error: {}", e));
         }
         let send_data8 = AppDlData {
@@ -1082,7 +732,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 8 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload).await {
+        if let Err(e) = queue_send.send_msg(payload, None).await {
             return Err(format!("send DlData 8 error: {}", e));
         }
         let send_data9 = AppDlData {
@@ -1095,7 +745,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 9 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload).await {
+        if let Err(e) = queue_send.send_msg(payload, None).await {
             return Err(format!("send DlData 9 error: {}", e));
         }
 
@@ -1119,6 +769,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
                 Some(resp) => expect(resp.error).equals(Some("err_param".to_string()))?,
             }
         }
+        expect_content_types(&queue_handler.recv_content_types, Format::Json)?;
 
         if let Err(e) = mgr.close().await {
             return Err(format!("close manager error: {}", e));
@@ -1128,8 +779,8 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
     Ok(())
 }
 
-/// Test generating dldata-result.
-pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String> {
+/// Test protobuf dldata with wrong parameters and unknown content type.
+pub fn dldata_wrong_protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
@@ -1151,6 +802,736 @@ pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String>
         ..Default::default()
     };
     let mgr = ApplicationMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
+    state.app_mgrs = Some(vec![mgr.clone()]);
+
+    let queue_handler = Arc::new(TestDlDataRespHandler::new());
+    let (queue_send, _queue_resp) = match conn {
+        Connection::Amqp(conn, _) => {
+            let opts = QueueOptions::Amqp(
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata".to_string(),
+                )
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_send = Queue::new(opts)?;
+            if let Err(e) = queue_send.connect() {
+                return Err(format!("connect dldata queue error: {}", e));
+            }
+
+            let opts = QueueOptions::Amqp(
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata-resp".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_resp = Queue::new(opts)?;
+            queue_resp.set_handler(queue_handler.clone());
+            queue_resp.set_msg_handler(queue_handler.clone());
+            if let Err(e) = queue_resp.connect() {
+                return Err(format!("connect dldata-resp queue error: {}", e));
+            }
+            (queue_send, queue_resp)
+        }
+        Connection::Mqtt(conn, _) => {
+            let opts = QueueOptions::Mqtt(
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata".to_string(),
+                )
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_send = Queue::new(opts)?;
+            if let Err(e) = queue_send.connect() {
+                return Err(format!("connect dldata queue error: {}", e));
+            }
+
+            let opts = QueueOptions::Mqtt(
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata-resp".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_resp = Queue::new(opts)?;
+            queue_resp.set_handler(queue_handler.clone());
+            queue_resp.set_msg_handler(queue_handler.clone());
+            if let Err(e) = queue_resp.connect() {
+                return Err(format!("connect dldata-resp queue error: {}", e));
+            }
+            (queue_send, queue_resp)
+        }
+    };
+
+    runtime.block_on(async move {
+        for _ in 0..WAIT_COUNT {
+            if *queue_handler.status_connected.lock().unwrap() {
+                break;
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        if !*queue_handler.status_connected.lock().unwrap() {
+            return Err("send queue not connected".to_string());
+        }
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
+            return Err("manager not ready".to_string());
+        }
+
+        // Unknown content type messages are dropped without responses.
+        let data = DlData {
+            correlation_id: "0".to_string(),
+            device_id: Some("device".to_string()),
+            ..Default::default()
+        };
+        if let Err(e) = queue_send
+            .send_msg(data.encode_to_vec(), Some("text/plain"))
+            .await
+        {
+            return Err(format!("send DlData 0 error: {}", e));
+        }
+        let mut payloads = vec![vec![0xff, 0xff]];
+        let datas = vec![
+            DlData {
+                correlation_id: "".to_string(),
+                device_id: Some("device".to_string()),
+                ..Default::default()
+            },
+            DlData {
+                correlation_id: "2".to_string(),
+                device_id: Some("a\0b".to_string()),
+                ..Default::default()
+            },
+            DlData {
+                correlation_id: "3".to_string(),
+                device_id: Some("device".to_string()),
+                extension: Some(b"{\"key\":\"a\\u0000b\"}".to_vec()),
+                ..Default::default()
+            },
+            DlData {
+                correlation_id: "4".to_string(),
+                device_id: Some("device".to_string()),
+                extension: Some(b"[]".to_vec()),
+                ..Default::default()
+            },
+            DlData {
+                correlation_id: "5".to_string(),
+                network_code: Some("code".to_string()),
+                network_addr: Some("addr".to_string()),
+                data: vec![0; MAX_DATA_MSG_SIZE / 2],
+                ..Default::default()
+            },
+        ];
+        for data in datas.iter() {
+            payloads.push(data.encode_to_vec());
+        }
+        let count = payloads.len();
+        for (i, payload) in payloads.into_iter().enumerate() {
+            if let Err(e) = queue_send.send_msg(payload, Some(msg::PROTOBUF)).await {
+                return Err(format!("send DlData {} error: {}", i + 1, e));
+            }
+        }
+
+        for _ in 0..WAIT_COUNT {
+            if queue_handler.recv_data_resp.lock().unwrap().len() >= count {
+                break;
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        let resps = { queue_handler.recv_data_resp.lock().unwrap().clone() };
+        if resps.len() != count {
+            return Err(format!("receive {}/{} dldata-resp", resps.len(), count));
+        }
+        for resp in resps.iter() {
+            expect(resp.correlation_id.as_str()).to_not_equal("0")?;
+            expect(resp.error.as_deref()).equals(Some("err_param"))?;
+        }
+        expect(handler.recv_dldata.lock().unwrap().len()).equals(0)?;
+        expect_content_types(&queue_handler.recv_content_types, Format::Protobuf)?;
+
+        if let Err(e) = mgr.close().await {
+            return Err(format!("close manager error: {}", e));
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// Test generating dldata-result in JSON.
+pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_dldata_result(context, Format::Json)
+}
+
+/// Test generating dldata-result in protobuf.
+pub fn dldata_result_protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_dldata_result(context, Format::Protobuf)
+}
+
+/// Test changing the format of uldata while the manager is running.
+pub fn uldata_switch_format(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
+
+    let conn = new_connection(runtime, mq_engine)?;
+    state.mq_conn = Some(conn.clone());
+    let conn_pool = Arc::new(Mutex::new(HashMap::new()));
+    let host_uri = conn_host_uri(mq_engine)?;
+    let handler = Arc::new(TestHandler::new());
+
+    let opts = Options {
+        unit_id: "unit_id".to_string(),
+        unit_code: "unit_code".to_string(),
+        id: "id_application".to_string(),
+        name: "code_application".to_string(),
+        prefetch: state.amqp_prefetch,
+        shared_prefix: state.mqtt_shared_prefix.clone(),
+        format: Format::Json,
+        ..Default::default()
+    };
+    let mgr = ApplicationMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
+    state.app_mgrs = Some(vec![mgr.clone()]);
+
+    let queue_handler = Arc::new(TestUlDataHandler::new());
+    let _queue_result = match conn {
+        Connection::Amqp(conn, _) => {
+            let opts = QueueOptions::Amqp(
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.uldata".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_result = Queue::new(opts)?;
+            queue_result.set_handler(queue_handler.clone());
+            queue_result.set_msg_handler(queue_handler.clone());
+            if let Err(e) = queue_result.connect() {
+                return Err(format!("connect uldata queue error: {}", e));
+            }
+            queue_result
+        }
+        Connection::Mqtt(conn, _) => {
+            let opts = QueueOptions::Mqtt(
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.uldata".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_result = Queue::new(opts)?;
+            queue_result.set_handler(queue_handler.clone());
+            queue_result.set_msg_handler(queue_handler.clone());
+            if let Err(e) = queue_result.connect() {
+                return Err(format!("connect uldata queue error: {}", e));
+            }
+            queue_result
+        }
+    };
+
+    runtime.block_on(async move {
+        for _ in 0..WAIT_COUNT {
+            if *queue_handler.status_connected.lock().unwrap() {
+                break;
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        if !*queue_handler.status_connected.lock().unwrap() {
+            return Err("send queue not connected".to_string());
+        }
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
+            return Err("manager not ready".to_string());
+        }
+
+        // Send JSON, Protobuf and JSON data by changing the format of the running manager.
+        let mut sent = vec![];
+        for (i, format) in [Format::Json, Format::Protobuf, Format::Json]
+            .into_iter()
+            .enumerate()
+        {
+            if i > 0 {
+                time::sleep(Duration::from_millis(500)).await;
+            }
+            mgr.set_format(format);
+            let data = UlData {
+                data_id: (i + 1).to_string(),
+                time: 1000 + i as i64,
+                publish: 2000 + i as i64,
+                device_id: "device_id".to_string(),
+                network_id: "network_id".to_string(),
+                network_code: "network_code".to_string(),
+                network_addr: "network_addr".to_string(),
+                data: vec![i as u8],
+                ..Default::default()
+            };
+            if let Err(e) = mgr.send_uldata(&data) {
+                return Err(format!("send data {} error: {}", i + 1, e));
+            }
+            sent.push((data, format));
+        }
+
+        for _ in 0..WAIT_COUNT {
+            if queue_handler.recv_uldata.lock().unwrap().len() >= sent.len() {
+                break;
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        let recv = { queue_handler.recv_uldata.lock().unwrap().clone() };
+        let content_types = { queue_handler.recv_content_types.lock().unwrap().clone() };
+        if recv.len() != sent.len() {
+            return Err(format!("receive {}/{} data", recv.len(), sent.len()));
+        }
+        for (data, content_type) in recv.iter().zip(content_types.iter()) {
+            let (sent_data, format) = match sent.iter().find(|(d, _)| d.data_id == data.data_id) {
+                None => return Err(format!("receive wrong data {}", data.data_id)),
+                Some(item) => item,
+            };
+            expect(data.as_ref()).equals(sent_data)?;
+            expect(content_type.as_deref()).equals(format.content_type())?;
+        }
+
+        if let Err(e) = mgr.close().await {
+            return Err(format!("close manager error: {}", e));
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// To test generating uldata in the specified format.
+fn test_uldata(context: &mut SpecContext<TestState>, format: Format) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
+
+    let conn = new_connection(runtime, mq_engine)?;
+    state.mq_conn = Some(conn.clone());
+    let conn_pool = Arc::new(Mutex::new(HashMap::new()));
+    let host_uri = conn_host_uri(mq_engine)?;
+    let handler = Arc::new(TestHandler::new());
+
+    let opts = Options {
+        unit_id: "unit_id".to_string(),
+        unit_code: "unit_code".to_string(),
+        id: "id_application".to_string(),
+        name: "code_application".to_string(),
+        prefetch: state.amqp_prefetch,
+        shared_prefix: state.mqtt_shared_prefix.clone(),
+        format,
+        ..Default::default()
+    };
+    let mgr = ApplicationMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
+    expect(mgr.format()).equals(format)?;
+    state.app_mgrs = Some(vec![mgr.clone()]);
+
+    let queue_handler = Arc::new(TestUlDataHandler::new());
+    let _queue_result = match conn {
+        Connection::Amqp(conn, _) => {
+            let opts = QueueOptions::Amqp(
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.uldata".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_result = Queue::new(opts)?;
+            queue_result.set_handler(queue_handler.clone());
+            queue_result.set_msg_handler(queue_handler.clone());
+            if let Err(e) = queue_result.connect() {
+                return Err(format!("connect uldata queue error: {}", e));
+            }
+            queue_result
+        }
+        Connection::Mqtt(conn, _) => {
+            let opts = QueueOptions::Mqtt(
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.uldata".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_result = Queue::new(opts)?;
+            queue_result.set_handler(queue_handler.clone());
+            queue_result.set_msg_handler(queue_handler.clone());
+            if let Err(e) = queue_result.connect() {
+                return Err(format!("connect uldata queue error: {}", e));
+            }
+            queue_result
+        }
+    };
+
+    runtime.block_on(async move {
+        for _ in 0..WAIT_COUNT {
+            if *queue_handler.status_connected.lock().unwrap() {
+                break;
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        if !*queue_handler.status_connected.lock().unwrap() {
+            return Err("send queue not connected".to_string());
+        }
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
+            return Err("manager not ready".to_string());
+        }
+
+        let data1 = UlData {
+            data_id: "1".to_string(),
+            time: 1000,
+            publish: 1001,
+            device_id: "device_id1".to_string(),
+            network_id: "network_id1".to_string(),
+            network_code: "network_code1".to_string(),
+            network_addr: "network_addr1".to_string(),
+            is_public: true,
+            profile: "".to_string(),
+            data: vec![0xda, 0x01],
+            extension: None,
+        };
+        if let Err(e) = mgr.send_uldata(&data1) {
+            return Err(format!("send data1 error: {}", e));
+        }
+        let mut ext = Map::<String, Value>::new();
+        ext.insert("key".to_string(), Value::String("value".to_string()));
+        let data2 = UlData {
+            data_id: "2".to_string(),
+            time: 2000,
+            publish: 2001,
+            device_id: "device_id2".to_string(),
+            network_id: "network_id2".to_string(),
+            network_code: "network_code2".to_string(),
+            network_addr: "network_addr2".to_string(),
+            is_public: false,
+            profile: "profile".to_string(),
+            data: vec![0xda, 0x02],
+            extension: Some(msg::json_to_bytes(&ext)),
+        };
+        if let Err(e) = mgr.send_uldata(&data2) {
+            return Err(format!("send data2 error: {}", e));
+        }
+        let data3 = UlData {
+            data_id: "3".to_string(),
+            time: 3000,
+            publish: 3001,
+            device_id: "device_id3".to_string(),
+            network_id: "network_id3".to_string(),
+            network_code: "network_code3".to_string(),
+            network_addr: "network_addr3".to_string(),
+            is_public: true,
+            profile: "".to_string(),
+            data: vec![],
+            extension: None,
+        };
+        if let Err(e) = mgr.send_uldata(&data3) {
+            return Err(format!("send data3 error: {}", e));
+        }
+
+        for _ in 0..WAIT_COUNT {
+            if queue_handler.recv_uldata.lock().unwrap().len() < 3 {
+                time::sleep(Duration::from_millis(WAIT_TICK)).await;
+                continue;
+            }
+        }
+        if queue_handler.recv_uldata.lock().unwrap().len() < 3 {
+            return Err(format!(
+                "receive {}/3 data",
+                queue_handler.recv_uldata.lock().unwrap().len()
+            ));
+        }
+
+        for i in 0..3 {
+            let data = match { queue_handler.recv_uldata.lock().unwrap().pop() } {
+                None => return Err(format!("only receive {}/3 data", i)),
+                Some(data) => data,
+            };
+            match data.data_id.as_str() {
+                "1" => expect(data.as_ref()).equals(&data1)?,
+                "2" => expect(data.as_ref()).equals(&data2)?,
+                "3" => expect(data.as_ref()).equals(&data3)?,
+                data_id => return Err(format!("receive wrong data {}", data_id)),
+            }
+        }
+        expect_content_types(&queue_handler.recv_content_types, format)?;
+
+        if let Err(e) = mgr.close().await {
+            return Err(format!("close manager error: {}", e));
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// To test receiving dldata and dldata-resp in the specified format.
+fn test_dldata(context: &mut SpecContext<TestState>, format: Format) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
+
+    let conn = new_connection(runtime, mq_engine)?;
+    state.mq_conn = Some(conn.clone());
+    let conn_pool = Arc::new(Mutex::new(HashMap::new()));
+    let host_uri = conn_host_uri(mq_engine)?;
+    let handler = Arc::new(TestHandler::new());
+
+    let opts = Options {
+        unit_id: "unit_id".to_string(),
+        unit_code: "unit_code".to_string(),
+        id: "id_application".to_string(),
+        name: "code_application".to_string(),
+        prefetch: state.amqp_prefetch,
+        shared_prefix: state.mqtt_shared_prefix.clone(),
+        format,
+        ..Default::default()
+    };
+    let mgr = ApplicationMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
+    state.app_mgrs = Some(vec![mgr.clone()]);
+
+    let recv_dldata_count;
+    let recv_dldata_resp_count;
+    let queue_handler = Arc::new(TestDlDataRespHandler::new());
+    let (queue_send, _queue_resp) = match conn {
+        Connection::Amqp(conn, _) => {
+            recv_dldata_count = 3;
+            recv_dldata_resp_count = 2;
+            let opts = QueueOptions::Amqp(
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata".to_string(),
+                )
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_send = Queue::new(opts)?;
+            if let Err(e) = queue_send.connect() {
+                return Err(format!("connect dldata queue error: {}", e));
+            }
+
+            let opts = QueueOptions::Amqp(
+                AmqpQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata-resp".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_resp = Queue::new(opts)?;
+            queue_resp.set_handler(queue_handler.clone());
+            queue_resp.set_msg_handler(queue_handler.clone());
+            if let Err(e) = queue_resp.connect() {
+                return Err(format!("connect dldata-resp queue error: {}", e));
+            }
+            (queue_send, queue_resp)
+        }
+        Connection::Mqtt(conn, _) => {
+            recv_dldata_count = 2;
+            recv_dldata_resp_count = 1;
+            let opts = QueueOptions::Mqtt(
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata".to_string(),
+                )
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_send = Queue::new(opts)?;
+            if let Err(e) = queue_send.connect() {
+                return Err(format!("connect dldata queue error: {}", e));
+            }
+
+            let opts = QueueOptions::Mqtt(
+                MqttQueueOptions::new(
+                    "broker.application.unit_code.code_application.dldata-resp".to_string(),
+                )
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
+                &conn,
+            );
+            let mut queue_resp = Queue::new(opts)?;
+            queue_resp.set_handler(queue_handler.clone());
+            queue_resp.set_msg_handler(queue_handler.clone());
+            if let Err(e) = queue_resp.connect() {
+                return Err(format!("connect dldata-resp queue error: {}", e));
+            }
+            (queue_send, queue_resp)
+        }
+    };
+
+    runtime.block_on(async move {
+        for _ in 0..WAIT_COUNT {
+            if *queue_handler.status_connected.lock().unwrap() {
+                break;
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        if !*queue_handler.status_connected.lock().unwrap() {
+            return Err("send queue not connected".to_string());
+        }
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
+            return Err("manager not ready".to_string());
+        }
+
+        let mut ext = Map::<String, Value>::new();
+        ext.insert("key".to_string(), Value::String("value".to_string()));
+        let send_data1 = DlData {
+            correlation_id: "1".to_string(),
+            device_id: Some("device1".to_string()),
+            data: vec![0xda, 0x01],
+            extension: Some(msg::json_to_bytes(&ext)),
+            ..Default::default()
+        };
+        let payload = encode_dldata(&send_data1, format)?;
+        if let Err(e) = queue_send.send_msg(payload, format.content_type()).await {
+            return Err(format!("send DlData 1 error: {}", e));
+        }
+        let send_data2 = DlData {
+            correlation_id: "2".to_string(),
+            network_code: Some("code".to_string()),
+            network_addr: Some("addr2".to_string()),
+            data: vec![0xda, 0x02],
+            extension: None,
+            ..Default::default()
+        };
+        let payload = encode_dldata(&send_data2, format)?;
+        if let Err(e) = queue_send.send_msg(payload, format.content_type()).await {
+            return Err(format!("send DlData 2 error: {}", e));
+        }
+        for _ in 0..WAIT_COUNT {
+            if handler.recv_dldata.lock().unwrap().len() < recv_dldata_count {
+                time::sleep(Duration::from_millis(WAIT_TICK)).await;
+                continue;
+            } else if queue_handler.recv_data_resp.lock().unwrap().len() < recv_dldata_resp_count {
+                time::sleep(Duration::from_millis(WAIT_TICK)).await;
+                continue;
+            }
+        }
+        if handler.recv_dldata.lock().unwrap().len() < recv_dldata_count {
+            return Err(format!("receive {} dldata", {
+                handler.recv_dldata.lock().unwrap().len()
+            }));
+        } else if queue_handler.recv_data_resp.lock().unwrap().len() < recv_dldata_resp_count {
+            return Err(format!("receive {} dldata-resp", {
+                queue_handler.recv_data_resp.lock().unwrap().len()
+            }));
+        }
+
+        let mut recv_1_count = recv_dldata_count - 1;
+        let mut recv_2_count = 1;
+        for _ in 0..recv_dldata_count {
+            let recv_data = match { handler.recv_dldata.lock().unwrap().pop() } {
+                None => return Err("receive no data".to_string()),
+                Some(data) => data,
+            };
+            let correlation_id = recv_data.correlation_id.as_str();
+            if correlation_id == "1" {
+                if recv_1_count == 0 {
+                    return Err("receive data-1 more than expect".to_string());
+                }
+                recv_1_count -= 1;
+                expect(recv_data.as_ref()).equals(&send_data1)?;
+            } else if correlation_id == "2" {
+                if recv_2_count == 0 {
+                    return Err("receive data-2 more than expect".to_string());
+                }
+                recv_2_count -= 1;
+                expect(recv_data.as_ref()).equals(&send_data2)?;
+            } else {
+                return Err(format!("receive wrong data correlation {}", correlation_id));
+            }
+        }
+
+        let mut recv_1_count = 1;
+        let mut recv_2_count = 1;
+        for _ in 0..recv_dldata_resp_count {
+            let resp = match { queue_handler.recv_data_resp.lock().unwrap().pop() } {
+                None => return Err("receive no response".to_string()),
+                Some(resp) => resp,
+            };
+            let correlation_id = resp.correlation_id.as_str();
+            if correlation_id == "1" {
+                if recv_1_count == 0 {
+                    return Err("receive resp-1 more than expect".to_string());
+                }
+                recv_1_count -= 1;
+                expect(resp.data_id).equals(Some("1".to_string()))?;
+                expect(resp.error).equals(None)?;
+                expect(resp.message).equals(None)?;
+            } else if correlation_id == "2" {
+                if recv_2_count == 0 {
+                    return Err("receive resp-2 more than expect".to_string());
+                }
+                recv_2_count -= 1;
+                expect(resp.data_id).equals(None)?;
+                expect(resp.error).equals(Some("2".to_string()))?;
+                expect(resp.message).equals(Some("message 2".to_string()))?;
+            } else {
+                return Err(format!(
+                    "receive wrong response correlation {}",
+                    correlation_id
+                ));
+            }
+        }
+
+        expect_content_types(&queue_handler.recv_content_types, format)?;
+
+        if let Err(e) = mgr.close().await {
+            return Err(format!("close manager error: {}", e));
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
+/// To test generating dldata-result in the specified format.
+fn test_dldata_result(context: &mut SpecContext<TestState>, format: Format) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
+
+    let conn = new_connection(runtime, mq_engine)?;
+    state.mq_conn = Some(conn.clone());
+    let conn_pool = Arc::new(Mutex::new(HashMap::new()));
+    let host_uri = conn_host_uri(mq_engine)?;
+    let handler = Arc::new(TestHandler::new());
+
+    let opts = Options {
+        unit_id: "unit_id".to_string(),
+        unit_code: "unit_code".to_string(),
+        id: "id_application".to_string(),
+        name: "code_application".to_string(),
+        prefetch: state.amqp_prefetch,
+        shared_prefix: state.mqtt_shared_prefix.clone(),
+        format: Format::Json,
+        ..Default::default()
+    };
+    let mgr = ApplicationMgr::new(conn_pool.clone(), &host_uri, opts, handler.clone())?;
+    mgr.set_format(format);
+    expect(mgr.format()).equals(format)?;
     state.app_mgrs = Some(vec![mgr.clone()]);
 
     let queue_handler = Arc::new(TestDlDataResultHandler::new());
@@ -1243,19 +1624,50 @@ pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String>
                 None => return Err(format!("only receive {}/2 results", i)),
                 Some(result) => result,
             };
-            if result.data_id.as_str() == "1" {
-                expect(result.status).equals(0)?;
-                expect(result.message).equals(None)?;
-            } else {
-                expect(result.status).equals(1)?;
-                expect(result.message).equals(Some("message".to_string()))?;
+            match result.data_id.as_str() {
+                "1" => expect(result.as_ref()).equals(&result1)?,
+                _ => expect(result.as_ref()).equals(&result2)?,
             }
         }
+        expect_content_types(&queue_handler.recv_content_types, format)?;
 
         if let Err(e) = mgr.close().await {
             return Err(format!("close manager error: {}", e));
         }
         Ok(())
     })?;
+    Ok(())
+}
+
+/// To encode downlink data in the specified format.
+fn encode_dldata(data: &DlData, format: Format) -> Result<Vec<u8>, String> {
+    match format {
+        Format::Json => {
+            let data = AppDlData {
+                correlation_id: data.correlation_id.clone(),
+                device_id: data.device_id.clone(),
+                network_code: data.network_code.clone(),
+                network_addr: data.network_addr.clone(),
+                data: hex::encode(data.data.as_slice()),
+                extension: data
+                    .extension
+                    .as_ref()
+                    .and_then(|ext| msg::bytes_to_json(ext).ok()),
+            };
+            serde_json::to_vec(&data).map_err(|e| format!("generate payload error: {}", e))
+        }
+        Format::Protobuf => Ok(data.encode_to_vec()),
+    }
+}
+
+/// To check that all received messages have the content type of the format.
+fn expect_content_types(
+    content_types: &Arc<Mutex<Vec<Option<String>>>>,
+    format: Format,
+) -> Result<(), String> {
+    let content_types = { content_types.lock().unwrap().clone() };
+    for content_type in content_types.iter() {
+        expect(content_type.as_deref()).equals(format.content_type())?;
+    }
     Ok(())
 }

@@ -25,10 +25,12 @@ use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueueOptions, MqttConnection, MqttConnectionOptions,
     MqttQueueOptions, Queue, QueueOptions, connection::GmqConnection, queue::Status,
 };
+use sylvia_iot_corelib::msg::Format;
 
 pub mod application;
 pub mod control;
 pub mod data;
+pub mod msg;
 pub mod network;
 
 /// The general connection type with reference counter for upper layer maintenance.
@@ -81,6 +83,9 @@ pub struct Options {
     /// MQTT shared queue prefix option.
     #[serde(rename = "sharedPrefix", skip_serializing_if = "Option::is_none")]
     pub shared_prefix: Option<String>,
+    /// The initial format of sent messages.
+    #[serde(default)]
+    pub format: Format,
     /// TLS configuration of the connection.
     #[serde(skip)]
     pub tls_config: Option<Arc<ClientConfig>>,
@@ -97,6 +102,45 @@ pub const MAX_DATA_MSG_SIZE: usize = 1024 * 1024 - 16 * 1024;
 
 /// The default prefetch value for AMQP and the receive maximum for MQTT.
 const DEF_PREFETCH: u16 = 100;
+/// The estimated size of JSON field names and quotes of data messages.
+const DATA_MSG_FIELDS_SIZE: usize = 512;
+
+impl Options {
+    /// To convert to the Protobuf control message.
+    pub fn to_msg(&self) -> msg::CtrlMgrOptions {
+        msg::CtrlMgrOptions {
+            unit_id: self.unit_id.clone(),
+            unit_code: self.unit_code.clone(),
+            id: self.id.clone(),
+            name: self.name.clone(),
+            prefetch: self.prefetch.map(|v| v as u32),
+            persistent: self.persistent,
+            shared_prefix: self.shared_prefix.clone(),
+            format: self.format.as_i32(),
+        }
+    }
+
+    /// To convert from the Protobuf control message.
+    pub fn from_msg(opts: msg::CtrlMgrOptions) -> Self {
+        Options {
+            format: Format::from_i32(opts.format),
+            unit_id: opts.unit_id,
+            unit_code: opts.unit_code,
+            id: opts.id,
+            name: opts.name,
+            prefetch: opts.prefetch.map(|v| v.min(u16::MAX as u32) as u16),
+            persistent: opts.persistent,
+            shared_prefix: opts.shared_prefix,
+            tls_config: None,
+        }
+    }
+}
+
+/// To estimate the size of the data message in JSON. The data in JSON is a hexadecimal string, and
+/// the field names of JSON are within the reserved space.
+fn data_size(encoded_len: usize, data_len: usize) -> usize {
+    encoded_len + data_len + DATA_MSG_FIELDS_SIZE
+}
 
 /// Utility function to get the message queue connection instance. A new connection will be created
 /// if the key (see [`conn_key`]) does not exist.

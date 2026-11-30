@@ -18,7 +18,7 @@ use jiff::Timestamp;
 use log::{debug, error, info, warn};
 use rustls::ClientConfig;
 use serde::{Deserialize, Serialize};
-use serde_json::{self, Map, Value};
+use serde_json::{self, Map};
 use tokio::time;
 use url::Url;
 
@@ -32,7 +32,6 @@ use sylvia_iot_corelib::{
     http::{Json, Path, Query},
     role::Role,
     strings::{self, time_str},
-    timestamp,
 };
 
 use super::{
@@ -54,6 +53,8 @@ use crate::{
                 ApplicationMgr, DlDataResult as ApplicationDlDataResult,
                 UlData as ApplicationUlData,
             },
+            control,
+            msg::{self, BrokerCtrlOp, Format, Message as _},
             network::{DlDataResult, EventHandler, NetworkMgr, UlData},
         },
     },
@@ -85,98 +86,11 @@ enum RecvCtrlMsg {
     AddManager { new: CtrlAddManager },
     #[serde(rename = "del-manager")]
     DelManager { new: String },
-}
-
-/// Control channel.
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendCtrlMsg {
-    DelNetwork {
-        operation: String,
-        new: CtrlDelNetwork,
-    },
-    AddManager {
-        operation: String,
-        new: CtrlAddManager,
-    },
-    DelManager {
-        operation: String,
-        new: String,
-    },
-}
-
-/// Data channel. The data is borrowed because it is only serialized.
-#[derive(Serialize)]
-struct SendDataMsg<'a> {
-    kind: &'static str,
-    data: SendDataKind<'a>,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendDataKind<'a> {
-    AppUlData {
-        #[serde(rename = "dataId")]
-        data_id: &'a str,
-        #[serde(serialize_with = "timestamp::serialize")]
-        proc: Timestamp,
-        #[serde(rename = "pub")]
-        publish: &'a str,
-        #[serde(rename = "unitCode")]
-        unit_code: Option<&'a str>,
-        #[serde(rename = "networkCode")]
-        network_code: &'a str,
-        #[serde(rename = "networkAddr")]
-        network_addr: &'a str,
-        #[serde(rename = "unitId")]
-        unit_id: &'a str,
-        #[serde(rename = "deviceId")]
-        device_id: &'a str,
-        time: &'a str,
-        profile: &'a str,
-        data: &'a str,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        extension: Option<&'a Map<String, Value>>,
-    },
-    AppDlDataResult {
-        #[serde(rename = "dataId")]
-        data_id: &'a str,
-        #[serde(serialize_with = "timestamp::serialize")]
-        resp: Timestamp,
-        status: i32,
-    },
-    NetUlData {
-        #[serde(rename = "dataId")]
-        data_id: String,
-        #[serde(serialize_with = "timestamp::serialize")]
-        proc: Timestamp,
-        #[serde(rename = "unitCode")]
-        unit_code: Option<&'a str>,
-        #[serde(rename = "networkCode")]
-        network_code: &'a str,
-        #[serde(rename = "networkAddr")]
-        network_addr: &'a str,
-        #[serde(rename = "unitId", skip_serializing_if = "Option::is_none")]
-        unit_id: Option<&'a str>,
-        #[serde(rename = "deviceId", skip_serializing_if = "Option::is_none")]
-        device_id: Option<&'a str>,
-        time: &'a str,
-        profile: &'a str,
-        data: &'a str,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        extension: Option<&'a Map<String, Value>>,
-    },
-    NetDlDataResult {
-        #[serde(rename = "dataId")]
-        data_id: &'a str,
-        #[serde(serialize_with = "timestamp::serialize")]
-        resp: Timestamp,
-        status: i32,
-    },
+    #[serde(rename = "set-format")]
+    SetFormat { new: CtrlSetFormat },
 }
 
 struct CtrlMsgOp;
-struct DataMsgKind;
 
 #[derive(Deserialize, Serialize)]
 struct CtrlDelNetwork {
@@ -198,6 +112,12 @@ struct CtrlAddManager {
     mgr_options: MgrOptions,
 }
 
+#[derive(Deserialize, Serialize)]
+struct CtrlSetFormat {
+    key: String,
+    format: Format,
+}
+
 struct CtrlSenderHandler {
     cache: Option<Arc<dyn Cache>>,
 }
@@ -209,19 +129,11 @@ struct CtrlReceiverHandler {
     application_mgrs: Arc<Mutex<HashMap<String, ApplicationMgr>>>,
     network_mgrs: Arc<Mutex<HashMap<String, NetworkMgr>>>,
     data_sender: Option<Queue>,
+    tls_config: Option<Arc<ClientConfig>>,
 }
 
 impl CtrlMsgOp {
     const DEL_NETWORK: &'static str = "del-network";
-    const ADD_MANAGER: &'static str = "add-manager";
-    const DEL_MANAGER: &'static str = "del-manager";
-}
-
-impl DataMsgKind {
-    const APP_ULDATA: &'static str = "application-uldata";
-    const APP_DLDATA_RES: &'static str = "application-dldata-result";
-    const NET_ULDATA: &'static str = "network-uldata";
-    const NET_DLDATA_RES: &'static str = "network-dldata-result";
 }
 
 const LIST_LIMIT_DEFAULT: u64 = 100;
@@ -305,6 +217,7 @@ pub async fn init(state: &AppState, ctrl_conf: &CfgCtrl) -> Result<(), Box<dyn S
                 prefetch: Some(state.amqp_prefetch),
                 persistent: state.amqp_persistent,
                 shared_prefix: Some(state.mqtt_shared_prefix.clone()),
+                format: item.format,
                 tls_config: state.tls_config.clone(),
             };
             let handler = MgrHandler {
@@ -390,6 +303,7 @@ pub fn new_ctrl_receiver(state: &AppState, config: &CfgCtrl) -> Result<Queue, Bo
         application_mgrs: state.application_mgrs.clone(),
         network_mgrs: state.network_mgrs.clone(),
         data_sender: state.data_sender.clone(),
+        tls_config: state.tls_config.clone(),
     });
     match mq::control::new(
         state.mq_conns.clone(),
@@ -481,6 +395,17 @@ pub async fn post_network(
         ));
     }
 
+    let format = match body.data.format.as_ref() {
+        None => Format::Json,
+        Some(format) => match Format::from_name(format.as_str()) {
+            None => {
+                return Err(ErrResp::ErrParam(Some(
+                    "`format` must be json or protobuf".to_string(),
+                )));
+            }
+            Some(format) => format,
+        },
+    };
     let now = Timestamp::now();
     let network = Network {
         network_id: strings::random_id(&now, ID_RAND_LEN),
@@ -490,6 +415,7 @@ pub async fn post_network(
         created_at: now,
         modified_at: now,
         host_uri: host_uri.to_string(),
+        format,
         name: match body.data.name.as_ref() {
             None => "".to_string(),
             Some(name) => name.clone(),
@@ -519,6 +445,7 @@ pub async fn post_network(
         unit_code,
         network.network_id.as_str(),
         code.as_str(),
+        network.format,
     )
     .await?;
     Ok(Json(response::PostNetwork {
@@ -789,15 +716,15 @@ pub async fn patch_network(
     // changed and has no credentials.
     restore_host_uri_credentials(&mut body.data.host_uri, network.host_uri.as_str());
     let updates = get_updates(&mut body.data).await?;
-    let mut should_add_mgr = false;
-
-    // Remove old manager.
-    if let Some(host_uri) = updates.host_uri {
-        let uri = Url::parse(host_uri).unwrap();
-        if !uri.as_str().eq(network.host_uri.as_str()) {
-            delete_manager(FN_NAME, &state, &network).await?;
-            should_add_mgr = true;
-        }
+    // Create a new manager when the host URI is changed, or change the format of the manager.
+    let should_add_mgr = updates.host_uri.is_some_and(|host_uri| {
+        Url::parse(host_uri).unwrap().as_str() != network.host_uri.as_str()
+    });
+    let new_format = updates
+        .format
+        .filter(|format| !should_add_mgr && *format != network.format);
+    if should_add_mgr {
+        delete_manager(FN_NAME, &state, &network).await?;
     }
 
     // Update database.
@@ -809,27 +736,28 @@ pub async fn patch_network(
 
     // Add new manager.
     if should_add_mgr {
-        if let Some(host_uri) = updates.host_uri {
-            let uri = Url::parse(host_uri).unwrap();
-            let unit_id = match network.unit_id.as_ref() {
-                None => "",
-                Some(id) => id.as_str(),
-            };
-            let unit_code = match network.unit_code.as_ref() {
-                None => "",
-                Some(code) => code.as_str(),
-            };
-            add_manager(
-                FN_NAME,
-                &state,
-                &uri,
-                unit_id,
-                unit_code,
-                network.network_id.as_str(),
-                network.code.as_str(),
-            )
-            .await?;
-        }
+        let uri = Url::parse(updates.host_uri.unwrap_or(network.host_uri.as_str())).unwrap();
+        let unit_id = match network.unit_id.as_ref() {
+            None => "",
+            Some(id) => id.as_str(),
+        };
+        let unit_code = match network.unit_code.as_ref() {
+            None => "",
+            Some(code) => code.as_str(),
+        };
+        add_manager(
+            FN_NAME,
+            &state,
+            &uri,
+            unit_id,
+            unit_code,
+            network.network_id.as_str(),
+            network.code.as_str(),
+            updates.format.unwrap_or(network.format),
+        )
+        .await?;
+    } else if let Some(format) = new_format {
+        set_manager_format(FN_NAME, &state, &network, format).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -933,6 +861,17 @@ async fn get_updates<'a>(body: &'a mut request::PatchNetworkData) -> Result<Upda
     }
     if let Some(host_uri) = body.host_uri.as_ref() {
         updates.host_uri = Some(host_uri.as_str());
+        count += 1;
+    }
+    if let Some(format) = body.format.as_ref() {
+        match Format::from_name(format.as_str()) {
+            None => {
+                return Err(ErrResp::ErrParam(Some(
+                    "`format` must be json or protobuf".to_string(),
+                )));
+            }
+            Some(format) => updates.format = Some(format),
+        }
         count += 1;
     }
     if let Some(name) = body.name.as_ref() {
@@ -1045,6 +984,7 @@ fn network_transform(network: &Network) -> response::GetNetworkData {
         created_at: time_str(&network.created_at),
         modified_at: time_str(&network.modified_at),
         host_uri: hide_host_uri_credentials(network.host_uri.as_str()),
+        format: network.format.as_str().to_string(),
         name: network.name.clone(),
         info: network.info.clone(),
     }
@@ -1106,32 +1046,15 @@ async fn send_del_ctrl_message(
     state: &AppState,
 ) -> Result<(), ErrResp> {
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelNetwork {
-            operation: CtrlMsgOp::DEL_NETWORK.to_string(),
-            new: CtrlDelNetwork {
-                unit_id: network.unit_id,
-                unit_code: network.unit_code,
-                network_id: network.network_id,
-                network_code: network.code,
-            },
-        };
-        let payload = match serde_json::to_vec(&msg) {
-            Err(e) => {
-                error!(
-                    "[{}] marshal JSON for {} error: {}",
-                    fn_name,
-                    CtrlMsgOp::DEL_NETWORK,
-                    e
-                );
-                return Err(ErrResp::ErrRsc(Some(format!(
-                    "marshal control message error: {}",
-                    e
-                ))));
-            }
-            Ok(payload) => payload,
-        };
+        let msg = BrokerCtrlOp::DelNetwork(msg::CtrlDelNetwork {
+            unit_id: network.unit_id,
+            unit_code: network.unit_code,
+            network_id: network.network_id,
+            network_code: network.code,
+        });
+        let payload = control::encode(msg);
         let ctrl_sender = { state.ctrl_senders.network.lock().unwrap().clone() };
-        if let Err(e) = ctrl_sender.send_msg(payload).await {
+        if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
             error!(
                 "[{}] send control message for {} error: {}",
                 fn_name,
@@ -1159,33 +1082,26 @@ async fn add_manager(
     unit_code: &str,
     id: &str,
     name: &str,
+    format: Format,
 ) -> Result<(), ErrResp> {
     let opts = MgrOptions {
         unit_id: unit_id.to_string(),
         unit_code: unit_code.to_string(),
         id: id.to_string(),
         name: name.to_string(),
+        format,
         prefetch: Some(state.amqp_prefetch),
         persistent: state.amqp_persistent,
         shared_prefix: Some(state.mqtt_shared_prefix.clone()),
         tls_config: state.tls_config.clone(),
     };
-    let msg = SendCtrlMsg::AddManager {
-        operation: CtrlMsgOp::ADD_MANAGER.to_string(),
-        new: CtrlAddManager {
-            host_uri: host_uri.to_string(),
-            mgr_options: opts,
-        },
-    };
-    let payload = match serde_json::to_vec(&msg) {
-        Err(e) => {
-            error!("[{}] marshal JSON for {} error: {}", fn_name, name, e);
-            return Err(ErrResp::ErrRsc(Some(format!("new manager error: {}", e))));
-        }
-        Ok(payload) => payload,
-    };
+    let msg = BrokerCtrlOp::AddManager(msg::CtrlAddManager {
+        host_uri: host_uri.to_string(),
+        mgr_options: Some(opts.to_msg()),
+    });
+    let payload = control::encode(msg);
     let ctrl_sender = { state.ctrl_senders.network.lock().unwrap().clone() };
-    if let Err(e) = ctrl_sender.send_msg(payload).await {
+    if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
         error!(
             "[{}] send control message for {} error: {}",
             fn_name, name, e
@@ -1204,28 +1120,46 @@ async fn delete_manager(fn_name: &str, state: &AppState, network: &Network) -> R
         None => gen_mgr_key("", network.code.as_str()),
         Some(unit_code) => gen_mgr_key(unit_code.as_str(), network.code.as_str()),
     };
-    let msg = SendCtrlMsg::DelManager {
-        operation: CtrlMsgOp::DEL_MANAGER.to_string(),
-        new: key.clone(),
-    };
-    let payload = match serde_json::to_vec(&msg) {
-        Err(e) => {
-            error!("[{}] marshal JSON for {} error: {}", fn_name, key, e);
-            return Err(ErrResp::ErrRsc(Some(format!(
-                "delete manager error: {}",
-                e
-            ))));
-        }
-        Ok(payload) => payload,
-    };
+    let msg = BrokerCtrlOp::DelManager(key.clone());
+    let payload = control::encode(msg);
     let ctrl_sender = { state.ctrl_senders.network.lock().unwrap().clone() };
-    if let Err(e) = ctrl_sender.send_msg(payload).await {
+    if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
         error!(
             "[{}] send control message for {} error: {}",
             fn_name, key, e
         );
         return Err(ErrResp::ErrIntMsg(Some(format!(
             "delete manager error: {}",
+            e
+        ))));
+    }
+    Ok(())
+}
+
+/// To change the format of the network manager.
+async fn set_manager_format(
+    fn_name: &str,
+    state: &AppState,
+    network: &Network,
+    format: Format,
+) -> Result<(), ErrResp> {
+    let key = match network.unit_code.as_ref() {
+        None => gen_mgr_key("", network.code.as_str()),
+        Some(unit_code) => gen_mgr_key(unit_code.as_str(), network.code.as_str()),
+    };
+    let msg = BrokerCtrlOp::SetFormat(msg::CtrlSetFormat {
+        key: key.clone(),
+        format: format.as_i32(),
+    });
+    let payload = control::encode(msg);
+    let ctrl_sender = { state.ctrl_senders.network.lock().unwrap().clone() };
+    if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
+        error!(
+            "[{}] send control message for {} error: {}",
+            fn_name, key, e
+        );
+        return Err(ErrResp::ErrIntMsg(Some(format!(
+            "set manager format error: {}",
             e
         ))));
     }
@@ -1510,31 +1444,26 @@ impl MgrHandler {
         const FN_NAME: &'static str = "send_application_uldata_msg";
 
         if let Some(sender) = self.data_sender.as_ref() {
-            let msg = SendDataMsg {
-                kind: DataMsgKind::APP_ULDATA,
-                data: SendDataKind::AppUlData {
-                    data_id: app_data.data_id.as_str(),
-                    proc: *proc,
-                    publish: app_data.publish.as_str(),
-                    unit_code: netmgr_unit_code,
-                    network_code: app_data.network_code.as_str(),
-                    network_addr: app_data.network_addr.as_str(),
-                    unit_id: app_unit_id,
-                    device_id: app_data.device_id.as_str(),
-                    time: app_data.time.as_str(),
-                    profile: app_data.profile.as_str(),
-                    data: app_data.data.as_str(),
-                    extension: app_data.extension.as_ref(),
-                },
+            let msg = msg::DataMsg {
+                kind: Some(msg::DataKind::ApplicationUlData(
+                    msg::DataApplicationUlData {
+                        data_id: app_data.data_id.clone(),
+                        proc: proc.as_millisecond(),
+                        publish: app_data.publish,
+                        unit_code: netmgr_unit_code.map(|v| v.to_string()),
+                        network_code: app_data.network_code.clone(),
+                        network_addr: app_data.network_addr.clone(),
+                        unit_id: app_unit_id.to_string(),
+                        device_id: app_data.device_id.clone(),
+                        time: app_data.time,
+                        profile: app_data.profile.clone(),
+                        data: app_data.data.clone(),
+                        extension: app_data.extension.clone(),
+                    },
+                )),
             };
-            let payload = match serde_json::to_vec(&msg) {
-                Err(e) => {
-                    error!("[{}] marshal JSON error: {}", FN_NAME, e);
-                    return Err(());
-                }
-                Ok(payload) => payload,
-            };
-            if let Err(e) = sender.send_msg(payload).await {
+            let payload = msg.encode_to_vec();
+            if let Err(e) = sender.send_msg(payload, Some(msg::PROTOBUF)).await {
                 error!("[{}] send data to {} error: {}", FN_NAME, sender.name(), e);
                 return Err(());
             }
@@ -1550,22 +1479,17 @@ impl MgrHandler {
         const FN_NAME: &'static str = "send_application_dldata_result_msg";
 
         if let Some(sender) = self.data_sender.as_ref() {
-            let msg = SendDataMsg {
-                kind: DataMsgKind::APP_DLDATA_RES,
-                data: SendDataKind::AppDlDataResult {
-                    data_id: data.data_id.as_str(),
-                    resp: *proc,
-                    status: data.status,
-                },
+            let msg = msg::DataMsg {
+                kind: Some(msg::DataKind::ApplicationDlDataResult(
+                    msg::DataDlDataResult {
+                        data_id: data.data_id.clone(),
+                        resp: proc.as_millisecond(),
+                        status: data.status,
+                    },
+                )),
             };
-            let payload = match serde_json::to_vec(&msg) {
-                Err(e) => {
-                    error!("[{}] marshal JSON error: {}", FN_NAME, e);
-                    return Err(());
-                }
-                Ok(payload) => payload,
-            };
-            if let Err(e) = sender.send_msg(payload).await {
+            let payload = msg.encode_to_vec();
+            if let Err(e) = sender.send_msg(payload, Some(msg::PROTOBUF)).await {
                 error!("[{}] send data to {} error: {}", FN_NAME, sender.name(), e);
                 return Err(());
             }
@@ -1583,42 +1507,32 @@ impl MgrHandler {
         const FN_NAME: &'static str = "send_network_uldata_msg";
 
         if let Some(sender) = self.data_sender.as_ref() {
-            let msg = SendDataMsg {
-                kind: DataMsgKind::NET_ULDATA,
-                data: SendDataKind::NetUlData {
+            let msg = msg::DataMsg {
+                kind: Some(msg::DataKind::NetworkUlData(msg::DataNetworkUlData {
                     data_id: strings::random_id(&proc, DATA_ID_RAND_LEN),
-                    proc: *proc,
+                    proc: proc.as_millisecond(),
                     unit_code: match mgr.unit_code().len() {
                         0 => None,
-                        _ => Some(mgr.unit_code()),
+                        _ => Some(mgr.unit_code().to_string()),
                     },
-                    network_code: mgr.name(),
-                    network_addr: data.network_addr.as_str(),
+                    network_code: mgr.name().to_string(),
+                    network_addr: data.network_addr.clone(),
                     unit_id: match mgr.unit_id().len() {
                         0 => None,
-                        _ => Some(mgr.unit_id()),
+                        _ => Some(mgr.unit_id().to_string()),
                     },
-                    device_id: match device {
-                        None => None,
-                        Some(device) => Some(device.device_id.as_str()),
-                    },
+                    device_id: device.map(|device| device.device_id.clone()),
                     profile: match device {
-                        None => "",
-                        Some(device) => device.profile.as_str(),
+                        None => "".to_string(),
+                        Some(device) => device.profile.clone(),
                     },
-                    time: data.time.as_str(),
-                    data: data.data.as_str(),
-                    extension: data.extension.as_ref(),
-                },
+                    time: data.time,
+                    data: data.data.clone(),
+                    extension: data.extension.clone(),
+                })),
             };
-            let payload = match serde_json::to_vec(&msg) {
-                Err(e) => {
-                    error!("[{}] marshal JSON error: {}", FN_NAME, e);
-                    return Err(());
-                }
-                Ok(payload) => payload,
-            };
-            if let Err(e) = sender.send_msg(payload).await {
+            let payload = msg.encode_to_vec();
+            if let Err(e) = sender.send_msg(payload, Some(msg::PROTOBUF)).await {
                 error!("[{}] send data to {} error: {}", FN_NAME, sender.name(), e);
                 return Err(());
             }
@@ -1634,22 +1548,15 @@ impl MgrHandler {
         const FN_NAME: &'static str = "send_network_dldata_result_msg";
 
         if let Some(sender) = self.data_sender.as_ref() {
-            let msg = SendDataMsg {
-                kind: DataMsgKind::NET_DLDATA_RES,
-                data: SendDataKind::NetDlDataResult {
-                    data_id: data.data_id.as_str(),
-                    resp: *proc,
+            let msg = msg::DataMsg {
+                kind: Some(msg::DataKind::NetworkDlDataResult(msg::DataDlDataResult {
+                    data_id: data.data_id.clone(),
+                    resp: proc.as_millisecond(),
                     status: data.status,
-                },
+                })),
             };
-            let payload = match serde_json::to_vec(&msg) {
-                Err(e) => {
-                    error!("[{}] marshal JSON error: {}", FN_NAME, e);
-                    return Err(());
-                }
-                Ok(payload) => payload,
-            };
-            if let Err(e) = sender.send_msg(payload).await {
+            let payload = msg.encode_to_vec();
+            if let Err(e) = sender.send_msg(payload, Some(msg::PROTOBUF)).await {
                 error!("[{}] send data to {} error: {}", FN_NAME, sender.name(), e);
                 return Err(());
             }
@@ -1731,7 +1638,7 @@ impl EventHandler for MgrHandler {
             ApplicationUlData {
                 data_id: strings::random_id(&proc, DATA_ID_RAND_LEN),
                 time: data.time,
-                publish: time_str(&now),
+                publish: now.as_millisecond(),
                 device_id: device.device_id,
                 network_id: mgr.id().to_string(),
                 network_code: mgr.name().to_string(),
@@ -1922,7 +1829,7 @@ impl MessageHandler for CtrlReceiverHandler {
         const FN_NAME: &'static str = "CtrlReceiverHandler::on_message";
         let queue_name = queue.name();
 
-        let ctrl_msg = match serde_json::from_slice::<RecvCtrlMsg>(msg.payload()) {
+        let ctrl_msg = match decode_ctrl(msg.as_ref()) {
             Err(e) => {
                 let src_str: String = String::from_utf8_lossy(msg.payload()).into();
                 warn!(
@@ -1937,7 +1844,7 @@ impl MessageHandler for CtrlReceiverHandler {
             Ok(msg) => msg,
         };
         match ctrl_msg {
-            RecvCtrlMsg::DelNetwork { new } => {
+            BrokerCtrlOp::DelNetwork(new) => {
                 if let Some(cache) = self.cache.as_ref() {
                     let cond = device::DelCacheQueryCond {
                         unit_code: match new.unit_code.as_ref() {
@@ -1972,7 +1879,7 @@ impl MessageHandler for CtrlReceiverHandler {
                     error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
                 }
             }
-            RecvCtrlMsg::AddManager { new } => {
+            BrokerCtrlOp::AddManager(new) => {
                 let host_uri = match Url::parse(new.host_uri.as_str()) {
                     Err(e) => {
                         warn!("[{}] {} hostUri error: {}", FN_NAME, queue_name, e);
@@ -1989,12 +1896,14 @@ impl MessageHandler for CtrlReceiverHandler {
                     application_mgrs: self.application_mgrs.clone(),
                     data_sender: self.data_sender.clone(),
                 };
-                let unit_code = new.mgr_options.unit_code.clone();
-                let name = new.mgr_options.name.clone();
+                let mut opts = MgrOptions::from_msg(new.mgr_options.unwrap_or_default());
+                opts.tls_config = self.tls_config.clone();
+                let unit_code = opts.unit_code.clone();
+                let name = opts.name.clone();
                 let mgr = match NetworkMgr::new(
                     self.mq_conns.clone(),
                     &host_uri,
-                    new.mgr_options,
+                    opts,
                     Arc::new(handler),
                 ) {
                     Err(e) => {
@@ -2026,7 +1935,28 @@ impl MessageHandler for CtrlReceiverHandler {
                 }
                 info!("[{}] {} manager {} added", FN_NAME, queue_name, key);
             }
-            RecvCtrlMsg::DelManager { new } => {
+            BrokerCtrlOp::SetFormat(new) => {
+                let format = Format::from_i32(new.format);
+                match { self.network_mgrs.lock().unwrap().get(&new.key).cloned() } {
+                    None => {
+                        error!("[{}] {} get no manager {}", FN_NAME, queue_name, new.key);
+                    }
+                    Some(mgr) => {
+                        mgr.set_format(format);
+                        info!(
+                            "[{}] {} manager {} format {}",
+                            FN_NAME,
+                            queue_name,
+                            new.key,
+                            format.as_str()
+                        );
+                    }
+                }
+                if let Err(e) = msg.ack().await {
+                    error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
+                }
+            }
+            BrokerCtrlOp::DelManager(new) => {
                 let old_mgr = { self.network_mgrs.lock().unwrap().remove(&new) };
                 match old_mgr {
                     None => {
@@ -2052,6 +1982,37 @@ impl MessageHandler for CtrlReceiverHandler {
                 }
                 info!("[{}] {} manager {} deleted", FN_NAME, queue_name, new);
             }
+            _ => {
+                warn!("[{}] {} unsupported operation", FN_NAME, queue_name);
+                if let Err(e) = msg.ack().await {
+                    error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
+                }
+            }
         }
     }
+}
+
+/// To decode the control message in Protobuf or JSON.
+fn decode_ctrl(msg: &dyn Message) -> Result<BrokerCtrlOp, String> {
+    if let Some(op) = control::decode(msg)? {
+        return Ok(op);
+    }
+    let ctrl = serde_json::from_slice::<RecvCtrlMsg>(msg.payload()).map_err(|e| e.to_string())?;
+    Ok(match ctrl {
+        RecvCtrlMsg::DelNetwork { new } => BrokerCtrlOp::DelNetwork(msg::CtrlDelNetwork {
+            unit_id: new.unit_id,
+            unit_code: new.unit_code,
+            network_id: new.network_id,
+            network_code: new.network_code,
+        }),
+        RecvCtrlMsg::AddManager { new } => BrokerCtrlOp::AddManager(msg::CtrlAddManager {
+            host_uri: new.host_uri,
+            mgr_options: Some(new.mgr_options.to_msg()),
+        }),
+        RecvCtrlMsg::DelManager { new } => BrokerCtrlOp::DelManager(new),
+        RecvCtrlMsg::SetFormat { new } => BrokerCtrlOp::SetFormat(msg::CtrlSetFormat {
+            key: new.key,
+            format: new.format.as_i32(),
+        }),
+    })
 }

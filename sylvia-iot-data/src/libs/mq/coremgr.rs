@@ -18,7 +18,8 @@ use general_mq::{
     Queue,
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
 };
-use sylvia_iot_corelib::strings;
+use sylvia_iot_corelib::{strings, timestamp};
+use sylvia_iot_coremgr::libs::mq::msg::{self, Format, Message as _};
 
 use super::{super::config::DataData as DataMqConfig, Connection, new_data_queue};
 use crate::models::{Model, coremgr_opdata::CoremgrOpData};
@@ -109,20 +110,9 @@ impl MessageHandler for DataHandler {
         const FN_NAME: &'static str = "DataHandler::on_message";
         let queue_name = queue.name();
 
-        if strings::json_has_nul(msg.payload()) {
-            warn!("[{}] {} NUL character", FN_NAME, queue_name);
-            if let Err(e) = msg.ack().await {
-                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-            }
-            return;
-        }
-        let data_msg = match serde_json::from_slice::<RecvDataMsg>(msg.payload()) {
+        let data_msg = match decode(msg.as_ref()) {
             Err(e) => {
-                let src_str: String = String::from_utf8_lossy(msg.payload()).into();
-                warn!(
-                    "[{}] {} parse JSON error: {}, src: {}",
-                    FN_NAME, queue_name, e, src_str
-                );
+                warn!("[{}] {} decode error: {}", FN_NAME, queue_name, e);
                 if let Err(e) = msg.ack().await {
                     error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
                 }
@@ -130,66 +120,108 @@ impl MessageHandler for DataHandler {
             }
             Ok(msg) => msg,
         };
-        match data_msg {
-            RecvDataMsg::Operation { data } => {
-                let data = CoremgrOpData {
-                    data_id: data.data_id,
-                    req_time: match data.req_time.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse coremgr_opdata req_time \"{}\" error: {}",
-                                FN_NAME, queue_name, data.req_time, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(req_time) => req_time,
-                    },
-                    res_time: match data.res_time.parse::<Timestamp>() {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse coremgr_opdata res_time \"{}\" error: {}",
-                                FN_NAME, queue_name, data.res_time, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(res_time) => res_time,
-                    },
-                    latency_ms: data.latency_ms,
-                    status: data.status,
-                    source_ip: data.source_ip,
-                    method: data.method,
-                    path: data.path,
-                    body: data.body,
-                    user_id: data.user_id,
-                    client_id: data.client_id,
-                    err_code: data.err_code,
-                    err_message: data.err_message,
-                };
-                let mut is_err = false;
-                if let Err(e) = self.model.coremgr_opdata().add(&data).await {
-                    error!(
-                        "[{}] {} add coremgr_opdata error: {}",
-                        FN_NAME, queue_name, e
-                    );
-                    is_err = true;
-                }
-                if is_err {
-                    time::sleep(Duration::from_secs(1)).await;
-                    if let Err(e) = msg.nack().await {
-                        error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
-                    }
-                    return;
-                }
+        let result = self
+            .model
+            .coremgr_opdata()
+            .add(&data_msg)
+            .await
+            .map_err(|e| e.to_string());
+        if let Err(e) = result {
+            error!(
+                "[{}] {} add coremgr_opdata error: {}",
+                FN_NAME, queue_name, e
+            );
+            time::sleep(Duration::from_secs(1)).await;
+            if let Err(e) = msg.nack().await {
+                error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
             }
+            return;
         }
         if let Err(e) = msg.ack().await {
             error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
+        }
+    }
+}
+
+/// To decode the message in Protobuf or JSON (no content type). Messages with NUL characters are
+/// invalid.
+fn decode(msg: &dyn Message) -> Result<CoremgrOpData, String> {
+    let payload = msg.payload();
+    match Format::from_content_type(msg.content_type()) {
+        None => Err(format!("unknown content type {:?}", msg.content_type())),
+        Some(Format::Json) => {
+            if strings::json_has_nul(payload) {
+                return Err("NUL character".to_string());
+            }
+            let RecvDataMsg::Operation { data } =
+                serde_json::from_slice::<RecvDataMsg>(payload).map_err(|e| e.to_string())?;
+            let time = |name: &str, time: &str| match time.parse::<Timestamp>() {
+                Err(e) => Err(format!("parse {} \"{}\" error: {}", name, time, e)),
+                Ok(time) => Ok(time),
+            };
+            Ok(CoremgrOpData {
+                req_time: time("req_time", data.req_time.as_str())?,
+                res_time: time("res_time", data.res_time.as_str())?,
+                data_id: data.data_id,
+                latency_ms: data.latency_ms,
+                status: data.status,
+                source_ip: data.source_ip,
+                method: data.method,
+                path: data.path,
+                body: data.body,
+                user_id: data.user_id,
+                client_id: data.client_id,
+                err_code: data.err_code,
+                err_message: data.err_message,
+            })
+        }
+        Some(Format::Protobuf) => {
+            let data = match msg::DataMsg::decode(payload) {
+                Err(e) => return Err(e.to_string()),
+                Ok(data) => match data.kind {
+                    Some(msg::DataKind::Operation(data)) => data,
+                    None => return Err("no kind".to_string()),
+                },
+            };
+            let has_nul = [
+                Some(&data.data_id),
+                Some(&data.source_ip),
+                Some(&data.method),
+                Some(&data.path),
+                Some(&data.user_id),
+                Some(&data.client_id),
+                data.err_code.as_ref(),
+                data.err_message.as_ref(),
+            ]
+            .iter()
+            .flatten()
+            .any(|v| v.contains('\0'))
+                || data
+                    .body
+                    .as_ref()
+                    .is_some_and(|body| strings::json_has_nul(body));
+            if has_nul {
+                return Err("NUL character".to_string());
+            }
+            let body = match data.body.as_ref() {
+                None => None,
+                Some(body) => Some(msg::bytes_to_json(body)?),
+            };
+            Ok(CoremgrOpData {
+                data_id: data.data_id,
+                req_time: timestamp::from_millis(data.req_time),
+                res_time: timestamp::from_millis(data.res_time),
+                latency_ms: data.latency_ms,
+                status: data.status,
+                source_ip: data.source_ip,
+                method: data.method,
+                path: data.path,
+                body,
+                user_id: data.user_id,
+                client_id: data.client_id,
+                err_code: data.err_code,
+                err_message: data.err_message,
+            })
         }
     }
 }

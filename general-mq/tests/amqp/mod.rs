@@ -98,6 +98,7 @@ pub fn suite() -> Suite<TestState> {
             context.it("reconnect", queue::reconnect);
 
             context.it("unicast 1 to 1", queue::data_unicast_1to1);
+            context.it("content type", queue::data_content_type);
             context.it("unicast 1 to 3", queue::data_unicast_1to3);
 
             context.it("broadcast 1 to 1", queue::data_broadcast_1to1);

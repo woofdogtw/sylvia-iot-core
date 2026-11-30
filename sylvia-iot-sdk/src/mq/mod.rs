@@ -26,8 +26,10 @@ use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueueOptions, MqttConnection, MqttConnectionOptions,
     MqttQueueOptions, Queue, QueueOptions, connection::GmqConnection, queue::Status,
 };
+pub use sylvia_iot_corelib::msg::Format;
 
 pub mod application;
+pub mod msg;
 pub mod network;
 
 /// The general connection type with reference counter for upper layer maintenance.
@@ -84,6 +86,10 @@ pub struct Options {
     /// MQTT shared queue prefix option.
     #[serde(rename = "sharedPrefix", skip_serializing_if = "Option::is_none")]
     pub shared_prefix: Option<String>,
+    /// The message format sent to the broker. Messages from the broker are decoded by their content
+    /// types.
+    #[serde(default)]
+    pub format: Format,
     /// TLS configuration of the connection. Use `None` for the default configuration.
     #[serde(skip)]
     pub tls_config: Option<Arc<ClientConfig>>,
@@ -133,6 +139,12 @@ impl Options {
     /// Set the MQTT shared queue prefix option.
     pub fn shared_prefix(mut self, value: Option<String>) -> Self {
         self.shared_prefix = value;
+        self
+    }
+
+    /// Set the message format sent to the broker.
+    pub fn format(mut self, value: Format) -> Self {
+        self.format = value;
         self
     }
 

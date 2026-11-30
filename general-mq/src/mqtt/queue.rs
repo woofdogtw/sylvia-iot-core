@@ -10,7 +10,7 @@ use std::{
 use async_trait::async_trait;
 use rumqttc::{
     AsyncClient as RumqttConnection, ClientError as RumqttError, PubAckReason, Publish,
-    PublishOptions, PublishResult, QoS,
+    PublishOptions, PublishProperties, PublishResult, QoS,
 };
 use tokio::{
     sync::{broadcast, watch},
@@ -130,10 +130,16 @@ impl MqttQueue {
 
     /// To check if the message can be sent without exceeding the maximum packet size. This can be
     /// used before spawning a task to send the message.
-    pub fn check_msg_size(&self, payload_len: usize) -> Result<(), Error> {
+    pub fn check_msg_size(
+        &self,
+        payload_len: usize,
+        content_type: Option<&str>,
+    ) -> Result<(), Error> {
         let topic_len = self.topic().len();
+        let content_type_len = content_type.map(|ct| ct.len());
         let max = self.conn.max_outgoing_size();
-        match publish_packet_size(topic_len, payload_len, self.qos()) > max {
+        let size = publish_packet_size(topic_len, content_type_len, payload_len, self.qos());
+        match size > max {
             false => Ok(()),
             true => Err(Error::PacketTooLarge),
         }
@@ -258,13 +264,17 @@ impl GmqQueue for MqttQueue {
         Ok(())
     }
 
-    async fn send_msg(&self, payload: Vec<u8>) -> Result<(), Box<dyn StdError + Send + Sync>> {
+    async fn send_msg(
+        &self,
+        payload: Vec<u8>,
+        content_type: Option<&str>,
+    ) -> Result<(), Box<dyn StdError + Send + Sync>> {
         if self.opts.is_recv {
             return Err(Box::new(Error::QueueIsReceiver));
         }
         // rumqttc closes the connection when writing an oversized packet, and the messages pending in
         // the connection will be lost.
-        self.check_msg_size(payload.len())?;
+        self.check_msg_size(payload.len(), content_type)?;
         if self.status() != Status::Connected {
             return Err(Box::new(Error::NotConnected));
         }
@@ -274,15 +284,20 @@ impl GmqQueue for MqttQueue {
             Some(raw_conn) => raw_conn,
         };
 
+        let mut options = PublishOptions::new(self.qos());
+        if let Some(content_type) = content_type {
+            options = options.properties(PublishProperties {
+                content_type: Some(content_type.to_string()),
+                ..Default::default()
+            });
+        }
         if !self.opts.reliable {
-            raw_conn
-                .publish(self.topic(), payload, PublishOptions::new(self.qos()))
-                .await?;
+            raw_conn.publish(self.topic(), payload, options).await?;
             return Ok(());
         }
 
         let notice = raw_conn
-            .publish_tracked(self.topic(), payload, PublishOptions::new(self.qos()))
+            .publish_tracked(self.topic(), payload, options)
             .await?;
         let timeout = Duration::from_millis(self.opts.confirm_timeout_millis);
         let reason = match time::timeout(timeout, notice.wait_async()).await {
@@ -388,6 +403,13 @@ impl Default for MqttQueueOptions {
 impl Message for MqttMessage {
     fn payload(&self) -> &[u8] {
         self.packet.payload.as_ref()
+    }
+
+    fn content_type(&self) -> Option<&str> {
+        self.packet
+            .properties
+            .as_ref()
+            .and_then(|props| props.content_type.as_deref())
     }
 
     async fn ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
@@ -503,23 +525,35 @@ fn gen_topic(opts: &MqttQueueOptions) -> String {
 }
 
 /// To calculate the size of the Publish packet in the same way as rumqttc.
-fn publish_packet_size(topic_len: usize, payload_len: usize, qos: QoS) -> usize {
-    // Topic length (2 bytes) + topic + packet identifier (QoS > 0) + properties length (1 byte for
-    // no properties) + payload.
+fn publish_packet_size(
+    topic_len: usize,
+    content_type_len: Option<usize>,
+    payload_len: usize,
+    qos: QoS,
+) -> usize {
+    // The content type property: identifier (1 byte) + string length (2 bytes) + string.
+    let props_len = content_type_len.map_or(0, |len| 1 + 2 + len);
+    // Topic length (2 bytes) + topic + packet identifier (QoS > 0) + properties length + properties
+    // + payload.
     let len = 2
         + topic_len
-        + 1
+        + var_int_len(props_len)
+        + props_len
         + payload_len
         + match qos {
             QoS::AtMostOnce => 0,
             _ => 2,
         };
-    // The number of bytes of the Remaining Length field.
-    let len_len = match len {
+    // Fixed header (1 byte) + the Remaining Length field.
+    1 + var_int_len(len) + len
+}
+
+/// The number of bytes of a variable byte integer.
+fn var_int_len(value: usize) -> usize {
+    match value {
         0..128 => 1,
         128..16_384 => 2,
         16_384..2_097_152 => 3,
         _ => 4,
-    };
-    1 + len_len + len
+    }
 }

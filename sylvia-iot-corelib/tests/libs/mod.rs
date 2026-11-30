@@ -4,6 +4,7 @@ pub mod client_config;
 pub mod err;
 pub mod http;
 pub mod logger;
+pub mod msg;
 pub mod role;
 pub mod server_config;
 pub mod strings;

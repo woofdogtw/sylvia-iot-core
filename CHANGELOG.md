@@ -6,22 +6,29 @@
 
 - Add timeouts (connection 10 seconds, idle 30 seconds) to HTTP clients of **sylvia-iot-broker**, **sylvia-iot-coremgr**, **sylvia-iot-data**, **sylvia-router** and **sylvia-iot-sdk**.
 - Support self-signed certificates and skipping certificate verification for HTTPS, `amqps` and `mqtts` connections.
+- Support Protocol Buffers messages of application and network queues besides JSON. Receivers detect the format by the content type of each message (no content type for JSON, `application/x-protobuf` for Protocol Buffers). The definitions are in `proto/` of **sylvia-iot-broker**, **sylvia-iot-coremgr** and **sylvia-iot-sdk**.
 - **general-mq**: Add `tls_config` to `AmqpConnectionOptions` and `MqttConnectionOptions`.
 - **general-mq**: Add `status_watch()`, `subscribe_errors()` and `connect_async()` to connections and queues. `connect_async()` waits for the connected status, the first error or the timeout.
+- **general-mq**: Add `content_type()` to `Message` with the AMQP `content-type` property or the MQTT 5 `Content Type` property.
 - **sylvia-iot-corelib**: Add the `timestamp` module with `now_ms()` (the current time with milliseconds precision), `from_millis()` (milliseconds to `jiff::Timestamp`) and `serialize()` (serde serializer with the format of `strings::time_str()`).
 - **sylvia-iot-corelib**: Add the `client_config` module (the top level `client` configuration) for timeouts, CA certificates and skipping certificate verification of HTTP and message queue clients.
 - **sylvia-iot-corelib**: Add `strings::json_has_nul()` to check NUL characters in JSON.
 - **sylvia-iot-corelib**: Add `strings::sha256_hex()`.
+- **sylvia-iot-corelib**: Add the `msg` module with `Format`, content type constants and time/JSON helpers for queue messages.
 - **sylvia-iot-auth**: Delete unverified users whose `expiredAt` is older than `unverifiedUser.retention` (default 30 days) every `unverifiedUser.interval` (default 1 hour), together with their clients, tokens, authorization codes and login sessions.
 - **sylvia-iot-auth**: Limit login attempts. An account is locked for 1, 2, 4... minutes (up to 1 hour) after `login.accountMaxFailures` (default 5) consecutive failures, and one IP address can try `login.ipMaxAttempts` (default 20) times per minute. 0 disables the limit. The login page responds `429 Too Many Requests` with the `error` template variable. Add `login.trustedProxies` to read client IP addresses from `X-Forwarded-For`.
 - **sylvia-iot-auth**: Services can create unverified users with `POST /user` and verify them with `PATCH /user/{userId}`.
 - **sylvia-iot-broker**: Add unit invitations (`POST /unit/{unitId}/invite`, `GET /unit/{unitId}/invite/list`, `DELETE /unit/{unitId}/invite/{inviteId}`) and `POST /unit/join` for users to join units with invitation codes. Codes are stored as hashes.
 - **sylvia-iot-broker**: Add `DELETE /unit/{unitId}/member/{userId}` to remove members or leave units, and `DELETE /unit/member/{userId}` to remove the user from all units.
+- **sylvia-iot-broker**: Add `format` (`json` or `protobuf`, default `json`) of applications and networks for messages that the broker sends to them. `PATCH` changes the format without reconnecting. `dldata-resp` uses the format of the `dldata`.
 - **sylvia-iot-coremgr**: Add bridges of the unit invitation and member APIs.
 - **sylvia-iot-coremgr-cli**: Add `unit invite add/list/delete`, `unit join` and `unit member delete/delete-all`.
 - **sylvia-iot-coremgr**: Add `apiScheme` and `apiPort` of RabbitMQ and EMQX management APIs.
+- **sylvia-iot-coremgr**: Add `format` of applications and networks, including the `format` column of CSV lists.
+- **sylvia-iot-coremgr-cli**: Add `--format` to `application add` and `network add`.
 - **sylvia-iot-sdk**: Re-export `client_config` and `timestamp` of **sylvia-iot-corelib** in `util`.
 - **sylvia-iot-sdk**: Add `status_watch()` and `wait_ready()` to `mq::ApplicationMgr` and `mq::NetworkMgr`.
+- **sylvia-iot-sdk**: Add `format()` to `mq::Options` for messages that `ApplicationMgr` and `NetworkMgr` send to the broker. Managers receive both formats. Add the `mq::msg` module of Protocol Buffers messages for using queues directly.
 
 ### Changed
 
@@ -34,14 +41,18 @@
 - **general-mq**: `send_msg()` of reliable AMQP queues waits for publisher confirms (`confirm_timeout_millis`, default 10 seconds) and returns `Error::Nacked`, `Error::Unroutable`, `Error::ConfirmTimeout` or `Error::ConnectionLost`. Only unicast messages are mandatory.
 - **general-mq**: MQTT uses MQTT 5 with `rumqttc-v5-next` instead of MQTT 3.1.1 with `rumqttc`. The broker must support MQTT 5. MQTT receivers acknowledge messages in `ack()` and `nack()` instead of before handling them, and the new `receive_maximum` limits unacknowledged messages. `send_msg()` of reliable MQTT queues waits for PUBACK with `confirm_timeout_millis`, and receivers check SUBACK.
 - **general-mq**: Connections and queues detect status changes by events instead of checking every `reconnect_millis`. Errors of queue event handlers wrap the original errors as `source()`.
+- **general-mq**: `send_msg()` and `check_msg_size()` take the content type of the message. The MQTT packet size includes the content type property.
 - **sylvia-iot-corelib**: `logger::JsonEncoder` and `logger::Log4jEncoder` are public. `logger::init()` prints the error instead of panicking when a logger has been set.
 - **sylvia-iot-auth**: The client credentials grant uses the flow of `oxide-auth`. Client secrets are compared in constant time, and refresh tokens are not issued (RFC 6749 section 4.4.3).
 - **sylvia-iot-auth**: Unverified users cannot log in, use tokens or refresh tokens.
 - **sylvia-iot-auth**: `DELETE /user/{userId}` also deletes clients, tokens (including tokens issued to the user's clients), authorization codes and login sessions of the user.
 - **sylvia-iot-coremgr**: `DELETE /user/{userId}` also deletes units owned by the user, including their resources in the broker and message brokers.
 - **sylvia-iot-broker**: Write APIs respond `err_broker_not_unit_owner` to unit members who are not the owner instead of `*_not_exist` or `404`, and `DELETE` APIs respond `404` instead of `204` for nonexistent resources and non-members.
+- **sylvia-iot-broker**: The control channel (`broker.ctrl.*`) and the data channel (`broker.data`) use Protocol Buffers. Receivers still accept JSON messages from previous versions.
 - **sylvia-iot-coremgr**: The embedded rumqttd listens to MQTT 5 instead of MQTT 3.1.1.
 - **sylvia-iot-coremgr**: Respond `err_broker_not_unit_owner` instead of `err_param` to unit members who are not the owner. `DELETE /user/{userId}` also removes the user from members of other units.
+- **sylvia-iot-coremgr**: The data channel (`coremgr.data`) uses Protocol Buffers.
+- **sylvia-iot-data**: Receive Protocol Buffers and JSON messages from **sylvia-iot-broker** and **sylvia-iot-coremgr**.
 - **sylvia-iot-sdk**: `mq::Options` and `api::http::ClientOptions` are `#[non_exhaustive]` with `new()` and setters. `api::http::Error` and `mq::DataMqStatus` are `#[non_exhaustive]`. `api::http::Client::new()` returns `Result`.
 
 ### Fixed
@@ -54,6 +65,9 @@
 - **sylvia-iot-broker**: SQLite `add_bulk()` of devices and device routes changed values containing `);`.
 - **sylvia-iot-broker**: Drop network messages with NUL characters, and respond `err_param` to application downlink data with NUL characters. Database errors of these messages caused NACK and redelivery endlessly.
 - **sylvia-iot-broker**: Fix the path of `DELETE /broker/api/v1/unit/user/{userId}` in the API document.
+- **sylvia-iot-broker**: Managers created by control messages of other brokers use the TLS configuration.
+- **sylvia-iot-broker**: Fix operation names and parameters of device, device route and network route control messages in the message document.
+- **sylvia-iot-coremgr**: The CSV list of networks has the missing `unitCode` header.
 - **sylvia-iot-data**: Drop messages with NUL characters. Database errors of these messages caused NACK and redelivery endlessly.
 - **sylvia-iot-sdk**: Fix doc tests.
 

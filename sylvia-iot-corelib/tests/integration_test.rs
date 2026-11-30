@@ -2,7 +2,9 @@ use laboratory::{LabResult, describe};
 
 mod libs;
 
-use libs::{client_config, err, http, logger, role, server_config, strings, timestamp, version};
+use libs::{
+    client_config, err, http, logger, msg, role, server_config, strings, timestamp, version,
+};
 
 pub struct TestState;
 
@@ -42,6 +44,13 @@ pub fn integration_test() -> LabResult {
             context.it("logger_layer with remote", logger::logger_layer_remote);
             context.it("init", logger::init);
             context.it("JsonEncoder and Log4jEncoder", logger::encoders);
+        });
+
+        context.describe("msg", |context| {
+            context.it("Format", msg::format);
+            context.it("Format serde", msg::format_serde);
+            context.it("time conversions", msg::time);
+            context.it("JSON conversions", msg::json);
         });
 
         context.describe("role", |context| {

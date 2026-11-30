@@ -42,6 +42,7 @@ pub struct GetNetworkListData {
     pub modified_at: String,
     #[serde(rename = "hostUri")]
     pub host_uri: String,
+    pub format: String,
     pub name: String,
     pub info: Map<String, Value>,
 }

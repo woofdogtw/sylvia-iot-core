@@ -45,7 +45,10 @@ use super::{
 use crate::{
     libs::{
         config::BrokerCtrl as CfgCtrl,
-        mq::{self, Connection},
+        mq::{
+            self, Connection, control,
+            msg::{self, BrokerCtrlOp},
+        },
     },
     models::{
         Cache,
@@ -58,15 +61,6 @@ use crate::{
 enum RecvCtrlMsg {
     #[serde(rename = "del-network-route")]
     DelNetworkRoute { new: CtrlDelNetworkRoute },
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendCtrlMsg {
-    DelNetworkRoute {
-        operation: String,
-        new: CtrlDelNetworkRoute,
-    },
 }
 
 struct CtrlMsgOp;
@@ -724,32 +718,15 @@ async fn send_del_ctrl_message(
     state: &AppState,
 ) -> Result<(), ErrResp> {
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelNetworkRoute {
-            operation: CtrlMsgOp::DEL_NETWORK_ROUTE.to_string(),
-            new: CtrlDelNetworkRoute {
-                unit_id: route.unit_id,
-                unit_code: Some(route.unit_code),
-                network_id: route.network_id,
-                network_code: route.network_code,
-            },
-        };
-        let payload = match serde_json::to_vec(&msg) {
-            Err(e) => {
-                error!(
-                    "[{}] marshal JSON for {} error: {}",
-                    fn_name,
-                    CtrlMsgOp::DEL_NETWORK_ROUTE,
-                    e
-                );
-                return Err(ErrResp::ErrRsc(Some(format!(
-                    "marshal control message error: {}",
-                    e
-                ))));
-            }
-            Ok(payload) => payload,
-        };
+        let msg = BrokerCtrlOp::DelNetworkRoute(msg::CtrlDelNetworkRoute {
+            unit_id: route.unit_id,
+            unit_code: Some(route.unit_code),
+            network_id: route.network_id,
+            network_code: route.network_code,
+        });
+        let payload = control::encode(msg);
         let ctrl_sender = { state.ctrl_senders.network_route.lock().unwrap().clone() };
-        if let Err(e) = ctrl_sender.send_msg(payload).await {
+        if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
             error!(
                 "[{}] send control message for {} error: {}",
                 fn_name,
@@ -847,7 +824,7 @@ impl MessageHandler for CtrlReceiverHandler {
         const FN_NAME: &'static str = "CtrlReceiverHandler::on_message";
         let queue_name = queue.name();
 
-        let ctrl_msg = match serde_json::from_slice::<RecvCtrlMsg>(msg.payload()) {
+        let ctrl_msg = match decode_ctrl(msg.as_ref()) {
             Err(e) => {
                 let src_str: String = String::from_utf8_lossy(msg.payload()).into();
                 warn!(
@@ -862,7 +839,7 @@ impl MessageHandler for CtrlReceiverHandler {
             Ok(msg) => msg,
         };
         match ctrl_msg {
-            RecvCtrlMsg::DelNetworkRoute { new } => {
+            BrokerCtrlOp::DelNetworkRoute(new) => {
                 if let Some(cache) = self.cache.as_ref() {
                     if let Err(e) = cache
                         .network_route()
@@ -884,6 +861,30 @@ impl MessageHandler for CtrlReceiverHandler {
                     error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
                 }
             }
+            _ => {
+                warn!("[{}] {} unsupported operation", FN_NAME, queue_name);
+                if let Err(e) = msg.ack().await {
+                    error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
+                }
+            }
         }
     }
+}
+
+/// To decode the control message in Protobuf or JSON.
+fn decode_ctrl(msg: &dyn Message) -> Result<BrokerCtrlOp, String> {
+    if let Some(op) = control::decode(msg)? {
+        return Ok(op);
+    }
+    let ctrl = serde_json::from_slice::<RecvCtrlMsg>(msg.payload()).map_err(|e| e.to_string())?;
+    Ok(match ctrl {
+        RecvCtrlMsg::DelNetworkRoute { new } => {
+            BrokerCtrlOp::DelNetworkRoute(msg::CtrlDelNetworkRoute {
+                unit_id: new.unit_id,
+                unit_code: new.unit_code,
+                network_id: new.network_id,
+                network_code: new.network_code,
+            })
+        }
+    })
 }

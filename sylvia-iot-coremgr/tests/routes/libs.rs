@@ -30,6 +30,7 @@ use sylvia_iot_broker::{
 };
 use sylvia_iot_corelib::{
     constants::{DbEngine, MqEngine},
+    msg::Format,
     role::Role,
     server_config::Config as ServerConfig,
     strings,
@@ -140,6 +141,7 @@ pub fn create_application(name: &str, host: &str, unit_id: &str) -> Application 
         created_at: now,
         modified_at: now,
         host_uri: host.to_string(),
+        format: Format::Json,
         name: name.to_string(),
         info: Map::<String, Value>::new(),
     }
@@ -162,6 +164,7 @@ pub fn create_network(name: &str, host: &str, unit_id: &str) -> Network {
         created_at: now,
         modified_at: now,
         host_uri: host.to_string(),
+        format: Format::Json,
         name: name.to_string(),
         info: Map::<String, Value>::new(),
     }

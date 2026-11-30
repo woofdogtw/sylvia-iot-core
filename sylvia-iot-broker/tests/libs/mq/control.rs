@@ -10,7 +10,10 @@ use laboratory::{SpecContext, expect};
 use tokio::time;
 
 use general_mq::queue::{EventHandler, GmqQueue, Message, MessageHandler, Status};
-use sylvia_iot_broker::libs::mq::{Connection, control};
+use sylvia_iot_broker::libs::mq::{
+    Connection, control,
+    msg::{self, BrokerCtrl, BrokerCtrlOp, CtrlDelUnit, Message as _},
+};
 
 use super::STATE;
 use crate::{TestState, WAIT_COUNT, WAIT_TICK, libs::libs::conn_host_uri};
@@ -18,6 +21,12 @@ use crate::{TestState, WAIT_COUNT, WAIT_TICK, libs::libs::conn_host_uri};
 struct TestHandler {
     // Use Mutex to implement interior mutability.
     status_changed: Arc<Mutex<bool>>,
+}
+
+/// A message with the specified payload and content type.
+struct TestMessage {
+    payload: Vec<u8>,
+    content_type: Option<&'static str>,
 }
 
 impl TestHandler {
@@ -42,6 +51,25 @@ impl EventHandler for TestHandler {
 #[async_trait]
 impl MessageHandler for TestHandler {
     async fn on_message(&self, _queue: Arc<dyn GmqQueue>, _msg: Box<dyn Message>) {}
+}
+
+#[async_trait]
+impl Message for TestMessage {
+    fn payload(&self) -> &[u8] {
+        self.payload.as_slice()
+    }
+
+    fn content_type(&self) -> Option<&str> {
+        self.content_type
+    }
+
+    async fn ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        Ok(())
+    }
+
+    async fn nack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        Ok(())
+    }
 }
 
 /// Test new control queue.
@@ -133,4 +161,44 @@ pub fn new_wrong_opts(context: &mut SpecContext<TestState>) -> Result<(), String
         handler,
     );
     expect(queue.is_err()).equals(true)
+}
+
+/// Test `encode()` and `decode()`.
+pub fn encode_decode(_context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let op = BrokerCtrlOp::DelUnit(CtrlDelUnit {
+        unit_id: "unit_id".to_string(),
+        unit_code: "unit_code".to_string(),
+    });
+    let payload = control::encode(op.clone());
+
+    let msg = TestMessage {
+        payload: payload.clone(),
+        content_type: Some(msg::PROTOBUF),
+    };
+    expect(control::decode(&msg)).equals(Ok(Some(op)))?;
+    let msg = TestMessage {
+        payload: payload.clone(),
+        content_type: None,
+    };
+    expect(control::decode(&msg)).equals(Ok(None))?;
+    let msg = TestMessage {
+        payload: payload.clone(),
+        content_type: Some(msg::JSON),
+    };
+    expect(control::decode(&msg)).equals(Ok(None))?;
+    let msg = TestMessage {
+        payload,
+        content_type: Some("text/plain"),
+    };
+    expect(control::decode(&msg).is_err()).equals(true)?;
+    let msg = TestMessage {
+        payload: vec![0xff, 0xff],
+        content_type: Some(msg::PROTOBUF),
+    };
+    expect(control::decode(&msg).is_err()).equals(true)?;
+    let msg = TestMessage {
+        payload: BrokerCtrl { operation: None }.encode_to_vec(),
+        content_type: Some(msg::PROTOBUF),
+    };
+    expect(control::decode(&msg)).equals(Err("no operation".to_string()))
 }

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::{
     Router,
     http::{HeaderValue, Method, StatusCode, header},
@@ -6,9 +8,9 @@ use axum_test::TestServer;
 use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
-use tokio::runtime::Runtime;
+use tokio::{runtime::Runtime, time};
 
-use sylvia_iot_broker::{models::application::QueryCond, routes};
+use sylvia_iot_broker::{libs::mq::msg::Format, models::application::QueryCond, routes};
 use sylvia_iot_corelib::err;
 
 use super::{
@@ -23,6 +25,7 @@ use super::{
     },
     request, response,
 };
+use crate::{WAIT_COUNT, WAIT_TICK};
 use sylvia_iot_corelib::timestamp;
 
 pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -43,6 +46,7 @@ pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: Some("manager".to_string()),
             info: Some(info),
+            format: None,
         },
     };
     test_post(runtime, routes_state, TOKEN_MANAGER, &param, "")?;
@@ -54,6 +58,7 @@ pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: Some("protobuf".to_string()),
         },
     };
     test_post(runtime, routes_state, TOKEN_OWNER, &param, "")
@@ -74,6 +79,7 @@ pub fn post_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post(runtime, routes_state, TOKEN_MANAGER, &param, "")?;
@@ -85,6 +91,7 @@ pub fn post_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post(
@@ -111,6 +118,7 @@ pub fn post_not_exist_unit(context: &mut SpecContext<TestState>) -> Result<(), S
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post(
@@ -128,6 +136,7 @@ pub fn post_not_exist_unit(context: &mut SpecContext<TestState>) -> Result<(), S
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post(
@@ -156,6 +165,7 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
@@ -167,6 +177,7 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
@@ -178,6 +189,7 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
@@ -189,6 +201,19 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "http://host".to_string(),
             name: None,
             info: None,
+            format: None,
+        },
+    };
+    test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
+
+    let param = request::PostApplication {
+        data: request::PostApplicationData {
+            code: "code".to_string(),
+            unit_id: "manager".to_string(),
+            host_uri: "amqp://host".to_string(),
+            name: None,
+            info: None,
+            format: Some("xml".to_string()),
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
@@ -202,6 +227,7 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "amqp://host".to_string(),
             name: None,
             info: Some(info),
+            format: None,
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))
@@ -963,6 +989,20 @@ pub fn patch_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), S
 
     let param = request::PatchApplication {
         data: request::PatchApplicationData {
+            format: Some("xml".to_string()),
+            ..Default::default()
+        },
+    };
+    test_patch_invalid_param(
+        runtime,
+        routes_state,
+        TOKEN_MANAGER,
+        "manager",
+        Some(&param),
+    )?;
+
+    let param = request::PatchApplication {
+        data: request::PatchApplicationData {
             host_uri: Some(":://".to_string()),
             ..Default::default()
         },
@@ -1361,6 +1401,8 @@ fn test_post(
     expect(application_info.modified_at.ge(&time_before)).to_equal(true)?;
     expect(application_info.modified_at.le(&time_after)).to_equal(true)?;
     expect(application_info.host_uri.as_str()).to_equal(param.data.host_uri.as_str())?;
+    expect(application_info.format.as_str())
+        .to_equal(param.data.format.as_deref().unwrap_or("json"))?;
     match param.data.name.as_ref() {
         None => expect(application_info.name.len()).to_equal(0)?,
         Some(name) => expect(application_info.name.as_str()).to_equal(name.as_str())?,
@@ -1619,6 +1661,7 @@ fn test_get(
     )
     .to_equal(application_info.modified_at.as_millisecond())?;
     expect(body.data.host_uri.as_str()).to_equal(application_info.host_uri.as_str())?;
+    expect(body.data.format.as_str()).to_equal(application_info.format.as_str())?;
     expect(body.data.name.as_str()).to_equal(application_info.name.as_str())?;
     expect(body.data.info).to_equal(application_info.info)
 }
@@ -1667,6 +1710,7 @@ fn test_patch(
             host_uri: Some("amqp://newhost".to_string()),
             name: Some("name changes".to_string()),
             info: Some(info.clone()),
+            format: Some("protobuf".to_string()),
         },
     };
     let req = server
@@ -1684,8 +1728,27 @@ fn test_patch(
     expect(application_info.modified_at.ge(&time_before)).to_equal(true)?;
     expect(application_info.modified_at.le(&time_after)).to_equal(true)?;
     expect(application_info.host_uri.as_str()).to_equal("amqp://newhost")?;
+    expect(application_info.format.as_str()).to_equal("protobuf")?;
     expect(application_info.name.as_str()).to_equal("name changes")?;
     expect(application_info.info).to_equal(info)?;
+    // The manager is recreated with the new format.
+    let key = format!("{}.{}", unit_id, application_id);
+    let mut mgr_format = None;
+    for _ in 0..WAIT_COUNT {
+        mgr_format = {
+            state
+                .application_mgrs
+                .lock()
+                .unwrap()
+                .get(&key)
+                .map(|m| m.format())
+        };
+        if mgr_format == Some(Format::Protobuf) {
+            break;
+        }
+        runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
+    }
+    expect(mgr_format).to_equal(Some(Format::Protobuf))?;
 
     let body = request::PatchApplication {
         data: request::PatchApplicationData {
@@ -1706,8 +1769,49 @@ fn test_patch(
 
     let application_info = get_application_model(runtime, state, application_id, true)?.unwrap();
     expect(application_info.host_uri.as_str()).to_equal("amqp://newhost")?;
+    expect(application_info.format.as_str()).to_equal("protobuf")?;
     expect(application_info.name.as_str()).to_equal("")?;
-    expect(application_info.info).to_equal(Map::<String, Value>::new())
+    expect(application_info.info).to_equal(Map::<String, Value>::new())?;
+
+    // Changing only the format updates the current manager (the clone before PATCH) instead of
+    // recreating it.
+    let mgr = match { state.application_mgrs.lock().unwrap().get(&key).cloned() } {
+        None => return Err(format!("no manager {}", key)),
+        Some(mgr) => mgr,
+    };
+    let body = request::PatchApplication {
+        data: request::PatchApplicationData {
+            format: Some("json".to_string()),
+            ..Default::default()
+        },
+    };
+    let req = server
+        .patch(format!("/broker/api/v1/application/{}", application_id).as_str())
+        .add_header(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(format!("Bearer {}", token).as_str()).unwrap(),
+        )
+        .json(&body);
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    let application_info = get_application_model(runtime, state, application_id, true)?.unwrap();
+    expect(application_info.format.as_str()).to_equal("json")?;
+    for _ in 0..WAIT_COUNT {
+        if mgr.format() == Format::Json {
+            break;
+        }
+        runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
+    }
+    expect(mgr.format()).to_equal(Format::Json)?;
+    let same_mgr = {
+        state
+            .application_mgrs
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_some_and(|m| m.format() == Format::Json)
+    };
+    expect(same_mgr).to_equal(true)
 }
 
 fn test_patch_wrong_id(

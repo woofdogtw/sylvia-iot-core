@@ -1,9 +1,21 @@
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
+use async_trait::async_trait;
 use jiff::Timestamp;
 use laboratory::{Suite, describe};
 use reqwest::{Client, Method, StatusCode};
 use serde::Deserialize;
+use tokio::time;
+
+use general_mq::{
+    MqttConnection, MqttConnectionOptions, MqttQueue, MqttQueueOptions,
+    connection::GmqConnection,
+    queue::{GmqQueue, Message, MessageHandler, Status as QueueStatus},
+};
 
 use sylvia_iot_auth::models::Model as AuthModel;
 use sylvia_iot_broker::models::Model as BrokerModel;
@@ -16,7 +28,7 @@ use super::{
     },
     stop_auth_broker_svc,
 };
-use crate::{TEST_BROKER_BASE, TestState, libs::mq::emqx};
+use crate::{TEST_BROKER_BASE, TestState, WAIT_COUNT, WAIT_TICK, libs::mq::emqx};
 
 mod application;
 mod auth;
@@ -39,6 +51,17 @@ struct Stats {
     publish_rate: f64,
     #[serde(rename = "deliverRate")]
     _deliver_rate: f64,
+}
+
+/// To receive messages of a topic for checking.
+struct TopicReceiver {
+    conn: MqttConnection,
+    queue: MqttQueue,
+    handler: Arc<TopicHandler>,
+}
+
+struct TopicHandler {
+    payloads: Mutex<Vec<Vec<u8>>>,
 }
 
 pub const STATE: &'static str = "routes/v1";
@@ -267,6 +290,79 @@ pub fn suite(mqtt_engine: &'static str) -> Suite<TestState> {
             })
             .after_all(after_all_fn);
     })
+}
+
+impl TopicReceiver {
+    /// To subscribe the topic with the host URI and wait for the connected status.
+    async fn new(host_uri: &str, topic: &str) -> Result<Self, String> {
+        let opts = MqttConnectionOptions::new(host_uri.to_string());
+        let conn = MqttConnection::new(opts)?;
+        let opts = MqttQueueOptions::new(topic.to_string())
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
+        let mut queue = MqttQueue::new(opts, &conn)?;
+        let handler = Arc::new(TopicHandler {
+            payloads: Mutex::new(vec![]),
+        });
+        queue.set_msg_handler(handler.clone());
+        let mut receiver = TopicReceiver {
+            conn,
+            queue,
+            handler,
+        };
+        if let Err(e) = receiver.conn.connect() {
+            return Err(format!("connect receiver error: {}", e));
+        }
+        if let Err(e) = receiver.queue.connect() {
+            receiver.close().await;
+            return Err(format!("connect receiver queue error: {}", e));
+        }
+        let mut status = receiver.queue.status_watch();
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if !matches!(
+            time::timeout(timeout, status.wait_for(|s| *s == QueueStatus::Connected)).await,
+            Ok(Ok(_))
+        ) {
+            receiver.close().await;
+            return Err(format!("receiver queue {} not connected", topic));
+        }
+        Ok(receiver)
+    }
+
+    /// To wait for a message that contains the content.
+    async fn wait_for(&self, content: &str) -> Result<(), String> {
+        for _ in 0..2 * WAIT_COUNT {
+            let found = {
+                self.handler
+                    .payloads
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|p| String::from_utf8_lossy(p).contains(content))
+            };
+            if found {
+                return Ok(());
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        Err(format!("no message contains {}", content))
+    }
+
+    async fn close(&mut self) {
+        let _ = self.queue.close().await;
+        let _ = self.conn.close().await;
+    }
+}
+
+#[async_trait]
+impl MessageHandler for TopicHandler {
+    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
+        {
+            self.payloads.lock().unwrap().push(msg.payload().to_vec());
+        }
+        let _ = msg.ack().await;
+    }
 }
 
 fn after_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {

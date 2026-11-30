@@ -63,6 +63,7 @@ struct TestRecvMsgHandler {
     pub use_nack: Arc<Mutex<bool>>,
     pub nack_messages: Arc<Mutex<Vec<Vec<u8>>>>,
     pub nack_errors: Arc<Mutex<Vec<String>>>,
+    pub recv_content_types: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 /// Queues check the connection status every `reconnect_millis` (default 1 second), so wait longer
@@ -152,6 +153,8 @@ impl MessageHandler for TestRecvMsgHandler {
             if let Err(e) = msg.ack().await {
                 self.ack_errors.lock().unwrap().push(e.to_string());
             } else {
+                let content_type = msg.content_type().map(|v| v.to_string());
+                self.recv_content_types.lock().unwrap().push(content_type);
                 let data = msg.payload().to_vec();
                 self.recv_messages.lock().unwrap().push(data);
             }
@@ -509,7 +512,7 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
 
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![]).await })
+        .block_on(async { queue.send_msg(vec![], None).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to recv queue should error".to_string()),
@@ -522,7 +525,7 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
     };
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![]).await })
+        .block_on(async { queue.send_msg(vec![], None).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to not-connected queue should error".to_string()),
@@ -936,7 +939,7 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
 
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![]).await })
+        .block_on(async { queue.send_msg(vec![], None).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to recv queue should error".to_string()),
@@ -952,12 +955,12 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
     };
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![]).await })
+        .block_on(async { queue.send_msg(vec![], None).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to not-connected queue should error".to_string()),
     }
-    expect(queue.check_msg_size(0).is_ok()).to_equal(true)?;
+    expect(queue.check_msg_size(0, None).is_ok()).to_equal(true)?;
 
     Ok(())
 }
@@ -1046,7 +1049,7 @@ pub fn data_unicast_1to1(context: &mut SpecContext<TestState>) -> Result<(), Str
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec()).await;
+            let _ = queue_clone.send_msg(data.as_bytes().to_vec(), None).await;
         });
     }
 
@@ -1078,6 +1081,68 @@ pub fn data_unicast_1to1(context: &mut SpecContext<TestState>) -> Result<(), Str
             return Err("duplicate message".to_string());
         }
         Ok(())
+    })
+}
+
+/// Send data with and without the content type.
+pub fn data_content_type(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let mut resources = Resources::default();
+
+    let opts = AmqpQueueOptions::new("name".to_string()).reliable(true);
+    let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
+
+    for queue in resources.queues.iter() {
+        state
+            .runtime
+            .block_on(wait_connected(queue.as_ref(), RETRY_10MS))?;
+    }
+
+    let send_queue = match resources.queues.get(0) {
+        None => return Err(format!("should have send queue")),
+        Some(q) => q.clone(),
+    };
+    let handler = match handlers.get(0) {
+        None => return Err(format!("should have a handler")),
+        Some(handler) => handler.clone(),
+    };
+
+    state.runtime.block_on(async move {
+        let dataset = [("1", Some("application/x-protobuf")), ("2", None)];
+        for (data, content_type) in dataset {
+            if let Err(e) = send_queue
+                .send_msg(data.as_bytes().to_vec(), content_type)
+                .await
+            {
+                return Err(format!("send {} error: {}", data, e));
+            }
+        }
+        let mut retry = 150;
+        while retry > 0 {
+            time::sleep(Duration::from_millis(10)).await;
+            if handler.recv_messages.lock().unwrap().len() == 2 {
+                break;
+            }
+            retry = retry - 1;
+        }
+        if retry == 0 {
+            return Err(format!(
+                "received {}/2 messages",
+                handler.recv_messages.lock().unwrap().len()
+            ));
+        }
+        let messages = handler.recv_messages.lock().unwrap().clone();
+        let content_types = handler.recv_content_types.lock().unwrap().clone();
+        let mut received: Vec<(Vec<u8>, Option<String>)> = messages
+            .into_iter()
+            .zip(content_types.into_iter())
+            .collect();
+        received.sort();
+        expect(received).to_equal(vec![
+            (b"1".to_vec(), Some("application/x-protobuf".to_string())),
+            (b"2".to_vec(), None),
+        ])
     })
 }
 
@@ -1117,7 +1182,7 @@ pub fn data_unicast_1to3(context: &mut SpecContext<TestState>) -> Result<(), Str
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec()).await;
+            let _ = queue_clone.send_msg(data.as_bytes().to_vec(), None).await;
         });
     }
 
@@ -1204,7 +1269,7 @@ pub fn data_broadcast_1to1(context: &mut SpecContext<TestState>) -> Result<(), S
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec()).await;
+            let _ = queue_clone.send_msg(data.as_bytes().to_vec(), None).await;
         });
     }
 
@@ -1275,7 +1340,7 @@ pub fn data_broadcast_1to3(context: &mut SpecContext<TestState>) -> Result<(), S
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec()).await;
+            let _ = queue_clone.send_msg(data.as_bytes().to_vec(), None).await;
         });
     }
 
@@ -1359,7 +1424,7 @@ pub fn data_reliable(context: &mut SpecContext<TestState>) -> Result<(), String>
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), None).await {
             return Err(format!("send 1 error: {}", e));
         }
         let mut retry = 150;
@@ -1396,7 +1461,7 @@ pub fn data_reliable(context: &mut SpecContext<TestState>) -> Result<(), String>
             None => return Err(format!("should have send queue - 2")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"2".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"2".to_vec(), None).await {
             return Err(format!("send 2 error: {}", e));
         }
         let queue = match resources.queues.get_mut(1) {
@@ -1458,7 +1523,7 @@ pub fn data_best_effort(context: &mut SpecContext<TestState>) -> Result<(), Stri
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), None).await {
             return Err(format!("send 1 error: {}", e));
         }
         let mut retry = 150;
@@ -1495,7 +1560,7 @@ pub fn data_best_effort(context: &mut SpecContext<TestState>) -> Result<(), Stri
             None => return Err(format!("should have send queue - 2")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"2".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"2".to_vec(), None).await {
             return Err(format!("send 2 error: {}", e));
         }
         let queue = match resources.queues.get_mut(1) {
@@ -1558,7 +1623,7 @@ pub fn data_persistent(context: &mut SpecContext<TestState>) -> Result<(), Strin
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), None).await {
             return Err(format!("send 1 error: {}", e));
         }
         let mut retry = 150;
@@ -1595,7 +1660,7 @@ pub fn data_persistent(context: &mut SpecContext<TestState>) -> Result<(), Strin
             None => return Err(format!("should have send queue - 2")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"2".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"2".to_vec(), None).await {
             return Err(format!("send 2 error: {}", e));
         }
         let queue = match resources.queues.get_mut(1) {
@@ -1659,7 +1724,7 @@ pub fn data_nack(context: &mut SpecContext<TestState>) -> Result<(), String> {
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), None).await {
             return Err(format!("send 1 error: {}", e));
         }
         let mut retry = 150;
@@ -1716,18 +1781,18 @@ pub fn data_confirm(context: &mut SpecContext<TestState>) -> Result<(), String> 
     let queue = create_sender_rsc(state, opts)?;
 
     let result = state.runtime.block_on(async {
-        if let Err(e) = queue.send_msg(b"ack".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"ack".to_vec(), None).await {
             return Err(format!("send ack error: {}", e));
         }
 
         // Cancelling a sending should not break the order of delivery tags.
-        let _ = time::timeout(Duration::ZERO, queue.send_msg(b"cancel".to_vec())).await;
+        let _ = time::timeout(Duration::ZERO, queue.send_msg(b"cancel".to_vec(), None)).await;
 
         let mut tasks = vec![];
         for i in 0..50 {
             let queue = queue.clone();
             tasks.push(task::spawn(async move {
-                queue.send_msg(i.to_string().into_bytes()).await
+                queue.send_msg(i.to_string().into_bytes(), None).await
             }));
         }
         for task in tasks {
@@ -1739,7 +1804,7 @@ pub fn data_confirm(context: &mut SpecContext<TestState>) -> Result<(), String> 
         }
 
         delete_rabbitmq_rsc("queues", QUEUE).await?;
-        let result = queue.send_msg(b"unroutable".to_vec()).await;
+        let result = queue.send_msg(b"unroutable".to_vec(), None).await;
         expect_error(result, Error::Unroutable)?;
 
         put_rabbitmq_rsc(
@@ -1748,7 +1813,7 @@ pub fn data_confirm(context: &mut SpecContext<TestState>) -> Result<(), String> 
             r#"{"durable":true,"arguments":{"x-max-length":0,"x-overflow":"reject-publish"}}"#,
         )
         .await?;
-        let result = queue.send_msg(b"nack".to_vec()).await;
+        let result = queue.send_msg(b"nack".to_vec(), None).await;
         expect_error(result, Error::Nacked)
     });
     let _ = state.runtime.block_on(delete_rabbitmq_rsc("queues", QUEUE));
@@ -1768,15 +1833,15 @@ pub fn data_confirm_closed(context: &mut SpecContext<TestState>) -> Result<(), S
 
     let result = state.runtime.block_on(async {
         // Broadcast messages without receivers are not errors.
-        if let Err(e) = queue.send_msg(b"no-receiver".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"no-receiver".to_vec(), None).await {
             return Err(format!("send without receivers error: {}", e));
         }
 
         // The broker closes the channel when publishing to a deleted exchange.
         delete_rabbitmq_rsc("exchanges", EXCHANGE).await?;
-        let result = queue.send_msg(b"closed".to_vec()).await;
+        let result = queue.send_msg(b"closed".to_vec(), None).await;
         expect_error(result, Error::ConnectionLost)?;
-        let result = queue.send_msg(b"after-closed".to_vec()).await;
+        let result = queue.send_msg(b"after-closed".to_vec(), None).await;
         expect_error(result, Error::NotConnected)?;
 
         // The queue reconnects with a new channel and declares the exchange again.
@@ -1786,7 +1851,7 @@ pub fn data_confirm_closed(context: &mut SpecContext<TestState>) -> Result<(), S
             retry = retry - 1;
         }
         wait_connected(&queue, RETRY_10MS).await?;
-        if let Err(e) = queue.send_msg(b"reconnected".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"reconnected".to_vec(), None).await {
             return Err(format!("send after reconnecting error: {}", e));
         }
         Ok(())
@@ -2047,6 +2112,7 @@ fn create_msg_rsc(
             use_nack: Arc::new(Mutex::new(false)),
             nack_messages: Arc::new(Mutex::new(vec![])),
             nack_errors: Arc::new(Mutex::new(vec![])),
+            recv_content_types: Arc::new(Mutex::new(vec![])),
         };
         queue.set_msg_handler(Arc::new(handler.clone()));
         ret_handlers.push(handler);

@@ -45,7 +45,10 @@ use super::{
 use crate::{
     libs::{
         config::BrokerCtrl as CfgCtrl,
-        mq::{self, Connection},
+        mq::{
+            self, Connection, control,
+            msg::{self, BrokerCtrlOp},
+        },
     },
     models::{
         Cache,
@@ -61,19 +64,6 @@ enum RecvCtrlMsg {
     DelDeviceRoute { new: CtrlDelDeviceRoute },
     #[serde(rename = "del-device-route-bulk")]
     DelDeviceRouteBulk { new: CtrlDelDeviceRouteBulk },
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendCtrlMsg {
-    DelDeviceRoute {
-        operation: String,
-        new: CtrlDelDeviceRoute,
-    },
-    DelDeviceRouteBulk {
-        operation: String,
-        new: CtrlDelDeviceRouteBulk,
-    },
 }
 
 struct CtrlMsgOp;
@@ -100,7 +90,6 @@ struct CtrlReceiverHandler {
 
 impl CtrlMsgOp {
     const DEL_DEVICE_ROUTE: &'static str = "del-device-route";
-    const DEL_DEVICE_ROUTE_BULK: &'static str = "del-device-route-bulk";
 }
 
 const BULK_MAX: u128 = 1024;
@@ -325,12 +314,9 @@ pub async fn post_device_route(
 
     // Clear the denied route in cache.
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelDeviceRoute {
-            operation: CtrlMsgOp::DEL_DEVICE_ROUTE.to_string(),
-            new: CtrlDelDeviceRoute {
-                device_id: route.device_id,
-            },
-        };
+        let msg = BrokerCtrlOp::DelDeviceRoute(msg::CtrlDelDeviceRoute {
+            device_id: route.device_id,
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -459,12 +445,9 @@ pub async fn post_device_route_bulk(
     }
 
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelDeviceRouteBulk {
-            operation: CtrlMsgOp::DEL_DEVICE_ROUTE_BULK.to_string(),
-            new: CtrlDelDeviceRouteBulk {
-                device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
-            },
-        };
+        let msg = BrokerCtrlOp::DelDeviceRouteBulk(msg::CtrlDelDeviceRouteBulk {
+            device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -569,12 +552,9 @@ pub async fn post_device_route_bulk_del(
             }
             Ok((list, _)) => list,
         };
-        let msg = SendCtrlMsg::DelDeviceRouteBulk {
-            operation: CtrlMsgOp::DEL_DEVICE_ROUTE_BULK.to_string(),
-            new: CtrlDelDeviceRouteBulk {
-                device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
-            },
-        };
+        let msg = BrokerCtrlOp::DelDeviceRouteBulk(msg::CtrlDelDeviceRouteBulk {
+            device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -710,12 +690,9 @@ pub async fn post_device_route_range(
     }
 
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelDeviceRouteBulk {
-            operation: CtrlMsgOp::DEL_DEVICE_ROUTE_BULK.to_string(),
-            new: CtrlDelDeviceRouteBulk {
-                device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
-            },
-        };
+        let msg = BrokerCtrlOp::DelDeviceRouteBulk(msg::CtrlDelDeviceRouteBulk {
+            device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -830,12 +807,9 @@ pub async fn post_device_route_range_del(
             }
             Ok((list, _)) => list,
         };
-        let msg = SendCtrlMsg::DelDeviceRouteBulk {
-            operation: CtrlMsgOp::DEL_DEVICE_ROUTE_BULK.to_string(),
-            new: CtrlDelDeviceRouteBulk {
-                device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
-            },
-        };
+        let msg = BrokerCtrlOp::DelDeviceRouteBulk(msg::CtrlDelDeviceRouteBulk {
+            device_ids: devices.iter().map(|x| x.device_id.clone()).collect(),
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -1115,12 +1089,9 @@ pub async fn delete_device_route(
     }
 
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelDeviceRoute {
-            operation: CtrlMsgOp::DEL_DEVICE_ROUTE.to_string(),
-            new: CtrlDelDeviceRoute {
-                device_id: route.device_id,
-            },
-        };
+        let msg = BrokerCtrlOp::DelDeviceRoute(msg::CtrlDelDeviceRoute {
+            device_id: route.device_id,
+        });
         send_del_ctrl_message(FN_NAME, &msg, &state).await?;
     }
 
@@ -1284,26 +1255,12 @@ fn route_transform(route: &DeviceRoute) -> response::GetDeviceRouteData {
 /// Send delete control message.
 async fn send_del_ctrl_message(
     fn_name: &str,
-    msg: &SendCtrlMsg,
+    msg: &BrokerCtrlOp,
     state: &AppState,
 ) -> Result<(), ErrResp> {
-    let payload = match serde_json::to_vec(&msg) {
-        Err(e) => {
-            error!(
-                "[{}] marshal JSON for {} error: {}",
-                fn_name,
-                CtrlMsgOp::DEL_DEVICE_ROUTE,
-                e
-            );
-            return Err(ErrResp::ErrRsc(Some(format!(
-                "marshal control message error: {}",
-                e
-            ))));
-        }
-        Ok(payload) => payload,
-    };
+    let payload = control::encode(msg.clone());
     let ctrl_sender = { state.ctrl_senders.device_route.lock().unwrap().clone() };
-    if let Err(e) = ctrl_sender.send_msg(payload).await {
+    if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
         error!(
             "[{}] send control message for {} error: {}",
             fn_name,
@@ -1400,7 +1357,7 @@ impl MessageHandler for CtrlReceiverHandler {
         const FN_NAME: &'static str = "CtrlReceiverHandler::on_message";
         let queue_name = queue.name();
 
-        let ctrl_msg = match serde_json::from_slice::<RecvCtrlMsg>(msg.payload()) {
+        let ctrl_msg = match decode_ctrl(msg.as_ref()) {
             Err(e) => {
                 let src_str: String = String::from_utf8_lossy(msg.payload()).into();
                 warn!(
@@ -1415,7 +1372,7 @@ impl MessageHandler for CtrlReceiverHandler {
             Ok(msg) => msg,
         };
         match ctrl_msg {
-            RecvCtrlMsg::DelDeviceRoute { new } => {
+            BrokerCtrlOp::DelDeviceRoute(new) => {
                 if let Some(cache) = self.cache.as_ref() {
                     if let Err(e) = cache
                         .device_route()
@@ -1434,7 +1391,7 @@ impl MessageHandler for CtrlReceiverHandler {
                     }
                 }
             }
-            RecvCtrlMsg::DelDeviceRouteBulk { new } => {
+            BrokerCtrlOp::DelDeviceRouteBulk(new) => {
                 if let Some(cache) = self.cache.as_ref() {
                     for device_id in new.device_ids.iter() {
                         if let Err(e) = cache.device_route().del_uldata(device_id.as_str()).await {
@@ -1451,9 +1408,32 @@ impl MessageHandler for CtrlReceiverHandler {
                     }
                 }
             }
+            _ => {
+                warn!("[{}] {} unsupported operation", FN_NAME, queue_name);
+            }
         }
         if let Err(e) = msg.ack().await {
             error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
         }
     }
+}
+
+/// To decode the control message in Protobuf or JSON.
+fn decode_ctrl(msg: &dyn Message) -> Result<BrokerCtrlOp, String> {
+    if let Some(op) = control::decode(msg)? {
+        return Ok(op);
+    }
+    let ctrl = serde_json::from_slice::<RecvCtrlMsg>(msg.payload()).map_err(|e| e.to_string())?;
+    Ok(match ctrl {
+        RecvCtrlMsg::DelDeviceRoute { new } => {
+            BrokerCtrlOp::DelDeviceRoute(msg::CtrlDelDeviceRoute {
+                device_id: new.device_id,
+            })
+        }
+        RecvCtrlMsg::DelDeviceRouteBulk { new } => {
+            BrokerCtrlOp::DelDeviceRouteBulk(msg::CtrlDelDeviceRouteBulk {
+                device_ids: new.device_ids,
+            })
+        }
+    })
 }

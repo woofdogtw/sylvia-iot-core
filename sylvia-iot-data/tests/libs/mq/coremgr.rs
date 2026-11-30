@@ -1,7 +1,7 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use jiff::{SignedDuration, Timestamp};
-use laboratory::SpecContext;
+use laboratory::{SpecContext, expect};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tokio::time;
@@ -13,6 +13,7 @@ use general_mq::{
     queue::{GmqQueue, Status},
 };
 use sylvia_iot_corelib::{constants::MqEngine, strings};
+use sylvia_iot_coremgr::libs::mq::msg::{self, DataKind, DataMsg, DataOperation, Message as _};
 use sylvia_iot_data::{
     libs::{config::DataData as DataMqConfig, mq::coremgr},
     models::{
@@ -380,7 +381,7 @@ pub fn operation(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, None).await {
             return Err(format!("send data1 error: {}", e));
         }
 
@@ -406,7 +407,7 @@ pub fn operation(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, None).await {
             return Err(format!("send data2 error: {}", e));
         }
 
@@ -446,7 +447,7 @@ pub fn operation_wrong(context: &mut SpecContext<TestState>) -> Result<(), Strin
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async {
-        if let Err(e) = send_queue.send_msg(vec![]).await {
+        if let Err(e) = send_queue.send_msg(vec![], None).await {
             return Err(format!("send kind error: {}", e));
         }
 
@@ -474,7 +475,7 @@ pub fn operation_wrong(context: &mut SpecContext<TestState>) -> Result<(), Strin
             Err(e) => return Err(format!("marshal wrong req_time error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, None).await {
             return Err(format!("send wrong req_time error: {}", e));
         }
 
@@ -488,7 +489,7 @@ pub fn operation_wrong(context: &mut SpecContext<TestState>) -> Result<(), Strin
             Err(e) => return Err(format!("marshal wrong res_time error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, None).await {
             return Err(format!("send wrong res_time error: {}", e));
         }
 
@@ -502,10 +503,102 @@ pub fn operation_wrong(context: &mut SpecContext<TestState>) -> Result<(), Strin
             Err(e) => return Err(format!("marshal NUL error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, None).await {
             return Err(format!("send NUL error: {}", e));
         }
 
+        Ok(())
+    })
+}
+
+/// Test operation data in protobuf with right and wrong content.
+pub fn operation_protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    create_default_queue(state)?;
+    let send_queue = state.data_queue.as_mut().unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.sqlite.as_ref().unwrap();
+
+    runtime.block_on(async {
+        let now = Timestamp::now().as_millisecond();
+        let mut body = Map::new();
+        body.insert("key".to_string(), Value::String("value".to_string()));
+        let data = DataOperation {
+            data_id: "data_id".to_string(),
+            req_time: now,
+            res_time: now + 10,
+            latency_ms: 10,
+            status: 200,
+            source_ip: "::1".to_string(),
+            method: "POST".to_string(),
+            path: "/path".to_string(),
+            body: Some(msg::json_to_bytes(&body)),
+            user_id: "user_id".to_string(),
+            client_id: "client_id".to_string(),
+            err_code: None,
+            err_message: None,
+        };
+        let encode = |data: &DataOperation| {
+            DataMsg {
+                kind: Some(DataKind::Operation(data.clone())),
+            }
+            .encode_to_vec()
+        };
+        let mut nul_id = data.clone();
+        nul_id.data_id = "a\0b".to_string();
+        let mut nul_body = data.clone();
+        nul_body.body = Some(b"{\"key\":\"a\\u0000b\"}".to_vec());
+        let mut no_body = data.clone();
+        no_body.data_id = "data_id2".to_string();
+        no_body.body = None;
+        let mut wrong_body = data.clone();
+        wrong_body.body = Some(b"[]".to_vec());
+        let payloads = vec![
+            (encode(&data), Some("text/plain")),
+            (vec![0xff, 0xff], Some(msg::PROTOBUF)),
+            (DataMsg { kind: None }.encode_to_vec(), Some(msg::PROTOBUF)),
+            (encode(&nul_id), Some(msg::PROTOBUF)),
+            (encode(&nul_body), Some(msg::PROTOBUF)),
+            (encode(&wrong_body), Some(msg::PROTOBUF)),
+            (encode(&data), Some(msg::PROTOBUF)),
+            (encode(&no_body), Some(msg::PROTOBUF)),
+        ];
+        for (i, (payload, content_type)) in payloads.into_iter().enumerate() {
+            if let Err(e) = send_queue.send_msg(payload, content_type).await {
+                return Err(format!("send data {} error: {}", i, e));
+            }
+        }
+
+        let mut list = vec![];
+        for _ in 0..WAIT_COUNT {
+            let cond = CmOpDataCond::default();
+            let opts = CmOpDataOpts {
+                cond: &cond,
+                offset: None,
+                limit: None,
+                sort: None,
+                cursor_max: None,
+            };
+            list = match model.coremgr_opdata().list(&opts, None).await {
+                Err(e) => return Err(format!("get data error: {}", e)),
+                Ok((list, _cursor)) => list,
+            };
+            if list.len() > 1 {
+                break;
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        expect(list.len()).to_equal(2)?;
+        for item in list.iter() {
+            expect(item.req_time.as_millisecond()).to_equal(now)?;
+            expect(item.path.as_str()).to_equal("/path")?;
+            match item.data_id.as_str() {
+                "data_id" => expect(item.body.clone()).to_equal(Some(body.clone()))?,
+                _ => expect(item.body.clone()).to_equal(None)?,
+            }
+        }
         Ok(())
     })
 }

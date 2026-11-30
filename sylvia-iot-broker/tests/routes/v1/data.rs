@@ -22,7 +22,10 @@ use general_mq::{
 };
 use sylvia_iot_broker::libs::{
     config,
-    mq::{Connection, MgrStatus, data},
+    mq::{
+        Connection, MgrStatus, data,
+        msg::{DataKind, DataMsg, Message as _},
+    },
 };
 use sylvia_iot_corelib::strings::time_str;
 
@@ -79,135 +82,6 @@ struct QueueNetDlDataResult {
     status: isize,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "kind")]
-enum RecvDataMsg {
-    #[serde(rename = "application-uldata")]
-    AppUlData { data: AppUlData },
-    #[serde(rename = "application-dldata")]
-    AppDlData { data: AppDlData },
-    #[serde(rename = "application-dldata-result")]
-    AppDlDataResult { data: AppDlDataResult },
-    #[serde(rename = "network-uldata")]
-    NetUlData { data: NetUlData },
-    #[serde(rename = "network-dldata")]
-    NetDlData { data: NetDlData },
-    #[serde(rename = "network-dldata-result")]
-    NetDlDataResult { data: NetDlDataResult },
-}
-
-#[derive(Deserialize)]
-struct AppUlData {
-    #[serde(rename = "dataId")]
-    _data_id: String,
-    #[serde(rename = "proc")]
-    _proc: String,
-    #[serde(rename = "pub")]
-    _publish: String,
-    #[serde(rename = "unitCode")]
-    _unit_code: Option<String>,
-    #[serde(rename = "networkCode")]
-    _network_code: String,
-    #[serde(rename = "networkAddr")]
-    _network_addr: String,
-    #[serde(rename = "unitId")]
-    _unit_id: String,
-    #[serde(rename = "deviceId")]
-    _device_id: String,
-    time: String,
-    profile: String,
-    data: String,
-    #[serde(rename = "extension")]
-    _extension: Option<Map<String, Value>>,
-}
-
-#[derive(Deserialize)]
-struct AppDlData {
-    #[serde(rename = "dataId")]
-    _data_id: String,
-    #[serde(rename = "proc")]
-    _proc: String,
-    #[serde(rename = "status")]
-    _status: isize,
-    #[serde(rename = "unitId")]
-    _unit_id: String,
-    #[serde(rename = "deviceId")]
-    device_id: Option<String>,
-    #[serde(rename = "networkCode")]
-    network_code: Option<String>,
-    #[serde(rename = "networkAddr")]
-    network_addr: Option<String>,
-    profile: String,
-    data: String,
-    extension: Option<Map<String, Value>>,
-}
-
-#[derive(Deserialize)]
-struct AppDlDataResult {
-    #[serde(rename = "dataId")]
-    _data_id: String,
-    #[serde(rename = "resp")]
-    _resp: String,
-    #[serde(rename = "status")]
-    _status: isize,
-}
-
-#[derive(Deserialize)]
-struct NetUlData {
-    #[serde(rename = "dataId")]
-    _data_id: String,
-    #[serde(rename = "proc")]
-    _proc: String,
-    #[serde(rename = "unitCode")]
-    _unit_code: Option<String>,
-    #[serde(rename = "networkCode")]
-    _network_code: String,
-    #[serde(rename = "networkAddr")]
-    _network_addr: String,
-    #[serde(rename = "unitId")]
-    _unit_id: Option<String>,
-    #[serde(rename = "deviceId")]
-    _device_id: Option<String>,
-    time: String,
-    profile: String,
-    data: String,
-    #[serde(rename = "extension")]
-    _extension: Option<Map<String, Value>>,
-}
-
-#[derive(Deserialize)]
-struct NetDlData {
-    #[serde(rename = "dataId")]
-    _data_id: String,
-    #[serde(rename = "proc")]
-    _proc: String,
-    #[serde(rename = "pub")]
-    _publish: String,
-    #[serde(rename = "status")]
-    _status: isize,
-    #[serde(rename = "unitId")]
-    _unit_id: String,
-    #[serde(rename = "deviceId")]
-    _device_id: String,
-    #[serde(rename = "networkCode")]
-    network_code: String,
-    #[serde(rename = "networkAddr")]
-    network_addr: String,
-    profile: String,
-    data: String,
-    extension: Option<Map<String, Value>>,
-}
-
-#[derive(Deserialize)]
-struct NetDlDataResult {
-    #[serde(rename = "dataId")]
-    _data_id: String,
-    #[serde(rename = "resp")]
-    _resp: String,
-    #[serde(rename = "status")]
-    _status: isize,
-}
-
 struct TestResources {
     app_dldata: Queue,
     net_prv_uldata: Queue,
@@ -217,7 +91,7 @@ struct TestResources {
 
 #[derive(Clone)]
 struct TestHandler {
-    recv_data: Arc<Mutex<Vec<RecvDataMsg>>>,
+    recv_data: Arc<Mutex<Vec<DataKind>>>,
 }
 
 /// To consume routed data from applications or networks.
@@ -233,6 +107,7 @@ const NET_ADDR_PRV: &'static str = "manager";
 const NET_ADDR_PRV_NOT_ROUTE: &'static str = "manager-not-route";
 const NET_ADDR_PUB: &'static str = "public";
 const NET_ADDR_PUB_NOT_ROUTE: &'static str = "public-not-route";
+const NET_ADDR_NO_DEVICE: &'static str = "no-device";
 
 impl TestHandler {
     fn new() -> Self {
@@ -254,12 +129,15 @@ impl MessageHandler for TestHandler {
     async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
         let _ = msg.ack().await;
 
-        let data = match serde_json::from_slice::<RecvDataMsg>(msg.payload()) {
+        let data = match DataMsg::decode(msg.payload()) {
             Err(e) => {
-                println!("unmarshal error: {}", e);
+                println!("decode error: {}", e);
                 return;
             }
-            Ok(data) => data,
+            Ok(data) => match data.kind {
+                None => return,
+                Some(kind) => kind,
+            },
         };
         {
             self.recv_data.lock().unwrap().push(data);
@@ -295,7 +173,7 @@ impl MessageHandler for AppNetConsumerHandler {
             Err(_) => return,
             Ok(payload) => payload,
         };
-        let _ = q.send_msg(payload).await;
+        let _ = q.send_msg(payload, None).await;
     }
 }
 
@@ -349,6 +227,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             host_uri: data_ch_host.clone(),
             name: None,
             info: None,
+            format: None,
         },
     };
     let application_id =
@@ -365,6 +244,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             host_uri: data_ch_host.clone(),
             name: None,
             info: None,
+            format: None,
         },
     };
     let network_id = match libs::create_network(runtime, routes_state, TOKEN_MANAGER, &network) {
@@ -571,7 +451,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal private data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.net_prv_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.net_prv_uldata.send_msg(payload, None).await {
             return Err(format!("send private data error: {}", e));
         }
 
@@ -580,18 +460,18 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         for _ in 0..WAIT_COUNT {
             if let Some(data) = { rsc.data_recv_handler.recv_data.lock().unwrap().pop() } {
                 match data {
-                    RecvDataMsg::NetUlData { data } => {
+                    DataKind::NetworkUlData(data) => {
                         if data.profile.as_str() == ""
-                            && data.data.as_str().eq(payload_hex.as_str())
-                            && data.time.as_str().eq(time_str(&now).as_str())
+                            && hex::encode(&data.data).eq(&payload_hex)
+                            && data.time == now.as_millisecond()
                         {
                             is_net_recv = true;
                         }
                     }
-                    RecvDataMsg::AppUlData { data } => {
+                    DataKind::ApplicationUlData(data) => {
                         if data.profile.as_str() == ""
-                            && data.data.as_str().eq(payload_hex.as_str())
-                            && data.time.as_str().eq(time_str(&now).as_str())
+                            && hex::encode(&data.data).eq(&payload_hex)
+                            && data.time == now.as_millisecond()
                         {
                             is_app_recv = true;
                         }
@@ -627,7 +507,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal public data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.net_pub_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.net_pub_uldata.send_msg(payload, None).await {
             return Err(format!("send public data error: {}", e));
         }
 
@@ -636,18 +516,18 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         for _ in 0..WAIT_COUNT {
             if let Some(data) = { rsc.data_recv_handler.recv_data.lock().unwrap().pop() } {
                 match data {
-                    RecvDataMsg::NetUlData { data } => {
+                    DataKind::NetworkUlData(data) => {
                         if data.profile.as_str() == "public"
-                            && data.data.as_str().eq(payload_hex.as_str())
-                            && data.time.as_str().eq(time_str(&now).as_str())
+                            && hex::encode(&data.data).eq(&payload_hex)
+                            && data.time == now.as_millisecond()
                         {
                             is_net_recv = true;
                         }
                     }
-                    RecvDataMsg::AppUlData { data } => {
+                    DataKind::ApplicationUlData(data) => {
                         if data.profile.as_str() == "public"
-                            && data.data.as_str().eq(payload_hex.as_str())
-                            && data.time.as_str().eq(time_str(&now).as_str())
+                            && hex::encode(&data.data).eq(&payload_hex)
+                            && data.time == now.as_millisecond()
                         {
                             is_app_recv = true;
                         }
@@ -683,7 +563,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal not-route private data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.net_prv_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.net_prv_uldata.send_msg(payload, None).await {
             return Err(format!("send not-route private data error: {}", e));
         }
 
@@ -692,16 +572,16 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         for _ in 0..WAIT_COUNT {
             if let Some(data) = { rsc.data_recv_handler.recv_data.lock().unwrap().pop() } {
                 match data {
-                    RecvDataMsg::NetUlData { data } => {
-                        if data.data.as_str().eq(payload_hex.as_str())
-                            && data.time.as_str().eq(time_str(&now).as_str())
+                    DataKind::NetworkUlData(data) => {
+                        if hex::encode(&data.data).eq(&payload_hex)
+                            && data.time == now.as_millisecond()
                         {
                             is_net_recv = true;
                         }
                     }
-                    RecvDataMsg::AppUlData { data } => {
-                        if data.data.as_str().eq(payload_hex.as_str())
-                            && data.time.as_str().eq(time_str(&now).as_str())
+                    DataKind::ApplicationUlData(data) => {
+                        if hex::encode(&data.data).eq(&payload_hex)
+                            && data.time == now.as_millisecond()
                         {
                             is_app_recv = true;
                         }
@@ -737,7 +617,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal not-route public data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.net_pub_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.net_pub_uldata.send_msg(payload, None).await {
             return Err(format!("send not-route public data error: {}", e));
         }
 
@@ -746,16 +626,16 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         for _ in 0..WAIT_COUNT {
             if let Some(data) = { rsc.data_recv_handler.recv_data.lock().unwrap().pop() } {
                 match data {
-                    RecvDataMsg::NetUlData { data } => {
-                        if data.data.as_str().eq(payload_hex.as_str())
-                            && data.time.as_str().eq(time_str(&now).as_str())
+                    DataKind::NetworkUlData(data) => {
+                        if hex::encode(&data.data).eq(&payload_hex)
+                            && data.time == now.as_millisecond()
                         {
                             is_net_recv = true;
                         }
                     }
-                    RecvDataMsg::AppUlData { data } => {
-                        if data.data.as_str().eq(payload_hex.as_str())
-                            && data.time.as_str().eq(time_str(&now).as_str())
+                    DataKind::ApplicationUlData(data) => {
+                        if hex::encode(&data.data).eq(&payload_hex)
+                            && data.time == now.as_millisecond()
                         {
                             is_app_recv = true;
                         }
@@ -775,6 +655,46 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             ));
         }
         Ok(())
+    })?;
+
+    // Test private data of the address without devices.
+    let now = Timestamp::now();
+    let payload_hex = hex::encode(NET_ADDR_NO_DEVICE);
+    let data = QueueNetUlData {
+        time: time_str(&now),
+        network_addr: NET_ADDR_NO_DEVICE.to_string(),
+        data: payload_hex.clone(),
+        extension: None,
+    };
+    runtime.block_on(async {
+        let payload = match serde_json::to_vec(&data) {
+            Err(e) => return Err(format!("marshal no device data error: {}", e)),
+            Ok(payload) => payload,
+        };
+        if let Err(e) = rsc.net_prv_uldata.send_msg(payload, None).await {
+            return Err(format!("send no device data error: {}", e));
+        }
+
+        for _ in 0..WAIT_COUNT {
+            if let Some(data) = { rsc.data_recv_handler.recv_data.lock().unwrap().pop() } {
+                match data {
+                    DataKind::NetworkUlData(data) => {
+                        if data.device_id.is_none()
+                            && data.profile.as_str() == ""
+                            && hex::encode(&data.data).eq(&payload_hex)
+                        {
+                            return Ok(());
+                        }
+                    }
+                    DataKind::ApplicationUlData(_) => {
+                        return Err("recv no device data in application".to_string());
+                    }
+                    _ => (),
+                }
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        Err("recv no device data error".to_string())
     })?;
 
     Ok(())
@@ -807,7 +727,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal private data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.app_dldata.send_msg(payload).await {
+        if let Err(e) = rsc.app_dldata.send_msg(payload, None).await {
             return Err(format!("send private data error: {}", e));
         }
 
@@ -818,9 +738,9 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         for _ in 0..WAIT_COUNT {
             if let Some(data) = { rsc.data_recv_handler.recv_data.lock().unwrap().pop() } {
                 match data {
-                    RecvDataMsg::NetDlData { data } => {
+                    DataKind::NetworkDlData(data) => {
                         if data.profile.as_str() == ""
-                            && data.data.as_str().eq(payload_hex.as_str())
+                            && hex::encode(&data.data).eq(&payload_hex)
                             && data.extension.is_none()
                             && data.network_code.as_str().eq(NET_CODE_PRV)
                             && data.network_addr.as_str().eq(NET_ADDR_PRV)
@@ -828,13 +748,13 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
                             is_net_recv = true;
                         }
                     }
-                    RecvDataMsg::NetDlDataResult { data } => {
+                    DataKind::NetworkDlDataResult(data) => {
                         let _ = data;
                         is_net_result_recv = true;
                     }
-                    RecvDataMsg::AppDlData { data } => {
+                    DataKind::ApplicationDlData(data) => {
                         if data.profile.as_str() == ""
-                            && data.data.as_str().eq(payload_hex.as_str())
+                            && hex::encode(&data.data).eq(&payload_hex)
                             && data.extension.is_none()
                             && data.device_id.is_none()
                             && data.network_code.is_some()
@@ -843,7 +763,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
                             is_app_recv = true;
                         }
                     }
-                    RecvDataMsg::AppDlDataResult { data } => {
+                    DataKind::ApplicationDlDataResult(data) => {
                         let _ = data;
                         is_app_result_recv = true;
                     }
@@ -879,7 +799,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal private data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.app_dldata.send_msg(payload).await {
+        if let Err(e) = rsc.app_dldata.send_msg(payload, None).await {
             return Err(format!("send private data error: {}", e));
         }
 
@@ -890,9 +810,9 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         for _ in 0..WAIT_COUNT {
             if let Some(data) = { rsc.data_recv_handler.recv_data.lock().unwrap().pop() } {
                 match data {
-                    RecvDataMsg::NetDlData { data } => {
+                    DataKind::NetworkDlData(data) => {
                         if data.profile.as_str() == "public"
-                            && data.data.as_str().eq(payload_hex.as_str())
+                            && hex::encode(&data.data).eq(&payload_hex)
                             && data.extension.is_none()
                             && data.network_code.as_str().eq(NET_CODE_PUB)
                             && data.network_addr.as_str().eq(NET_ADDR_PUB)
@@ -900,13 +820,13 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
                             is_net_recv = true;
                         }
                     }
-                    RecvDataMsg::NetDlDataResult { data } => {
+                    DataKind::NetworkDlDataResult(data) => {
                         let _ = data;
                         is_net_result_recv = true;
                     }
-                    RecvDataMsg::AppDlData { data } => {
+                    DataKind::ApplicationDlData(data) => {
                         if data.profile.as_str() == "public"
-                            && data.data.as_str().eq(payload_hex.as_str())
+                            && hex::encode(&data.data).eq(&payload_hex)
                             && data.extension.is_none()
                             && data.device_id.is_some()
                             && data.network_code.is_none()
@@ -915,7 +835,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
                             is_app_recv = true;
                         }
                     }
-                    RecvDataMsg::AppDlDataResult { data } => {
+                    DataKind::ApplicationDlDataResult(data) => {
                         let _ = data;
                         is_app_result_recv = true;
                     }

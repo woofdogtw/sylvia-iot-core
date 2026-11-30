@@ -11,7 +11,7 @@ use super::{
     },
     Sql,
 };
-use sylvia_iot_corelib::timestamp;
+use sylvia_iot_corelib::{msg::Format, timestamp};
 
 /// Model instance.
 pub struct Model {
@@ -38,6 +38,7 @@ struct Schema {
     /// i64 as time tick from Epoch in milliseconds.
     modified_at: i64,
     host_uri: String,
+    format: String,
     name: String,
     info: String,
 }
@@ -58,6 +59,7 @@ const FIELDS: &'static [&'static str] = &[
     "created_at",
     "modified_at",
     "host_uri",
+    "format",
     "name",
     "info",
 ];
@@ -70,6 +72,7 @@ const TABLE_INIT_SQL: &'static str = "\
     created_at INTEGER NOT NULL,\
     modified_at INTEGER NOT NULL,\
     host_uri TEXT NOT NULL,\
+    format TEXT NOT NULL DEFAULT 'json',\
     name TEXT NOT NULL,\
     info TEXT,\
     UNIQUE (unit_id,code),\
@@ -157,6 +160,7 @@ impl ApplicationModel for Model {
                 created_at: timestamp::from_millis(row.created_at),
                 modified_at: timestamp::from_millis(row.modified_at),
                 host_uri: row.host_uri,
+                format: Format::from_name(row.format.as_str()).unwrap_or(Format::Json),
                 name: row.name,
                 info: serde_json::from_str(row.info.as_str())?,
             });
@@ -206,6 +210,7 @@ impl ApplicationModel for Model {
             created_at: timestamp::from_millis(row.created_at),
             modified_at: timestamp::from_millis(row.modified_at),
             host_uri: row.host_uri,
+            format: Format::from_name(row.format.as_str()).unwrap_or(Format::Json),
             name: row.name,
             info: serde_json::from_str(row.info.as_str())?,
         }))
@@ -227,6 +232,7 @@ impl ApplicationModel for Model {
             .push_bind(application.created_at.as_millisecond())
             .push_bind(application.modified_at.as_millisecond())
             .push_bind(application.host_uri.as_str())
+            .push_bind(application.format.as_str())
             .push_bind(application.name.as_str())
             .push_bind(info)
             .push_unseparated(")");
@@ -330,6 +336,10 @@ fn build_update_where(sql: &mut Sql, cond: &UpdateQueryCond, updates: &Updates) 
     }
     if let Some(value) = updates.host_uri.as_ref() {
         sql.set("host_uri").push_bind(value);
+        count += 1;
+    }
+    if let Some(value) = updates.format.as_ref() {
+        sql.set("format").push_bind(value.as_str());
         count += 1;
     }
     if let Some(value) = updates.name.as_ref() {

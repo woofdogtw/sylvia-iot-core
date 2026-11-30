@@ -55,6 +55,8 @@ pub fn suite(mq_engine: &'static str) -> Suite<TestState> {
                 "network_dldata() with wrong content",
                 broker::network_dldata_wrong,
             );
+            context.it("protobuf", broker::protobuf);
+            context.it("protobuf with wrong content", broker::protobuf_wrong);
 
             context
                 .before_all(broker::before_all_fn)
@@ -69,6 +71,7 @@ pub fn suite(mq_engine: &'static str) -> Suite<TestState> {
             context.it("new() with wrong opts", coremgr::new_wrong_opts);
             context.it("operation()", coremgr::operation);
             context.it("operation() with wrong content", coremgr::operation_wrong);
+            context.it("operation() in protobuf", coremgr::operation_protobuf);
 
             context
                 .before_all(coremgr::before_all_fn)

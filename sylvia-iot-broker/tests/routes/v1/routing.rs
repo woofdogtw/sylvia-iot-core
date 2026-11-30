@@ -289,6 +289,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             host_uri: "amqp://localhost".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     let manager_application_id =
@@ -316,6 +317,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             host_uri: "amqp://localhost".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     let manager_network_id =
@@ -562,7 +564,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.manager_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -594,7 +596,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.public_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.public_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -626,7 +628,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.public_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.public_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -658,7 +660,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -690,7 +692,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -719,7 +721,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.manager_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -774,7 +776,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.1 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_application_dldata.send_msg(payload).await {
+        if let Err(e) = rsc.manager_application_dldata.send_msg(payload, None).await {
             return Err(format!("{}.1 send error: {}", CASE, e));
         }
 
@@ -838,7 +840,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.2 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.public_network_dldata_result.send_msg(payload).await {
+        if let Err(e) = rsc
+            .public_network_dldata_result
+            .send_msg(payload, None)
+            .await
+        {
             return Err(format!("{}.2 send error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -865,7 +871,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.3 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_network_dldata_result.send_msg(payload).await {
+        if let Err(e) = rsc
+            .manager_network_dldata_result
+            .send_msg(payload, None)
+            .await
+        {
             return Err(format!("{}.3 send error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -898,7 +908,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.4 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_network_dldata_result.send_msg(payload).await {
+        if let Err(e) = rsc
+            .manager_network_dldata_result
+            .send_msg(payload, None)
+            .await
+        {
             return Err(format!("{}.4 send error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -962,7 +976,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.1 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_application_dldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_application_dldata.send_msg(payload, None).await {
             return Err(format!("{}.1 send error: {}", CASE, e));
         }
 
@@ -1026,7 +1040,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.3 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.public_network_dldata_result.send_msg(payload).await {
+        if let Err(e) = rsc
+            .public_network_dldata_result
+            .send_msg(payload, None)
+            .await
+        {
             return Err(format!("{}.3 send error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -1059,7 +1077,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.4 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.public_network_dldata_result.send_msg(payload).await {
+        if let Err(e) = rsc
+            .public_network_dldata_result
+            .send_msg(payload, None)
+            .await
+        {
             return Err(format!("{}.4 send error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -1115,7 +1137,7 @@ pub fn downlink_not_exist(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("{}.1 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_application_dldata.send_msg(payload).await {
+        if let Err(e) = rsc.manager_application_dldata.send_msg(payload, None).await {
             return Err(format!("{}.1 send error: {}", CASE, e));
         }
 
@@ -1179,7 +1201,7 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 01 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         time::sleep(Duration::from_secs(1)).await;
@@ -1188,7 +1210,7 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 02 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send twice error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -1223,7 +1245,7 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 03 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1243,7 +1265,7 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 04 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send twice error: {}", CASE, e));
         }
         found = false;
@@ -1278,7 +1300,7 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 05 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         time::sleep(Duration::from_secs(1)).await;
@@ -1287,7 +1309,7 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 06 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send twice error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -1353,7 +1375,7 @@ pub fn uplink_route_profile(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("{} generate payload 05 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1397,7 +1419,7 @@ pub fn uplink_route_profile(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("{} generate payload 06 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1472,7 +1494,7 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("{} generate payload 07 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1515,7 +1537,7 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("{} generate payload 08 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1541,7 +1563,7 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("{} generate payload 09 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc.owner_network_uldata.send_msg(payload, None).await {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;

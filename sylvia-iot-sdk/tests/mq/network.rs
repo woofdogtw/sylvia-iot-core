@@ -6,6 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use hex;
 use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde::{self, Deserialize, Serialize};
@@ -19,9 +20,10 @@ use general_mq::{
         Status as MqStatus,
     },
 };
+use sylvia_iot_broker::libs::mq::msg::{self, Message as _};
 use sylvia_iot_sdk::{
     mq::{
-        Connection, MgrStatus, Options,
+        Connection, Format, MgrStatus, Options,
         network::{DlData, DlDataResult, EventHandler, NetworkCtrlMsg, NetworkMgr, UlData},
     },
     util::strings,
@@ -126,6 +128,11 @@ struct NetCtrlAddrRange {
 
 struct NetCtrlMsgOp;
 
+/// To encode test messages in the specified format.
+trait TestEncode {
+    fn encode(&self, format: Format) -> Result<Vec<u8>, String>;
+}
+
 struct TestHandler {
     // Use Mutex to implement interior mutability.
     status_changed: Arc<Mutex<bool>>,
@@ -140,6 +147,7 @@ struct TestUlDataHandler {
     // Use Mutex to implement interior mutability.
     status_connected: Arc<Mutex<bool>>,
     recv_uldata: Arc<Mutex<Vec<Box<NetUlData>>>>,
+    recv_content_types: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 #[derive(Clone)]
@@ -147,6 +155,7 @@ struct TestDlDataResultHandler {
     // Use Mutex to implement interior mutability.
     status_connected: Arc<Mutex<bool>>,
     recv_dldata_result: Arc<Mutex<Vec<Box<NetDlDataResult>>>>,
+    recv_content_types: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl NetCtrlMsgOp {
@@ -209,6 +218,7 @@ impl TestUlDataHandler {
         TestUlDataHandler {
             status_connected: Arc::new(Mutex::new(false)),
             recv_uldata: Arc::new(Mutex::new(vec![])),
+            recv_content_types: Arc::new(Mutex::new(vec![])),
         }
     }
 }
@@ -218,6 +228,7 @@ impl TestDlDataResultHandler {
         TestDlDataResultHandler {
             status_connected: Arc::new(Mutex::new(false)),
             recv_dldata_result: Arc::new(Mutex::new(vec![])),
+            recv_content_types: Arc::new(Mutex::new(vec![])),
         }
     }
 }
@@ -235,15 +246,33 @@ impl MqEventHandler for TestUlDataHandler {
 
 #[async_trait]
 impl MqMessageHandler for TestUlDataHandler {
-    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
-        let data = match serde_json::from_slice::<NetUlData>(msg.payload()) {
-            Err(_) => return,
-            Ok(data) => Box::new(data),
+    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, mq_msg: Box<dyn Message>) {
+        let data = match mq_msg.content_type() {
+            None => match serde_json::from_slice::<NetUlData>(mq_msg.payload()) {
+                Err(_) => return,
+                Ok(data) => data,
+            },
+            Some(_) => match msg::NetworkUlData::decode(mq_msg.payload()) {
+                Err(_) => return,
+                Ok(data) => NetUlData {
+                    time: msg::ms_to_time(data.time),
+                    network_addr: data.network_addr,
+                    data: hex::encode(data.data),
+                    extension: data
+                        .extension
+                        .as_ref()
+                        .and_then(|ext| msg::bytes_to_json(ext).ok()),
+                },
+            },
         };
         {
-            self.recv_uldata.lock().unwrap().push(data);
+            self.recv_uldata.lock().unwrap().push(Box::new(data));
+            self.recv_content_types
+                .lock()
+                .unwrap()
+                .push(mq_msg.content_type().map(|t| t.to_string()));
         }
-        let _ = msg.ack().await;
+        let _ = mq_msg.ack().await;
     }
 }
 
@@ -260,15 +289,89 @@ impl MqEventHandler for TestDlDataResultHandler {
 
 #[async_trait]
 impl MqMessageHandler for TestDlDataResultHandler {
-    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
-        let data = match serde_json::from_slice::<NetDlDataResult>(msg.payload()) {
-            Err(_) => return,
-            Ok(data) => Box::new(data),
+    async fn on_message(&self, _queue: Arc<dyn GmqQueue>, mq_msg: Box<dyn Message>) {
+        let data = match mq_msg.content_type() {
+            None => match serde_json::from_slice::<NetDlDataResult>(mq_msg.payload()) {
+                Err(_) => return,
+                Ok(data) => data,
+            },
+            Some(_) => match msg::DlDataResult::decode(mq_msg.payload()) {
+                Err(_) => return,
+                Ok(data) => NetDlDataResult {
+                    data_id: data.data_id,
+                    status: data.status,
+                    message: data.message,
+                },
+            },
         };
         {
-            self.recv_dldata_result.lock().unwrap().push(data);
+            self.recv_dldata_result.lock().unwrap().push(Box::new(data));
+            self.recv_content_types
+                .lock()
+                .unwrap()
+                .push(mq_msg.content_type().map(|t| t.to_string()));
         }
-        let _ = msg.ack().await;
+        let _ = mq_msg.ack().await;
+    }
+}
+
+impl TestEncode for NetDlData {
+    fn encode(&self, format: Format) -> Result<Vec<u8>, String> {
+        match format {
+            Format::Json => serde_json::to_vec(self).map_err(|e| e.to_string()),
+            Format::Protobuf => Ok(msg::NetworkDlData {
+                data_id: self.data_id.clone(),
+                publish: msg::time_to_ms(self.publish.as_str()),
+                expires_in: self.expires_in,
+                network_addr: self.network_addr.clone(),
+                data: hex::decode(self.data.as_str()).map_err(|e| e.to_string())?,
+                extension: self.extension.as_ref().map(msg::json_to_bytes),
+            }
+            .encode_to_vec()),
+        }
+    }
+}
+
+impl TestEncode for SendNetCtrlMsg {
+    fn encode(&self, format: Format) -> Result<Vec<u8>, String> {
+        let addr = |v: &NetCtrlAddr| msg::NetworkCtrlAddr {
+            network_addr: v.network_addr.clone(),
+        };
+        let addrs = |v: &NetCtrlAddrs| msg::NetworkCtrlAddrs {
+            network_addrs: v.network_addrs.clone(),
+        };
+        let range = |v: &NetCtrlAddrRange| msg::NetworkCtrlAddrRange {
+            start_addr: v.start_addr.clone(),
+            end_addr: v.end_addr.clone(),
+        };
+        let (time, operation) = match self {
+            SendNetCtrlMsg::AddDevice { time, new, .. } => {
+                (time, msg::NetworkCtrlOp::AddDevice(addr(new)))
+            }
+            SendNetCtrlMsg::AddDeviceBulk { time, new, .. } => {
+                (time, msg::NetworkCtrlOp::AddDeviceBulk(addrs(new)))
+            }
+            SendNetCtrlMsg::AddDeviceRange { time, new, .. } => {
+                (time, msg::NetworkCtrlOp::AddDeviceRange(range(new)))
+            }
+            SendNetCtrlMsg::DelDevice { time, new, .. } => {
+                (time, msg::NetworkCtrlOp::DelDevice(addr(new)))
+            }
+            SendNetCtrlMsg::DelDeviceBulk { time, new, .. } => {
+                (time, msg::NetworkCtrlOp::DelDeviceBulk(addrs(new)))
+            }
+            SendNetCtrlMsg::DelDeviceRange { time, new, .. } => {
+                (time, msg::NetworkCtrlOp::DelDeviceRange(range(new)))
+            }
+        };
+        match format {
+            Format::Json => serde_json::to_vec(self).map_err(|e| e.to_string()),
+            Format::Protobuf => Ok(msg::NetworkCtrl {
+                time: msg::time_to_ms(time.as_str()),
+                operation: Some(operation),
+            }
+            .encode_to_vec()),
+        }
     }
 }
 
@@ -425,8 +528,86 @@ pub fn close(context: &mut SpecContext<TestState>) -> Result<(), String> {
     }
 }
 
-/// Test generating uldata.
+/// Test sending uldata in JSON.
 pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_uldata(context, Format::Json)
+}
+
+/// Test sending uldata in protobuf.
+pub fn uldata_protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_uldata(context, Format::Protobuf)
+}
+
+/// Test sending uldata with wrong content.
+pub fn uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
+    let conn_pool = state.mgr_conns.as_ref().unwrap();
+
+    let host_uri = conn_host_uri(mq_engine)?;
+    let mgr_handler = Arc::new(TestHandler::new());
+
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
+    let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
+    state.net_mgrs = Some(vec![mgr.clone()]);
+
+    runtime.block_on(async move {
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
+            return Err("manager not ready".to_string());
+        }
+
+        let data = UlData {
+            time: Timestamp::now(),
+            network_addr: "".to_string(),
+            data: vec![0],
+            extension: None,
+        };
+        expect(mgr.send_uldata(&data).is_err()).equals(true)?;
+
+        let data = UlData {
+            time: Timestamp::now(),
+            network_addr: "addr".to_string(),
+            data: vec![0; 512 * 1024],
+            extension: None,
+        };
+        // The message exceeds the maximum packet size of MQTT.
+        if mq_engine == MqEngine::EMQX {
+            match mgr.send_uldata(&data) {
+                Err(e) => match e.downcast_ref::<GmqError>() {
+                    Some(GmqError::PacketTooLarge) => (),
+                    _ => return Err(format!("send too large uldata with wrong error: {}", e)),
+                },
+                Ok(()) => return Err("send too large uldata should error".to_string()),
+            }
+        }
+
+        Ok(())
+    })?;
+
+    Ok(())
+}
+
+/// Test receiving dldata in JSON.
+pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_dldata(context, Format::Json)
+}
+
+/// Test receiving dldata in protobuf.
+pub fn dldata_protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_dldata(context, Format::Protobuf)
+}
+
+/// Test receiving dldata with wrong content.
+pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
@@ -446,6 +627,301 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         "code_network".to_string(),
     )
     .shared_prefix(state.mqtt_shared_prefix.clone());
+    let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
+    state.net_mgrs = Some(vec![mgr.clone()]);
+
+    let queue = match conn {
+        Connection::Amqp(conn, _) => {
+            let opts = QueueOptions::Amqp(
+                AmqpQueueOptions::new("broker.network.unit_code.code_network.dldata".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
+                conn,
+            );
+            let mut queue_result = Queue::new(opts)?;
+            if let Err(e) = queue_result.connect() {
+                return Err(format!("connect dldata queue error: {}", e));
+            }
+            queue_result
+        }
+        Connection::Mqtt(conn, _) => {
+            let opts = QueueOptions::Mqtt(
+                MqttQueueOptions::new("broker.network.unit_code.code_network.dldata".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
+                conn,
+            );
+            let mut queue_result = Queue::new(opts)?;
+            if let Err(e) = queue_result.connect() {
+                return Err(format!("connect dldata queue error: {}", e));
+            }
+            queue_result
+        }
+    };
+
+    runtime.block_on(async move {
+        let mut status = queue.status_watch();
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if !matches!(
+            time::timeout(timeout, status.wait_for(|s| *s == MqStatus::Connected)).await,
+            Ok(Ok(_))
+        ) {
+            return Err("send queue not connected".to_string());
+        }
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
+            return Err("manager not ready".to_string());
+        }
+
+        if let Err(e) = queue.send_msg(vec![], None).await {
+            return Err(format!("send empty error: {}", e));
+        }
+        if let Err(e) = queue.send_msg(vec![0xff, 0xff], Some(msg::PROTOBUF)).await {
+            return Err(format!("send wrong protobuf error: {}", e));
+        }
+        if let Err(e) = queue.send_msg(b"{}".to_vec(), Some("text/plain")).await {
+            return Err(format!("send unknown content type error: {}", e));
+        }
+
+        let data = NetDlData {
+            data_id: "1".to_string(),
+            publish: "2022-20-29T11:45:00.000Z".to_string(),
+            expires_in: 1000,
+            network_addr: "addr1".to_string(),
+            data: "00".to_string(),
+            extension: None,
+        };
+        let payload = match serde_json::to_vec(&data) {
+            Err(e) => return Err(format!("marshal pub error: {}", e)),
+            Ok(payload) => payload,
+        };
+        if let Err(e) = queue.send_msg(payload, None).await {
+            return Err(format!("send pub error: {}", e));
+        }
+
+        time::sleep(Duration::from_secs(1)).await;
+        let count = { mgr_handler.recv_dldata.lock().unwrap().len() };
+        expect(count).equals(0)
+    })?;
+
+    Ok(())
+}
+
+/// Test sending dldata-result in JSON.
+pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_dldata_result(context, Format::Json)
+}
+
+/// Test sending dldata-result in protobuf.
+pub fn dldata_result_protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_dldata_result(context, Format::Protobuf)
+}
+
+/// Test sending dldata-result with wrong content.
+pub fn dldata_result_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
+    let conn_pool = state.mgr_conns.as_ref().unwrap();
+
+    let host_uri = conn_host_uri(mq_engine)?;
+    let mgr_handler = Arc::new(TestHandler::new());
+
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
+    let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
+    state.net_mgrs = Some(vec![mgr.clone()]);
+
+    runtime.block_on(async move {
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
+            return Err("manager not ready".to_string());
+        }
+
+        let data = DlDataResult {
+            data_id: "".to_string(),
+            status: 0,
+            message: None,
+        };
+        expect(mgr.send_dldata_result(&data).is_err()).equals(true)?;
+
+        let data = DlDataResult {
+            data_id: "1".to_string(),
+            status: 0,
+            message: Some("a".repeat(1024 * 1024)),
+        };
+        // The message exceeds the maximum packet size of MQTT.
+        if mq_engine == MqEngine::EMQX {
+            match mgr.send_dldata_result(&data) {
+                Err(e) => match e.downcast_ref::<GmqError>() {
+                    Some(GmqError::PacketTooLarge) => (),
+                    _ => {
+                        return Err(format!(
+                            "send too large dldata-result with wrong error: {}",
+                            e
+                        ));
+                    }
+                },
+                Ok(()) => return Err("send too large dldata-result should error".to_string()),
+            }
+        }
+
+        Ok(())
+    })?;
+
+    Ok(())
+}
+
+/// Test receiving ctrl in JSON.
+pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_ctrl(context, Format::Json)
+}
+
+/// Test receiving ctrl in protobuf.
+pub fn ctrl_protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    test_ctrl(context, Format::Protobuf)
+}
+
+/// Test receiving ctrl with wrong content.
+pub fn ctrl_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
+    let conn_pool = state.mgr_conns.as_ref().unwrap();
+
+    state.app_net_conn = Some(new_connection(runtime, mq_engine)?);
+    let conn = state.app_net_conn.as_ref().unwrap();
+
+    let host_uri = conn_host_uri(mq_engine)?;
+    let mgr_handler = Arc::new(TestHandler::new());
+
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone());
+    let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
+    state.net_mgrs = Some(vec![mgr.clone()]);
+
+    let queue = match conn {
+        Connection::Amqp(conn, _) => {
+            let opts = QueueOptions::Amqp(
+                AmqpQueueOptions::new("broker.network.unit_code.code_network.ctrl".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
+                conn,
+            );
+            let mut queue_result = Queue::new(opts)?;
+            if let Err(e) = queue_result.connect() {
+                return Err(format!("connect ctrl queue error: {}", e));
+            }
+            queue_result
+        }
+        Connection::Mqtt(conn, _) => {
+            let opts = QueueOptions::Mqtt(
+                MqttQueueOptions::new("broker.network.unit_code.code_network.ctrl".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
+                conn,
+            );
+            let mut queue_result = Queue::new(opts)?;
+            if let Err(e) = queue_result.connect() {
+                return Err(format!("connect ctrl queue error: {}", e));
+            }
+            queue_result
+        }
+    };
+
+    runtime.block_on(async move {
+        let mut status = queue.status_watch();
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if !matches!(
+            time::timeout(timeout, status.wait_for(|s| *s == MqStatus::Connected)).await,
+            Ok(Ok(_))
+        ) {
+            return Err("send queue not connected".to_string());
+        }
+        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+        if mgr.wait_ready(timeout).await.is_err() {
+            return Err("manager not ready".to_string());
+        }
+
+        if let Err(e) = queue.send_msg(vec![], None).await {
+            return Err(format!("send empty error: {}", e));
+        }
+        if let Err(e) = queue.send_msg(vec![0xff, 0xff], Some(msg::PROTOBUF)).await {
+            return Err(format!("send wrong protobuf error: {}", e));
+        }
+        if let Err(e) = queue.send_msg(b"{}".to_vec(), Some("text/plain")).await {
+            return Err(format!("send unknown content type error: {}", e));
+        }
+        let payload = msg::NetworkCtrl {
+            time: 0,
+            operation: None,
+        }
+        .encode_to_vec();
+        if let Err(e) = queue.send_msg(payload, Some(msg::PROTOBUF)).await {
+            return Err(format!("send no operation error: {}", e));
+        }
+
+        let data = SendNetCtrlMsg::AddDevice {
+            time: strings::time_str(&Timestamp::now()),
+            operation: NetCtrlMsgOp::ADD_DEVICE_BULK.to_string(),
+            new: NetCtrlAddr {
+                network_addr: "addr5".to_string(),
+            },
+        };
+        let payload = match serde_json::to_vec(&data) {
+            Err(e) => return Err(format!("marshal data error: {}", e)),
+            Ok(payload) => payload,
+        };
+        if let Err(e) = queue.send_msg(payload, None).await {
+            return Err(format!("send data error: {}", e));
+        }
+
+        time::sleep(Duration::from_secs(1)).await;
+        let count = { mgr_handler.recv_ctrl.lock().unwrap().len() };
+        expect(count).equals(0)
+    })?;
+
+    Ok(())
+}
+
+/// To test sending uldata in the specified format.
+fn test_uldata(context: &mut SpecContext<TestState>, format: Format) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
+    let conn_pool = state.mgr_conns.as_ref().unwrap();
+
+    state.app_net_conn = Some(new_connection(runtime, mq_engine)?);
+    let conn = state.app_net_conn.as_ref().unwrap();
+
+    let host_uri = conn_host_uri(mq_engine)?;
+    let mgr_handler = Arc::new(TestHandler::new());
+
+    let opts = Options::new(
+        "unit_id".to_string(),
+        "unit_code".to_string(),
+        "id_network".to_string(),
+        "code_network".to_string(),
+    )
+    .shared_prefix(state.mqtt_shared_prefix.clone())
+    .format(format);
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
@@ -554,62 +1030,9 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             }
         }
 
-        Ok(())
-    })?;
-
-    Ok(())
-}
-
-/// Test sending uldata with wrong content.
-pub fn uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let mut state = context.state.borrow_mut();
-    let state = state.get_mut(STATE).unwrap();
-    let runtime = state.runtime.as_ref().unwrap();
-    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
-    let conn_pool = state.mgr_conns.as_ref().unwrap();
-
-    let host_uri = conn_host_uri(mq_engine)?;
-    let mgr_handler = Arc::new(TestHandler::new());
-
-    let opts = Options::new(
-        "unit_id".to_string(),
-        "unit_code".to_string(),
-        "id_network".to_string(),
-        "code_network".to_string(),
-    )
-    .shared_prefix(state.mqtt_shared_prefix.clone());
-    let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
-    state.net_mgrs = Some(vec![mgr.clone()]);
-
-    runtime.block_on(async move {
-        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
-        if mgr.wait_ready(timeout).await.is_err() {
-            return Err("manager not ready".to_string());
-        }
-
-        let data = UlData {
-            time: Timestamp::now(),
-            network_addr: "".to_string(),
-            data: vec![0],
-            extension: None,
-        };
-        expect(mgr.send_uldata(&data).is_err()).equals(true)?;
-
-        let data = UlData {
-            time: Timestamp::now(),
-            network_addr: "addr".to_string(),
-            data: vec![0; 512 * 1024],
-            extension: None,
-        };
-        // The message exceeds the maximum packet size of MQTT.
-        if mq_engine == MqEngine::EMQX {
-            match mgr.send_uldata(&data) {
-                Err(e) => match e.downcast_ref::<GmqError>() {
-                    Some(GmqError::PacketTooLarge) => (),
-                    _ => return Err(format!("send too large uldata with wrong error: {}", e)),
-                },
-                Ok(()) => return Err("send too large uldata should error".to_string()),
-            }
+        let content_types = { handler.recv_content_types.lock().unwrap().clone() };
+        for content_type in content_types.iter() {
+            expect(content_type.as_deref()).equals(format.content_type())?;
         }
 
         Ok(())
@@ -618,8 +1041,8 @@ pub fn uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
     Ok(())
 }
 
-/// Test receiving dldata.
-pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
+/// To test receiving dldata in the specified format.
+fn test_dldata(context: &mut SpecContext<TestState>, format: Format) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
@@ -638,7 +1061,8 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         "id_network".to_string(),
         "code_network".to_string(),
     )
-    .shared_prefix(state.mqtt_shared_prefix.clone());
+    .shared_prefix(state.mqtt_shared_prefix.clone())
+    .format(format);
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
@@ -696,11 +1120,11 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             data: "01".to_string(),
             extension: None,
         };
-        let payload = match serde_json::to_vec(&data1) {
+        let payload = match data1.encode(format) {
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
             return Err(format!("send data1 error: {}", e));
         }
         let mut ext = Map::<String, Value>::new();
@@ -713,11 +1137,11 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             data: "02".to_string(),
             extension: Some(ext),
         };
-        let payload = match serde_json::to_vec(&data2) {
+        let payload = match data2.encode(format) {
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
             return Err(format!("send data2 error: {}", e));
         }
         let data3 = NetDlData {
@@ -728,11 +1152,11 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             data: "03".to_string(),
             extension: None,
         };
-        let payload = match serde_json::to_vec(&data3) {
+        let payload = match data3.encode(format) {
             Err(e) => return Err(format!("marshal data3 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
             return Err(format!("send data3 error: {}", e));
         }
 
@@ -789,8 +1213,8 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
     Ok(())
 }
 
-/// Test receiving dldata with wrong content.
-pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
+/// To test sending dldata-result in the specified format.
+fn test_dldata_result(context: &mut SpecContext<TestState>, format: Format) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
@@ -809,104 +1233,8 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
         "id_network".to_string(),
         "code_network".to_string(),
     )
-    .shared_prefix(state.mqtt_shared_prefix.clone());
-    let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
-    state.net_mgrs = Some(vec![mgr.clone()]);
-
-    let queue = match conn {
-        Connection::Amqp(conn, _) => {
-            let opts = QueueOptions::Amqp(
-                AmqpQueueOptions::new("broker.network.unit_code.code_network.dldata".to_string())
-                    .is_recv(false)
-                    .reliable(true)
-                    .broadcast(false),
-                conn,
-            );
-            let mut queue_result = Queue::new(opts)?;
-            if let Err(e) = queue_result.connect() {
-                return Err(format!("connect dldata queue error: {}", e));
-            }
-            queue_result
-        }
-        Connection::Mqtt(conn, _) => {
-            let opts = QueueOptions::Mqtt(
-                MqttQueueOptions::new("broker.network.unit_code.code_network.dldata".to_string())
-                    .is_recv(false)
-                    .reliable(true)
-                    .broadcast(false),
-                conn,
-            );
-            let mut queue_result = Queue::new(opts)?;
-            if let Err(e) = queue_result.connect() {
-                return Err(format!("connect dldata queue error: {}", e));
-            }
-            queue_result
-        }
-    };
-
-    runtime.block_on(async move {
-        let mut status = queue.status_watch();
-        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
-        if !matches!(
-            time::timeout(timeout, status.wait_for(|s| *s == MqStatus::Connected)).await,
-            Ok(Ok(_))
-        ) {
-            return Err("send queue not connected".to_string());
-        }
-        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
-        if mgr.wait_ready(timeout).await.is_err() {
-            return Err("manager not ready".to_string());
-        }
-
-        if let Err(e) = queue.send_msg(vec![]).await {
-            return Err(format!("send empty error: {}", e));
-        }
-
-        let data = NetDlData {
-            data_id: "1".to_string(),
-            publish: "2022-20-29T11:45:00.000Z".to_string(),
-            expires_in: 1000,
-            network_addr: "addr1".to_string(),
-            data: "00".to_string(),
-            extension: None,
-        };
-        let payload = match serde_json::to_vec(&data) {
-            Err(e) => return Err(format!("marshal pub error: {}", e)),
-            Ok(payload) => payload,
-        };
-        if let Err(e) = queue.send_msg(payload).await {
-            return Err(format!("send pub error: {}", e));
-        }
-
-        time::sleep(Duration::from_secs(1)).await;
-        let count = { mgr_handler.recv_dldata.lock().unwrap().len() };
-        expect(count).equals(0)
-    })?;
-
-    Ok(())
-}
-
-/// Test generating dldata-result.
-pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let mut state = context.state.borrow_mut();
-    let state = state.get_mut(STATE).unwrap();
-    let runtime = state.runtime.as_ref().unwrap();
-    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
-    let conn_pool = state.mgr_conns.as_ref().unwrap();
-
-    state.app_net_conn = Some(new_connection(runtime, mq_engine)?);
-    let conn = state.app_net_conn.as_ref().unwrap();
-
-    let host_uri = conn_host_uri(mq_engine)?;
-    let mgr_handler = Arc::new(TestHandler::new());
-
-    let opts = Options::new(
-        "unit_id".to_string(),
-        "unit_code".to_string(),
-        "id_network".to_string(),
-        "code_network".to_string(),
-    )
-    .shared_prefix(state.mqtt_shared_prefix.clone());
+    .shared_prefix(state.mqtt_shared_prefix.clone())
+    .format(format);
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
@@ -1013,65 +1341,9 @@ pub fn dldata_result(context: &mut SpecContext<TestState>) -> Result<(), String>
             }
         }
 
-        Ok(())
-    })?;
-
-    Ok(())
-}
-
-/// Test sending dldata-result with wrong content.
-pub fn dldata_result_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let mut state = context.state.borrow_mut();
-    let state = state.get_mut(STATE).unwrap();
-    let runtime = state.runtime.as_ref().unwrap();
-    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
-    let conn_pool = state.mgr_conns.as_ref().unwrap();
-
-    let host_uri = conn_host_uri(mq_engine)?;
-    let mgr_handler = Arc::new(TestHandler::new());
-
-    let opts = Options::new(
-        "unit_id".to_string(),
-        "unit_code".to_string(),
-        "id_network".to_string(),
-        "code_network".to_string(),
-    )
-    .shared_prefix(state.mqtt_shared_prefix.clone());
-    let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
-    state.net_mgrs = Some(vec![mgr.clone()]);
-
-    runtime.block_on(async move {
-        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
-        if mgr.wait_ready(timeout).await.is_err() {
-            return Err("manager not ready".to_string());
-        }
-
-        let data = DlDataResult {
-            data_id: "".to_string(),
-            status: 0,
-            message: None,
-        };
-        expect(mgr.send_dldata_result(&data).is_err()).equals(true)?;
-
-        let data = DlDataResult {
-            data_id: "1".to_string(),
-            status: 0,
-            message: Some("a".repeat(1024 * 1024)),
-        };
-        // The message exceeds the maximum packet size of MQTT.
-        if mq_engine == MqEngine::EMQX {
-            match mgr.send_dldata_result(&data) {
-                Err(e) => match e.downcast_ref::<GmqError>() {
-                    Some(GmqError::PacketTooLarge) => (),
-                    _ => {
-                        return Err(format!(
-                            "send too large dldata-result with wrong error: {}",
-                            e
-                        ));
-                    }
-                },
-                Ok(()) => return Err("send too large dldata-result should error".to_string()),
-            }
+        let content_types = { handler.recv_content_types.lock().unwrap().clone() };
+        for content_type in content_types.iter() {
+            expect(content_type.as_deref()).equals(format.content_type())?;
         }
 
         Ok(())
@@ -1080,8 +1352,8 @@ pub fn dldata_result_wrong(context: &mut SpecContext<TestState>) -> Result<(), S
     Ok(())
 }
 
-/// Test receiving ctrl.
-pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
+/// To test receiving ctrl in the specified format.
+fn test_ctrl(context: &mut SpecContext<TestState>, format: Format) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
@@ -1100,7 +1372,8 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
         "id_network".to_string(),
         "code_network".to_string(),
     )
-    .shared_prefix(state.mqtt_shared_prefix.clone());
+    .shared_prefix(state.mqtt_shared_prefix.clone())
+    .format(format);
     let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
     state.net_mgrs = Some(vec![mgr.clone()]);
 
@@ -1157,11 +1430,11 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 network_addr: "addr1".to_string(),
             },
         };
-        let payload = match serde_json::to_vec(&data1) {
+        let payload = match data1.encode(format) {
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
             return Err(format!("send data1 error: {}", e));
         }
         let data2 = SendNetCtrlMsg::AddDeviceBulk {
@@ -1171,11 +1444,11 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 network_addrs: vec!["addr2".to_string()],
             },
         };
-        let payload = match serde_json::to_vec(&data2) {
+        let payload = match data2.encode(format) {
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
             return Err(format!("send data2 error: {}", e));
         }
         let data3 = SendNetCtrlMsg::AddDeviceRange {
@@ -1186,11 +1459,11 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 end_addr: "0002".to_string(),
             },
         };
-        let payload = match serde_json::to_vec(&data3) {
+        let payload = match data3.encode(format) {
             Err(e) => return Err(format!("marshal data3 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
             return Err(format!("send data3 error: {}", e));
         }
         let data4 = SendNetCtrlMsg::DelDevice {
@@ -1200,11 +1473,11 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 network_addr: "addr4".to_string(),
             },
         };
-        let payload = match serde_json::to_vec(&data4) {
+        let payload = match data4.encode(format) {
             Err(e) => return Err(format!("marshal data4 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
             return Err(format!("send data4 error: {}", e));
         }
         let data5 = SendNetCtrlMsg::DelDeviceBulk {
@@ -1214,11 +1487,11 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 network_addrs: vec!["addr5".to_string()],
             },
         };
-        let payload = match serde_json::to_vec(&data5) {
+        let payload = match data5.encode(format) {
             Err(e) => return Err(format!("marshal data5 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
             return Err(format!("send data5 error: {}", e));
         }
         let data6 = SendNetCtrlMsg::DelDeviceRange {
@@ -1229,11 +1502,11 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 end_addr: "0004".to_string(),
             },
         };
-        let payload = match serde_json::to_vec(&data6) {
+        let payload = match data6.encode(format) {
             Err(e) => return Err(format!("marshal data6 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
             return Err(format!("send data6 error: {}", e));
         }
 
@@ -1309,102 +1582,6 @@ pub fn ctrl(context: &mut SpecContext<TestState>) -> Result<(), String> {
         .to_equal(true)?;
 
         Ok(())
-    })?;
-
-    Ok(())
-}
-
-/// Test receiving ctrl with wrong content.
-pub fn ctrl_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let mut state = context.state.borrow_mut();
-    let state = state.get_mut(STATE).unwrap();
-    let runtime = state.runtime.as_ref().unwrap();
-    let mq_engine = state.mq_engine.as_ref().unwrap().as_str();
-    let conn_pool = state.mgr_conns.as_ref().unwrap();
-
-    state.app_net_conn = Some(new_connection(runtime, mq_engine)?);
-    let conn = state.app_net_conn.as_ref().unwrap();
-
-    let host_uri = conn_host_uri(mq_engine)?;
-    let mgr_handler = Arc::new(TestHandler::new());
-
-    let opts = Options::new(
-        "unit_id".to_string(),
-        "unit_code".to_string(),
-        "id_network".to_string(),
-        "code_network".to_string(),
-    )
-    .shared_prefix(state.mqtt_shared_prefix.clone());
-    let mgr = NetworkMgr::new(conn_pool.clone(), &host_uri, opts, mgr_handler.clone())?;
-    state.net_mgrs = Some(vec![mgr.clone()]);
-
-    let queue = match conn {
-        Connection::Amqp(conn, _) => {
-            let opts = QueueOptions::Amqp(
-                AmqpQueueOptions::new("broker.network.unit_code.code_network.ctrl".to_string())
-                    .is_recv(false)
-                    .reliable(true)
-                    .broadcast(false),
-                conn,
-            );
-            let mut queue_result = Queue::new(opts)?;
-            if let Err(e) = queue_result.connect() {
-                return Err(format!("connect ctrl queue error: {}", e));
-            }
-            queue_result
-        }
-        Connection::Mqtt(conn, _) => {
-            let opts = QueueOptions::Mqtt(
-                MqttQueueOptions::new("broker.network.unit_code.code_network.ctrl".to_string())
-                    .is_recv(false)
-                    .reliable(true)
-                    .broadcast(false),
-                conn,
-            );
-            let mut queue_result = Queue::new(opts)?;
-            if let Err(e) = queue_result.connect() {
-                return Err(format!("connect ctrl queue error: {}", e));
-            }
-            queue_result
-        }
-    };
-
-    runtime.block_on(async move {
-        let mut status = queue.status_watch();
-        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
-        if !matches!(
-            time::timeout(timeout, status.wait_for(|s| *s == MqStatus::Connected)).await,
-            Ok(Ok(_))
-        ) {
-            return Err("send queue not connected".to_string());
-        }
-        let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
-        if mgr.wait_ready(timeout).await.is_err() {
-            return Err("manager not ready".to_string());
-        }
-
-        if let Err(e) = queue.send_msg(vec![]).await {
-            return Err(format!("send empty error: {}", e));
-        }
-
-        let data = SendNetCtrlMsg::AddDevice {
-            time: strings::time_str(&Timestamp::now()),
-            operation: NetCtrlMsgOp::ADD_DEVICE_BULK.to_string(),
-            new: NetCtrlAddr {
-                network_addr: "addr5".to_string(),
-            },
-        };
-        let payload = match serde_json::to_vec(&data) {
-            Err(e) => return Err(format!("marshal data error: {}", e)),
-            Ok(payload) => payload,
-        };
-        if let Err(e) = queue.send_msg(payload).await {
-            return Err(format!("send data error: {}", e));
-        }
-
-        time::sleep(Duration::from_secs(1)).await;
-        let count = { mgr_handler.recv_ctrl.lock().unwrap().len() };
-        expect(count).equals(0)
     })?;
 
     Ok(())

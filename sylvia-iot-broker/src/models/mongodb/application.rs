@@ -9,7 +9,7 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
-use sylvia_iot_corelib::strings;
+use sylvia_iot_corelib::{msg::Format, strings};
 
 use super::super::application::{
     Application, ApplicationModel, Cursor, ListOptions, ListQueryCond, QueryCond, SortKey,
@@ -47,6 +47,9 @@ struct Schema {
     modified_at: DateTime,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    /// Documents created before 0.5.0 have no format.
+    #[serde(default = "default_format")]
+    format: String,
     name: String,
     info: Document,
 }
@@ -138,6 +141,7 @@ impl ApplicationModel for Model {
                 created_at: from_bson_time(&item.created_at),
                 modified_at: from_bson_time(&item.modified_at),
                 host_uri: item.host_uri,
+                format: Format::from_name(item.format.as_str()).unwrap_or(Format::Json),
                 name: item.name,
                 info: bson::deserialize_from_document(item.info)?,
             }));
@@ -154,6 +158,7 @@ impl ApplicationModel for Model {
             created_at: to_bson_time(&application.created_at),
             modified_at: to_bson_time(&application.modified_at),
             host_uri: application.host_uri.clone(),
+            format: application.format.as_str().to_string(),
             name: application.name.clone(),
             info: bson::serialize_to_document(&application.info)?,
         };
@@ -209,6 +214,7 @@ impl Cursor for DbCursor {
                 created_at: from_bson_time(&item.created_at),
                 modified_at: from_bson_time(&item.modified_at),
                 host_uri: item.host_uri,
+                format: Format::from_name(item.format.as_str()).unwrap_or(Format::Json),
                 name: item.name,
                 info: bson::deserialize_from_document(item.info)?,
             }));
@@ -219,6 +225,10 @@ impl Cursor for DbCursor {
     fn offset(&self) -> u64 {
         self.offset
     }
+}
+
+fn default_format() -> String {
+    Format::Json.as_str().to_string()
 }
 
 /// Transforms query conditions to the MongoDB document.
@@ -317,6 +327,10 @@ fn get_update_doc(updates: &Updates) -> Option<Document> {
     }
     if let Some(value) = updates.host_uri {
         document.insert("hostUri", value);
+        count += 1;
+    }
+    if let Some(value) = updates.format.as_ref() {
+        document.insert("format", value.as_str());
         count += 1;
     }
     if let Some(value) = updates.name {

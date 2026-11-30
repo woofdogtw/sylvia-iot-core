@@ -315,7 +315,7 @@ async fn run(config: &Config, queue: Queue, start_us: i64) -> Result<()> {
             data: format!("{:016x}", i & 0xffff_ffff_ffff_ffff),
             extension: Map::new(),
         })?;
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, None).await {
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let diff = (Timestamp::now().as_microsecond() - start_us) as u64;

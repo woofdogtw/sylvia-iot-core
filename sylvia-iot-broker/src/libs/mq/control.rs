@@ -8,10 +8,13 @@ use url::Url;
 
 use general_mq::{
     AmqpQueueOptions, MqttQueueOptions, Queue, QueueOptions,
-    queue::{EventHandler, GmqQueue, MessageHandler},
+    queue::{EventHandler, GmqQueue, Message, MessageHandler},
 };
 
-use super::{Connection, get_connection};
+use super::{
+    Connection, get_connection,
+    msg::{BrokerCtrl, BrokerCtrlOp, Format, Message as _},
+};
 
 const QUEUE_PREFIX: &'static str = "broker.ctrl";
 
@@ -78,4 +81,28 @@ pub fn new(
         return Err(e.to_string());
     }
     Ok(queue)
+}
+
+/// To encode the control message in Protobuf.
+pub fn encode(op: BrokerCtrlOp) -> Vec<u8> {
+    BrokerCtrl {
+        operation: Some(op),
+    }
+    .encode_to_vec()
+}
+
+/// To decode the Protobuf control message. Returns `Ok(None)` for JSON messages (no content type)
+/// to be parsed by the caller.
+pub fn decode(msg: &dyn Message) -> Result<Option<BrokerCtrlOp>, String> {
+    match Format::from_content_type(msg.content_type()) {
+        None => Err(format!("unknown content type {:?}", msg.content_type())),
+        Some(Format::Json) => Ok(None),
+        Some(Format::Protobuf) => match BrokerCtrl::decode(msg.payload()) {
+            Err(e) => Err(e.to_string()),
+            Ok(ctrl) => match ctrl.operation {
+                None => Err("no operation".to_string()),
+                Some(op) => Ok(Some(op)),
+            },
+        },
+    }
 }

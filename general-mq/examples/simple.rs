@@ -208,7 +208,7 @@ async fn test_amqp() {
         while count > 0 {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let str = format!("count {}", count);
-            match send_queue.send_msg(str.as_bytes().to_vec()).await {
+            match send_queue.send_msg(str.as_bytes().to_vec(), None).await {
                 Err(e) => println!("send {} error: {}", str, e),
                 Ok(()) => println!("send {} ok", str),
             }
@@ -316,7 +316,7 @@ async fn test_mqtt() {
         while count > 0 {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let str = format!("count {}", count);
-            match send_queue.send_msg(str.as_bytes().to_vec()).await {
+            match send_queue.send_msg(str.as_bytes().to_vec(), None).await {
                 Err(e) => println!("send {} error: {}", str, e),
                 Ok(()) => println!("send {} ok", str),
             }
