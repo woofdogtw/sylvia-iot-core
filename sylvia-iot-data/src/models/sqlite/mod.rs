@@ -12,7 +12,6 @@ pub mod network_uldata;
 /// SQL statement builder that binds values as parameters.
 struct Sql {
     builder: QueryBuilder<Sqlite>,
-    has_set: bool,
     has_where: bool,
     has_order: bool,
 }
@@ -22,7 +21,6 @@ impl Sql {
     fn new(init: String) -> Self {
         Sql {
             builder: QueryBuilder::new(init),
-            has_set: false,
             has_where: false,
             has_order: false,
         }
@@ -43,24 +41,9 @@ impl Sql {
         Sql::new(format!("INSERT INTO {} ({}) ", table, fields.join(",")))
     }
 
-    /// To create an `UPDATE` statement.
-    fn update(table: &str) -> Self {
-        Sql::new(format!("UPDATE {}", table))
-    }
-
     /// To create a `DELETE` statement.
     fn delete(table: &str) -> Self {
         Sql::new(format!("DELETE FROM {}", table))
-    }
-
-    /// To push `SET` or `,` with the field. The caller binds the value.
-    fn set(&mut self, field: &str) -> &mut QueryBuilder<Sqlite> {
-        self.builder.push(match self.has_set {
-            false => " SET ",
-            true => ",",
-        });
-        self.has_set = true;
-        self.builder.push(field).push("=")
     }
 
     /// To push `WHERE` or `AND`. The caller pushes the condition.

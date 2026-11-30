@@ -1,7 +1,7 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use jiff::{SignedDuration, Timestamp};
+use jiff::SignedDuration;
 use laboratory::expect;
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -78,15 +78,19 @@ pub fn add(runtime: &Runtime, model: &dyn NetworkDlDataModel, db: &dyn Db) -> Re
     expect(get_data).to_equal(data)
 }
 
-/// Test `add()` with duplicate key.
-pub fn add_dup(runtime: &Runtime, model: &dyn NetworkDlDataModel) -> Result<(), String> {
+/// Test `add()` with duplicate key keeps `resp` and `status` and updates other fields.
+pub fn add_dup(
+    runtime: &Runtime,
+    model: &dyn NetworkDlDataModel,
+    db: &dyn Db,
+) -> Result<(), String> {
     let now = timestamp::now_ms();
     let data = NetworkDlData {
         data_id: strings::random_id(&now, 8),
         proc: now,
         publish: now + SignedDuration::from_millis(2),
         resp: None,
-        status: 1,
+        status: -2,
         unit_id: "unit_id".to_string(),
         device_id: "device_id".to_string(),
         network_code: "network_code".to_string(),
@@ -98,10 +102,29 @@ pub fn add_dup(runtime: &Runtime, model: &dyn NetworkDlDataModel) -> Result<(), 
     if let Err(e) = runtime.block_on(async { model.add(&data).await }) {
         return Err(format!("model.add() error: {}", e));
     }
-    if let Ok(_) = runtime.block_on(async { model.add(&data).await }) {
-        return Err("model.add() duplicate data_id should error".to_string());
+    // Add the same data ID with other values.
+    let data = NetworkDlData {
+        proc: now + SignedDuration::from_millis(1),
+        resp: Some(now),
+        status: 1,
+        profile: "profile2".to_string(),
+        data: "data2".to_string(),
+        ..data
+    };
+    if let Err(e) = runtime.block_on(async { model.add(&data).await }) {
+        return Err(format!("model.add() duplicate error: {}", e));
     }
-    Ok(())
+    match runtime.block_on(async { db.get(data.data_id.as_str()).await }) {
+        Err(e) => Err(format!("model.get() error: {}", e)),
+        Ok(None) => Err("should get one".to_string()),
+        Ok(Some(get_data)) => {
+            expect(get_data.proc).to_equal(data.proc)?;
+            expect(get_data.profile.as_str()).to_equal("profile2")?;
+            expect(get_data.data.as_str()).to_equal("data2")?;
+            expect(get_data.resp).to_equal(None)?;
+            expect(get_data.status).to_equal(-2)
+        }
+    }
 }
 
 /// Test `del()` by specifying unit ID.
@@ -582,19 +605,57 @@ pub fn update_with_negative(
     Ok(())
 }
 
-/// Test `update()` with a non-exist condition.
-pub fn update_not_exist(runtime: &Runtime, model: &dyn NetworkDlDataModel) -> Result<(), String> {
+/// Test `update()` before `add()`, which adds the item with the result first.
+pub fn update_before_add(
+    runtime: &Runtime,
+    model: &dyn NetworkDlDataModel,
+    db: &dyn Db,
+) -> Result<(), String> {
+    let now = timestamp::now_ms();
     let cond = UpdateQueryCond {
         data_id: "data_id_not_exist",
     };
     let updates = Updates {
-        resp: Timestamp::now(),
+        resp: now + SignedDuration::from_millis(5),
         status: 0,
     };
     if let Err(e) = runtime.block_on(async { model.update(&cond, &updates).await }) {
         return Err(format!("model.update() error: {}", e));
     }
-    Ok(())
+    // The processing result does not change the final result.
+    let processing = Updates {
+        resp: now + SignedDuration::from_millis(6),
+        status: -1,
+    };
+    if let Err(e) = runtime.block_on(async { model.update(&cond, &processing).await }) {
+        return Err(format!("model.update() processing error: {}", e));
+    }
+    let data = NetworkDlData {
+        data_id: cond.data_id.to_string(),
+        proc: now,
+        publish: now + SignedDuration::from_millis(2),
+        resp: None,
+        status: -2,
+        unit_id: "unit_id".to_string(),
+        device_id: "device_id".to_string(),
+        network_code: "network_code".to_string(),
+        network_addr: "network_addr".to_string(),
+        profile: "profile".to_string(),
+        data: "data".to_string(),
+        extension: None,
+    };
+    if let Err(e) = runtime.block_on(async { model.add(&data).await }) {
+        return Err(format!("model.add() error: {}", e));
+    }
+    match runtime.block_on(async { db.get(cond.data_id).await }) {
+        Err(e) => Err(format!("model.get() error: {}", e)),
+        Ok(None) => Err("should get one".to_string()),
+        Ok(Some(get_data)) => expect(get_data).to_equal(NetworkDlData {
+            resp: Some(updates.resp),
+            status: 0,
+            ..data
+        }),
+    }
 }
 
 /// Test `count()`.

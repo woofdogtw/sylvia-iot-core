@@ -7,9 +7,9 @@ use std::{
 };
 
 use axum::{
-    body::{self, Body},
+    body::{self, Body, HttpBody},
     extract::{ConnectInfo, Request},
-    http::Method,
+    http::{Method, header},
     response::{IntoResponse, Response},
 };
 use futures::future::BoxFuture;
@@ -73,7 +73,16 @@ struct GetTokenInfoDataInner {
     _scopes: Vec<String>,
 }
 
+/// The error response body.
+#[derive(Deserialize)]
+struct ErrBody {
+    code: String,
+    message: Option<String>,
+}
+
 const DATA_ID_RAND_LEN: usize = 12;
+/// The maximum size of error response bodies to read the code and the message.
+const ERR_BODY_LIMIT: usize = 64 * 1024;
 
 impl LogService {
     pub fn new(client: reqwest::Client, auth_uri: String, queue: Option<Queue>) -> Self {
@@ -170,14 +179,6 @@ where
 
             // Do the request.
             let res = svc.call(req).await?;
-            let (err_code, err_message): (Option<String>, Option<String>) =
-                match res.status().is_success() {
-                    false => {
-                        // TODO: extract (code, message) pair of response body.
-                        (None, None)
-                    }
-                    true => (None, None),
-                };
 
             // Send log.
             let auth_token = match auth_token.as_ref() {
@@ -187,6 +188,10 @@ where
             let token_info = match get_token(client, auth_token.as_str(), auth_uri.as_str()).await {
                 Err(_) => return Ok(res),
                 Ok(token_info) => token_info,
+            };
+            let (res, err_code, err_message) = match res.status().is_success() {
+                false => read_err_body(res).await,
+                true => (res, None, None),
             };
             let res_time = Timestamp::now();
             let msg = msg::DataMsg {
@@ -237,4 +242,32 @@ async fn get_token(
         Err(e) => Err(format!("read auth body error: {}", e)),
         Ok(info) => Ok(info),
     }
+}
+
+/// To read the code and the message of the error response body, and rebuild the response with the
+/// same body. Bodies with unknown or larger than [`ERR_BODY_LIMIT`] sizes are not read.
+async fn read_err_body(res: Response) -> (Response, Option<String>, Option<String>) {
+    let size = res.body().size_hint().exact().or_else(|| {
+        res.headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok())
+    });
+    if !size.is_some_and(|size| size <= ERR_BODY_LIMIT as u64) {
+        return (res, None, None);
+    }
+    let (parts, body) = res.into_parts();
+    let bytes = match body::to_bytes(body, ERR_BODY_LIMIT).await {
+        Err(_) => return (Response::from_parts(parts, Body::empty()), None, None),
+        Ok(bytes) => bytes,
+    };
+    let (code, message) = match serde_json::from_slice::<ErrBody>(&bytes) {
+        Err(_) => (None, None),
+        Ok(body) => (Some(body.code), body.message),
+    };
+    (
+        Response::from_parts(parts, Body::from(bytes)),
+        code,
+        message,
+    )
 }

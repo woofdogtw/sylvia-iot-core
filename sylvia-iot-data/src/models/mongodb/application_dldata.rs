@@ -13,7 +13,7 @@ use super::super::application_dldata::{
     ApplicationDlData, ApplicationDlDataModel, Cursor, EXPIRES, ListOptions, ListQueryCond,
     QueryCond, SortKey, UpdateQueryCond, Updates,
 };
-use super::{from_bson_time, to_bson_time};
+use super::{from_bson_time, is_dup_key, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -126,29 +126,37 @@ impl ApplicationDlDataModel for Model {
     }
 
     async fn add(&self, data: &ApplicationDlData) -> Result<(), Box<dyn StdError>> {
-        let item = Schema {
-            data_id: data.data_id.clone(),
-            proc: to_bson_time(&data.proc),
-            resp: match data.resp {
-                None => None,
-                Some(resp) => Some(to_bson_time(&resp)),
-            },
-            status: data.status,
-            unit_id: data.unit_id.clone(),
-            device_id: data.device_id.clone(),
-            network_code: data.network_code.clone(),
-            network_addr: data.network_addr.clone(),
-            profile: data.profile.clone(),
-            data: data.data.clone(),
-            extension: match data.extension.as_ref() {
-                None => None,
-                Some(extension) => Some(bson::serialize_to_document(extension)?),
-            },
+        // Keep `resp` and `status` if the result is processed before the data.
+        let mut set = doc! {
+            "proc": to_bson_time(&data.proc),
+            "unitId": data.unit_id.as_str(),
+            "deviceId": data.device_id.as_deref(),
+            "networkCode": data.network_code.as_deref(),
+            "networkAddr": data.network_addr.as_deref(),
+            "profile": data.profile.as_str(),
+            "data": data.data.as_str(),
         };
-        self.conn
-            .collection::<Schema>(COL_NAME)
-            .insert_one(item)
-            .await?;
+        if let Some(extension) = data.extension.as_ref() {
+            set.insert("extension", bson::serialize_to_document(extension)?);
+        }
+        let mut set_on_insert = doc! {"status": data.status};
+        if let Some(resp) = data.resp.as_ref() {
+            set_on_insert.insert("resp", to_bson_time(resp));
+        }
+        let filter = doc! {"dataId": data.data_id.as_str()};
+        let update = doc! {"$set": set, "$setOnInsert": set_on_insert};
+        let collection = self.conn.collection::<Schema>(COL_NAME);
+        // Concurrent upserts with the same key may fail with the duplicate key error once.
+        if let Err(e) = collection
+            .update_one(filter.clone(), update.clone())
+            .upsert(true)
+            .await
+        {
+            if !is_dup_key(&e) {
+                return Err(Box::new(e));
+            }
+            collection.update_one(filter, update).upsert(true).await?;
+        }
         Ok(())
     }
 
@@ -167,13 +175,39 @@ impl ApplicationDlDataModel for Model {
         updates: &Updates,
     ) -> Result<(), Box<dyn StdError>> {
         let filter = get_update_query_filter(cond, updates.status);
-        if let Some(updates) = get_update_doc(updates) {
-            self.conn
-                .collection::<Schema>(COL_NAME)
-                .update_one(filter, updates)
+        let update = get_update_doc(updates);
+        let resp = to_bson_time(&updates.resp);
+        let collection = self.conn.collection::<Schema>(COL_NAME);
+        // Retry once for the item added after `update_one()`.
+        for _ in 0..2 {
+            let result = collection
+                .update_one(filter.clone(), update.clone())
                 .await?;
+            if result.matched_count > 0 {
+                return Ok(());
+            }
+            // Add the item with the result only if the result is processed before the data.
+            let item = Schema {
+                data_id: cond.data_id.to_string(),
+                proc: resp,
+                resp: Some(resp),
+                status: updates.status,
+                unit_id: "".to_string(),
+                device_id: None,
+                network_code: None,
+                network_addr: None,
+                profile: "".to_string(),
+                data: "".to_string(),
+                extension: None,
+            };
+            match collection.insert_one(item).await {
+                Ok(_) => return Ok(()),
+                // The item exists but the status is not changed, or it was added concurrently.
+                Err(e) if is_dup_key(&e) => continue,
+                Err(e) => return Err(Box::new(e)),
+            }
         }
-        return Ok(());
+        Ok(())
     }
 }
 
@@ -333,10 +367,10 @@ fn get_update_query_filter(cond: &UpdateQueryCond, status: i32) -> Document {
 }
 
 /// Transforms the model object to the MongoDB document.
-fn get_update_doc(updates: &Updates) -> Option<Document> {
+fn get_update_doc(updates: &Updates) -> Document {
     let document = doc! {
         "resp": to_bson_time(&updates.resp),
         "status": updates.status,
     };
-    Some(doc! {"$set": document})
+    doc! {"$set": document}
 }

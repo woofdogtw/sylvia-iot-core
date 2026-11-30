@@ -235,8 +235,6 @@ impl MessageHandler for DataHandler {
                     .map_err(|e| e.to_string())),
             },
             msg::DataKind::ApplicationDlDataResult(data) => {
-                // FIXME: wait 1 second to wait for the associated dldata has been written in DB.
-                time::sleep(Duration::from_secs(1)).await;
                 let cond = ApplicationDlDataCond {
                     data_id: data.data_id.as_str(),
                 };
@@ -270,8 +268,6 @@ impl MessageHandler for DataHandler {
                     .map_err(|e| e.to_string())),
             },
             msg::DataKind::NetworkDlDataResult(data) => {
-                // FIXME: wait 1 second to wait for the associated dldata has been written in DB.
-                time::sleep(Duration::from_secs(1)).await;
                 let cond = NetworkDlDataCond {
                     data_id: data.data_id.as_str(),
                 };

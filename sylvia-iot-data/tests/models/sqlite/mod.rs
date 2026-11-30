@@ -45,7 +45,10 @@ pub fn suite() -> Suite<TestState> {
                     "update() with negative",
                     application_dldata::update_with_negative,
                 );
-                context.it("update() not exist", application_dldata::update_not_exist);
+                context.it(
+                    "update() before add()",
+                    application_dldata::update_before_add,
+                );
                 context.it("count()", application_dldata::count);
                 context.it("list()", application_dldata::list);
                 context.it("list() sort", application_dldata::list_sort);
@@ -106,7 +109,7 @@ pub fn suite() -> Suite<TestState> {
                     "update() with negative",
                     network_dldata::update_with_negative,
                 );
-                context.it("update() not exist", network_dldata::update_not_exist);
+                context.it("update() before add()", network_dldata::update_before_add);
                 context.it("count()", network_dldata::count);
                 context.it("list()", network_dldata::list);
                 context.it("list() sort", network_dldata::list_sort);

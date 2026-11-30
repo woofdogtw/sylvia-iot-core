@@ -88,6 +88,19 @@ const TABLE_INIT_SQL: &'static str = "\
     data TEXT NOT NULL,\
     extension TEXT NOT NULL,\
     PRIMARY KEY (data_id))";
+/// The fields to update when the result was added before the data.
+const UPSERT_DATA_SQL: &'static str = " \
+    ON CONFLICT(data_id) DO \
+    UPDATE SET \
+        proc=excluded.proc,\
+        pub=excluded.pub,\
+        unit_id=excluded.unit_id,\
+        device_id=excluded.device_id,\
+        network_code=excluded.network_code,\
+        network_addr=excluded.network_addr,\
+        profile=excluded.profile,\
+        data=excluded.data,\
+        extension=excluded.extension";
 
 impl Model {
     /// To create the model instance with a database connection.
@@ -228,6 +241,7 @@ impl NetworkDlDataModel for Model {
             .push_bind(data.data.as_str())
             .push_bind(extension)
             .push_unseparated(")");
+        sql.builder.push(UPSERT_DATA_SQL);
         let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
@@ -244,10 +258,31 @@ impl NetworkDlDataModel for Model {
         cond: &UpdateQueryCond,
         updates: &Updates,
     ) -> Result<(), Box<dyn StdError>> {
-        let mut sql = Sql::update(TABLE_NAME);
-        if !build_update_where(&mut sql, cond, updates) {
-            return Ok(());
-        }
+        // Add the item with the result only if the result is processed before the data.
+        let resp = updates.resp.as_millisecond();
+        let mut sql = Sql::insert(TABLE_NAME, FIELDS);
+        sql.builder
+            .push("VALUES (")
+            .separated(",")
+            .push_bind(cond.data_id)
+            .push_bind(resp)
+            .push_bind(resp)
+            .push_bind(resp)
+            .push_bind(updates.status)
+            .push_bind("")
+            .push_bind("")
+            .push_bind("")
+            .push_bind("")
+            .push_bind("")
+            .push_bind("")
+            .push_bind("")
+            .push_unseparated(")");
+        sql.builder
+            .push(" ON CONFLICT(data_id) DO UPDATE SET resp=excluded.resp,status=excluded.status")
+            .push(match updates.status >= 0 {
+                true => " WHERE status!=0",
+                false => " WHERE status<excluded.status",
+            });
         let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
@@ -355,17 +390,4 @@ fn build_sort(sql: &mut Sql, opts: &ListOptions) {
             sql.order_by(key, cond.asc);
         }
     }
-}
-
-/// Transforms query conditions and the model object to the SQL builder.
-fn build_update_where(sql: &mut Sql, cond: &UpdateQueryCond, updates: &Updates) -> bool {
-    sql.set("resp").push_bind(updates.resp.as_millisecond());
-    sql.set("status").push_bind(updates.status);
-    sql.and_where().push("data_id=").push_bind(cond.data_id);
-    if updates.status >= 0 {
-        sql.and_where().push("status!=0");
-    } else {
-        sql.and_where().push("status<").push_bind(updates.status);
-    }
-    true
 }

@@ -7,8 +7,9 @@ use std::{
 use async_trait::async_trait;
 use axum::{
     Router,
+    body::{Body, Bytes},
     http::{HeaderValue, StatusCode, header},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing,
 };
 use axum_test::TestServer;
@@ -21,6 +22,7 @@ use general_mq::{
     connection::GmqConnection,
     queue::{GmqQueue, Message, MessageHandler},
 };
+use sylvia_iot_corelib::err::ErrResp;
 use sylvia_iot_coremgr::{
     libs::mq::{
         Connection,
@@ -43,6 +45,7 @@ struct TestHandler {
 }
 
 pub const STATE: &'static str = "routes/middleware";
+const ERR_STREAM_BODY: &'static str = "{\"code\":\"err_stream\",\"message\":\"stream\"}";
 
 pub fn suite(mqtt_engine: Option<&'static str>, data_host: &'static str) -> Suite<TestState> {
     let suite_name = format!("routes.middleware - {}", data_host);
@@ -52,6 +55,7 @@ pub fn suite(mqtt_engine: Option<&'static str>, data_host: &'static str) -> Suit
         context.it("PATCH with password", test_patch_password);
         context.it("DELETE for more coverage", test_delete_cover);
         context.it("POST with a large body", test_post_large_body);
+        context.it("error responses", test_err_responses);
 
         context
             .before_all(move |state| {
@@ -430,12 +434,125 @@ fn test_post_large_body(context: &mut SpecContext<TestState>) -> Result<(), Stri
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)
 }
 
+/// The middleware logs the code and the message of error responses without changing the bodies.
+fn test_err_responses(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let auth_uri = state.auth_uri.as_ref().unwrap();
+    let data_sender = state.routes_state.as_ref().unwrap().data_sender.clone();
+    let client = state.client.as_ref().unwrap();
+
+    let app = Router::new()
+        .route("/json", routing::post(err_json_handler))
+        .route("/no-message", routing::post(err_no_message_handler))
+        .route("/text", routing::post(err_text_handler))
+        .route("/large", routing::post(err_large_handler))
+        .route("/stream", routing::post(err_stream_handler))
+        .route("/stream-no-len", routing::post(err_stream_no_len_handler))
+        .layer(LogService::new(
+            client.clone(),
+            auth_uri.clone(),
+            data_sender,
+        ));
+    let server = TestServer::new(app);
+
+    let data_recv_queue = state.data_queue.as_mut().unwrap();
+    let handler = TestHandler::new();
+    data_recv_queue.set_msg_handler(Arc::new(handler.clone()));
+
+    let large_body = "0".repeat(64 * 1024 + 1);
+    let cases = vec![
+        ("/json", None, Some("err_param"), Some("message")),
+        (
+            "/no-message",
+            Some("{\"code\":\"err_param\"}"),
+            Some("err_param"),
+            None,
+        ),
+        ("/text", Some("text"), None, None),
+        ("/large", Some(large_body.as_str()), None, None),
+        (
+            "/stream",
+            Some(ERR_STREAM_BODY),
+            Some("err_stream"),
+            Some("stream"),
+        ),
+        ("/stream-no-len", Some(ERR_STREAM_BODY), None, None),
+    ];
+    for (path, body, code, message) in cases {
+        let req = server.post(path).add_header(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
+        );
+        let resp = runtime.block_on(async { req.await });
+        expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+        if let Some(body) = body {
+            expect(resp.text().as_str()).to_equal(body)?;
+        }
+
+        let data = runtime.block_on(async {
+            for _ in 0..WAIT_COUNT {
+                if let Some(d) = { handler.recv_data.lock().unwrap().pop() } {
+                    return Some(d);
+                }
+                time::sleep(Duration::from_millis(WAIT_TICK)).await;
+            }
+            None
+        });
+        match data {
+            None => return Err(format!("{} not logged", path)),
+            Some(DataKind::Operation(data)) => {
+                expect(data.path.ends_with(path)).to_equal(true)?;
+                expect(data.err_code.as_deref()).to_equal(code)?;
+                expect(data.err_message.as_deref()).to_equal(message)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn dummy_handler() -> impl IntoResponse {
     StatusCode::NO_CONTENT
 }
 
 async fn dummy_err_handler() -> impl IntoResponse {
     StatusCode::BAD_REQUEST
+}
+
+async fn err_json_handler() -> impl IntoResponse {
+    ErrResp::ErrParam(Some("message".to_string())).into_response()
+}
+
+async fn err_no_message_handler() -> impl IntoResponse {
+    (StatusCode::BAD_REQUEST, "{\"code\":\"err_param\"}")
+}
+
+async fn err_text_handler() -> impl IntoResponse {
+    (StatusCode::BAD_REQUEST, "text")
+}
+
+async fn err_large_handler() -> impl IntoResponse {
+    (StatusCode::BAD_REQUEST, "0".repeat(64 * 1024 + 1))
+}
+
+async fn err_stream_handler() -> Response {
+    let body = ERR_STREAM_BODY;
+    let stream = futures::stream::once(async move { Ok::<_, std::io::Error>(Bytes::from(body)) });
+    Response::builder()
+        .status(StatusCode::BAD_REQUEST)
+        .header(header::CONTENT_LENGTH, body.len())
+        .body(Body::from_stream(stream))
+        .unwrap()
+}
+
+async fn err_stream_no_len_handler() -> Response {
+    let body = ERR_STREAM_BODY;
+    let stream = futures::stream::once(async move { Ok::<_, std::io::Error>(Bytes::from(body)) });
+    Response::builder()
+        .status(StatusCode::BAD_REQUEST)
+        .body(Body::from_stream(stream))
+        .unwrap()
 }
 
 fn create_data_recv_queue(state: &mut TestState, data_host: &'static str) -> Result<(), String> {

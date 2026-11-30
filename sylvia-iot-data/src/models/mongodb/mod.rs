@@ -1,7 +1,10 @@
 //! MongoDB model implementation.
 
 use jiff::Timestamp;
-use mongodb::bson::DateTime;
+use mongodb::{
+    bson::DateTime,
+    error::{Error, ErrorKind, WriteFailure},
+};
 
 use sylvia_iot_corelib::timestamp;
 
@@ -21,4 +24,9 @@ pub(crate) fn to_bson_time(time: &Timestamp) -> DateTime {
 /// To convert the BSON date time to the time.
 pub(crate) fn from_bson_time(time: &DateTime) -> Timestamp {
     timestamp::from_millis(time.timestamp_millis())
+}
+
+/// To check if the error is the duplicate key error.
+pub(crate) fn is_dup_key(e: &Error) -> bool {
+    matches!(e.kind.as_ref(), ErrorKind::Write(WriteFailure::WriteError(err)) if err.code == 11000)
 }

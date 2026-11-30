@@ -125,13 +125,15 @@ pub trait ApplicationDlDataModel: Sync {
         cursor: Option<Box<dyn Cursor>>,
     ) -> Result<(Vec<ApplicationDlData>, Option<Box<dyn Cursor>>), Box<dyn StdError>>;
 
-    /// To add an item.
+    /// To add an item. If the item has been added by `update()`, other fields are updated and
+    /// `resp` and `status` are kept.
     async fn add(&self, data: &ApplicationDlData) -> Result<(), Box<dyn StdError>>;
 
     /// To delete one or more items.
     async fn del(&self, cond: &QueryCond) -> Result<(), Box<dyn StdError>>;
 
-    /// To update one or more items.
+    /// To update the result of the item. If the item does not exist, add the item with the
+    /// result only, and `add()` fills other fields later.
     async fn update(
         &self,
         cond: &UpdateQueryCond,

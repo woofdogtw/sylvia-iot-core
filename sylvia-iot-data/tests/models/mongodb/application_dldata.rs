@@ -81,8 +81,9 @@ pub fn add_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = state.get(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let model = state.mongodb.as_ref().unwrap().application_dldata();
+    let conn = state.mongodb.as_ref().unwrap().get_connection();
 
-    common_test::add_dup(runtime, model)
+    common_test::add_dup(runtime, model, &Db { conn })
 }
 
 /// Test `del()` by specifying unit ID.
@@ -173,13 +174,14 @@ pub fn update_with_negative(context: &mut SpecContext<TestState>) -> Result<(), 
 }
 
 /// Test `update()` with a non-exist condition.
-pub fn update_not_exist(context: &mut SpecContext<TestState>) -> Result<(), String> {
+pub fn update_before_add(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
     let state = state.get(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let model = state.mongodb.as_ref().unwrap().application_dldata();
+    let conn = state.mongodb.as_ref().unwrap().get_connection();
 
-    common_test::update_not_exist(runtime, model)
+    common_test::update_before_add(runtime, model, &Db { conn })
 }
 
 /// Test `count()`.

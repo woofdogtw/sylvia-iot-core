@@ -1111,7 +1111,7 @@ pub fn network_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
     })
 }
 
-/// Test all kinds of data in protobuf.
+/// Test all kinds of data in protobuf, and results before the data.
 pub fn protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
@@ -1131,6 +1131,17 @@ pub fn protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
         ext.insert("key".to_string(), Value::String("value".to_string()));
         let ext = Some(msg::json_to_bytes(&ext));
         let kinds = vec![
+            // Results before the data.
+            DataKind::ApplicationDlDataResult(msg::DataDlDataResult {
+                data_id: "app_dl".to_string(),
+                resp: now + 3,
+                status: 0,
+            }),
+            DataKind::NetworkDlDataResult(msg::DataDlDataResult {
+                data_id: "net_dl".to_string(),
+                resp: now + 3,
+                status: 1,
+            }),
             DataKind::ApplicationUlData(msg::DataApplicationUlData {
                 data_id: "app_ul".to_string(),
                 proc: now,
@@ -1183,16 +1194,6 @@ pub fn protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 data: vec![0x04],
                 extension: ext.clone(),
             }),
-            DataKind::ApplicationDlDataResult(msg::DataDlDataResult {
-                data_id: "app_dl".to_string(),
-                resp: now + 3,
-                status: 0,
-            }),
-            DataKind::NetworkDlDataResult(msg::DataDlDataResult {
-                data_id: "net_dl".to_string(),
-                resp: now + 3,
-                status: 1,
-            }),
         ];
         for (i, kind) in kinds.into_iter().enumerate() {
             let payload = DataMsg { kind: Some(kind) }.encode_to_vec();
@@ -1232,10 +1233,13 @@ pub fn protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 .await
                 .map_err(|e| e.to_string())?
                 .0;
+            // Wait for both the results and the data.
             if app_dl.len() == 1
                 && net_dl.len() == 1
                 && app_dl[0].resp.is_some()
                 && net_dl[0].resp.is_some()
+                && app_dl[0].unit_id.len() > 0
+                && net_dl[0].unit_id.len() > 0
             {
                 expect(app_dl[0].status).to_equal(0)?;
                 expect(app_dl[0].data.as_str()).to_equal("02")?;
@@ -1299,6 +1303,7 @@ pub fn protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
             .map_err(|e| e.to_string())?
             .0;
         expect(app_dl.len()).to_equal(1)?;
+        expect(app_dl[0].data.as_str()).to_equal("02")?;
         expect(app_dl[0].resp.map(|t| t.as_millisecond())).to_equal(Some(now + 3))
     })
 }

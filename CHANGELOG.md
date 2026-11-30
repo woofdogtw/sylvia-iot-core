@@ -25,6 +25,7 @@
 - **sylvia-iot-coremgr-cli**: Add `unit invite add/list/delete`, `unit join` and `unit member delete/delete-all`.
 - **sylvia-iot-coremgr**: Add `apiScheme` and `apiPort` of RabbitMQ and EMQX management APIs.
 - **sylvia-iot-coremgr**: Add `format` of applications and networks, including the `format` column of CSV lists.
+- **sylvia-iot-coremgr**: Operation data records `errCode` and `errMessage` of error responses.
 - **sylvia-iot-coremgr-cli**: Add `--format` to `application add` and `network add`.
 - **sylvia-iot-sdk**: Re-export `client_config` and `timestamp` of **sylvia-iot-corelib** in `util`.
 - **sylvia-iot-sdk**: Add `status_watch()` and `wait_ready()` to `mq::ApplicationMgr` and `mq::NetworkMgr`.
@@ -69,6 +70,7 @@
 - **sylvia-iot-broker**: Fix operation names and parameters of device, device route and network route control messages in the message document.
 - **sylvia-iot-coremgr**: The CSV list of networks has the missing `unitCode` header.
 - **sylvia-iot-data**: Drop messages with NUL characters. Database errors of these messages caused NACK and redelivery endlessly.
+- **sylvia-iot-data**: Downlink data results processed before the downlink data were lost. Results are written without waiting for 1 second.
 - **sylvia-iot-sdk**: Fix doc tests.
 
 ## 0.4.8 - 2026-11-22
