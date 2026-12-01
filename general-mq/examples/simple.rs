@@ -4,7 +4,7 @@ use async_trait::async_trait;
 
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueue, AmqpQueueOptions, MqttConnection,
-    MqttConnectionOptions, MqttQueue, MqttQueueOptions,
+    MqttConnectionOptions, MqttQueue, MqttQueueOptions, MsgProps,
     connection::{EventHandler as ConnHandler, GmqConnection, Status as ConnStatus},
     queue::{
         EventHandler as QueueHandler, GmqQueue, Message, MessageHandler, Status as QueueStatus,
@@ -208,7 +208,10 @@ async fn test_amqp() {
         while count > 0 {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let str = format!("count {}", count);
-            match send_queue.send_msg(str.as_bytes().to_vec(), None).await {
+            match send_queue
+                .send_msg(str.as_bytes().to_vec(), MsgProps::new())
+                .await
+            {
                 Err(e) => println!("send {} error: {}", str, e),
                 Ok(()) => println!("send {} ok", str),
             }
@@ -316,7 +319,10 @@ async fn test_mqtt() {
         while count > 0 {
             tokio::time::sleep(Duration::from_secs(2)).await;
             let str = format!("count {}", count);
-            match send_queue.send_msg(str.as_bytes().to_vec(), None).await {
+            match send_queue
+                .send_msg(str.as_bytes().to_vec(), MsgProps::new())
+                .await
+            {
                 Err(e) => println!("send {} error: {}", str, e),
                 Ok(()) => println!("send {} ok", str),
             }

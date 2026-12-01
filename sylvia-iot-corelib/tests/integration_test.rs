@@ -3,7 +3,8 @@ use laboratory::{LabResult, describe};
 mod libs;
 
 use libs::{
-    client_config, err, http, logger, msg, role, server_config, strings, timestamp, version,
+    client_config, err, http, logger, msg, role, server_config, strings, telemetry, timestamp,
+    version,
 };
 
 pub struct TestState;
@@ -42,8 +43,21 @@ pub fn integration_test() -> LabResult {
             context.it("read_args", logger::read_args);
             context.it("logger_layer", logger::logger_layer);
             context.it("logger_layer with remote", logger::logger_layer_remote);
+            context.it("formats", logger::formats);
+            context.it("trace IDs", logger::trace_ids);
+            context.it("telemetry before init", telemetry::before_init);
             context.it("init", logger::init);
-            context.it("JsonEncoder and Log4jEncoder", logger::encoders);
+        });
+
+        context.describe("telemetry", |context| {
+            context.it("apply_default", telemetry::apply_default);
+            context.it("reg_args", telemetry::reg_args);
+            context.it("read_args", telemetry::read_args);
+            context.it("settings", telemetry::settings);
+            context.it("propagation", telemetry::propagation);
+            context.it("sampling", telemetry::sampling);
+            context.it("new_service", telemetry::service);
+            context.it("shutdown", telemetry::shutdown);
         });
 
         context.describe("msg", |context| {

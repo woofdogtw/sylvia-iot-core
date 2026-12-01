@@ -8,6 +8,7 @@ use crate::TestState;
 mod auth;
 mod client;
 mod libs;
+mod telemetry;
 mod user;
 
 use auth::api as authapi;
@@ -247,6 +248,14 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
                 .after_all(clientapi::after_all_fn)
                 .before_each(clientapi::before_each_fn)
                 .after_each(clientapi::after_each_fn);
+        });
+
+        context.describe("telemetry", |context| {
+            context.it("GET/PATCH /telemetry", telemetry::telemetry);
+
+            context
+                .before_each(userapi::before_each_fn)
+                .after_each(userapi::after_each_fn);
         });
 
         context

@@ -7,8 +7,8 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use log::error;
 use serde_json;
+use tracing::error;
 
 use sylvia_iot_corelib::{
     constants::ContentType,

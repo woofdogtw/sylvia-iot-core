@@ -2,12 +2,12 @@ use std::{cmp::Ordering, net::Ipv4Addr};
 
 use axum::{extract::State, http::StatusCode, response::IntoResponse};
 use ipnet::Ipv4Net;
-use log::error;
 use sylvia_iot_sdk::util::{
     err::ErrResp,
     http::{Json, Path, Query},
 };
 use tokio::task;
+use tracing::error;
 
 use super::{super::super::State as AppState, request, response};
 use crate::libs::network::{self, ConnType, LanConf4, Pppoe, Type4, WanConf, WlanConf, WwanConf};

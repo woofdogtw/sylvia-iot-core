@@ -14,6 +14,7 @@ use crate::{
 };
 
 pub mod oauth2;
+pub mod telemetry;
 mod v1;
 
 /// The resources used by this service.

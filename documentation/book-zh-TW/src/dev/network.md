@@ -15,6 +15,7 @@
     - Broker 依照網路的 `format`（預設為 `json`）傳送訊息，可以透過 HTTP API 修改。
     - Broker 依照每筆訊息的 content type（AMQP `content-type` 屬性或 MQTT 5 `Content Type` 屬性）判斷格式，沒有 content type 的訊息視為 JSON。
     - Protocol Buffers 的訊息定義在 [**sylvia-iot-broker.proto**](https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/proto/sylvia-iot-broker.proto)。
+    - 訊息可能帶有 W3C `traceparent` header（AMQP headers 或 MQTT 5 user properties），用來延續 OpenTelemetry 的追蹤，服務端可以忽略。
 - 無論資料通道或控制通道，都是使用單播模式（unicast）。特性如下：
     - AMQP 屬性：
         - durable: true

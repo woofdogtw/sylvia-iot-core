@@ -3,8 +3,8 @@
 use std::{sync::Arc, time::Duration};
 
 use jiff::{SignedDuration, Timestamp};
-use log::{error, info};
 use tokio::time;
+use tracing::{error, info};
 
 use crate::models::{
     Model, access_token, authorization_code,

@@ -7,7 +7,10 @@ use serde_json::{self, json};
 use tokio::time;
 use url::Url;
 
-use general_mq::queue::{EventHandler, GmqQueue, Message, MessageHandler, Status};
+use general_mq::{
+    MsgProps,
+    queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
+};
 use sylvia_iot_broker::libs::{
     config::DEF_MQ_CHANNEL_URL,
     mq::{
@@ -109,12 +112,20 @@ pub fn test_wrong_data(context: &mut SpecContext<TestState>) -> Result<(), Strin
 
     runtime.block_on(async {
         let payload = "{\"}";
-        let _ = app_ctrl_sender.send_msg(payload.into(), None).await;
-        let _ = net_ctrl_sender.send_msg(payload.into(), None).await;
+        let _ = app_ctrl_sender
+            .send_msg(payload.into(), MsgProps::new())
+            .await;
+        let _ = net_ctrl_sender
+            .send_msg(payload.into(), MsgProps::new())
+            .await;
 
         let payload = "{\"operation\":\"add-manager\",\"new\":\"id\"}";
-        let _ = app_ctrl_sender.send_msg(payload.into(), None).await;
-        let _ = net_ctrl_sender.send_msg(payload.into(), None).await;
+        let _ = app_ctrl_sender
+            .send_msg(payload.into(), MsgProps::new())
+            .await;
+        let _ = net_ctrl_sender
+            .send_msg(payload.into(), MsgProps::new())
+            .await;
 
         let mut msg = AddManagerMsg {
             operation: "del-manager",
@@ -130,54 +141,79 @@ pub fn test_wrong_data(context: &mut SpecContext<TestState>) -> Result<(), Strin
             },
         };
         let payload = serde_json::to_vec(&msg).unwrap();
-        let _ = app_ctrl_sender.send_msg(payload.clone(), None).await;
-        let _ = net_ctrl_sender.send_msg(payload, None).await;
+        let _ = app_ctrl_sender
+            .send_msg(payload.clone(), MsgProps::new())
+            .await;
+        let _ = net_ctrl_sender.send_msg(payload, MsgProps::new()).await;
 
         msg.operation = "add-manager";
         let payload = serde_json::to_vec(&msg).unwrap();
-        let _ = app_ctrl_sender.send_msg(payload.clone(), None).await;
-        let _ = net_ctrl_sender.send_msg(payload, None).await;
+        let _ = app_ctrl_sender
+            .send_msg(payload.clone(), MsgProps::new())
+            .await;
+        let _ = net_ctrl_sender.send_msg(payload, MsgProps::new()).await;
 
         msg.new.host_uri = "amqp://localhost".to_string();
         let payload = serde_json::to_vec(&msg).unwrap();
-        let _ = app_ctrl_sender.send_msg(payload.clone(), None).await;
-        let _ = net_ctrl_sender.send_msg(payload, None).await;
+        let _ = app_ctrl_sender
+            .send_msg(payload.clone(), MsgProps::new())
+            .await;
+        let _ = net_ctrl_sender.send_msg(payload, MsgProps::new()).await;
 
         // Protobuf messages.
-        let protobuf = Some(msg::PROTOBUF);
-        let _ = app_ctrl_sender.send_msg(vec![0xff, 0xff], protobuf).await;
-        let _ = net_ctrl_sender.send_msg(vec![0xff, 0xff], protobuf).await;
+        let protobuf = MsgProps::new().content_type(Some(msg::PROTOBUF));
+        let _ = app_ctrl_sender
+            .send_msg(vec![0xff, 0xff], protobuf.clone())
+            .await;
+        let _ = net_ctrl_sender
+            .send_msg(vec![0xff, 0xff], protobuf.clone())
+            .await;
 
-        let _ = app_ctrl_sender.send_msg(vec![], protobuf).await;
-        let _ = net_ctrl_sender.send_msg(vec![], protobuf).await;
+        let _ = app_ctrl_sender.send_msg(vec![], protobuf.clone()).await;
+        let _ = net_ctrl_sender.send_msg(vec![], protobuf.clone()).await;
 
         let payload = control::encode(BrokerCtrlOp::DelUnit(CtrlDelUnit {
             unit_id: "unit_id".to_string(),
             unit_code: "unit_code".to_string(),
         }));
-        let _ = app_ctrl_sender.send_msg(payload.clone(), protobuf).await;
-        let _ = net_ctrl_sender.send_msg(payload.clone(), protobuf).await;
         let _ = app_ctrl_sender
-            .send_msg(payload.clone(), Some("text/plain"))
+            .send_msg(payload.clone(), protobuf.clone())
             .await;
-        let _ = net_ctrl_sender.send_msg(payload, Some("text/plain")).await;
+        let _ = net_ctrl_sender
+            .send_msg(payload.clone(), protobuf.clone())
+            .await;
+        let _ = app_ctrl_sender
+            .send_msg(
+                payload.clone(),
+                MsgProps::new().content_type(Some("text/plain")),
+            )
+            .await;
+        let _ = net_ctrl_sender
+            .send_msg(payload, MsgProps::new().content_type(Some("text/plain")))
+            .await;
 
         let mut add_mgr = MsgCtrlAddManager {
             host_uri: "://".to_string(),
             mgr_options: None,
         };
         let payload = control::encode(BrokerCtrlOp::AddManager(add_mgr.clone()));
-        let _ = app_ctrl_sender.send_msg(payload.clone(), protobuf).await;
-        let _ = net_ctrl_sender.send_msg(payload, protobuf).await;
+        let _ = app_ctrl_sender
+            .send_msg(payload.clone(), protobuf.clone())
+            .await;
+        let _ = net_ctrl_sender.send_msg(payload, protobuf.clone()).await;
 
         add_mgr.host_uri = "amqp://localhost".to_string();
         let payload = control::encode(BrokerCtrlOp::AddManager(add_mgr));
-        let _ = app_ctrl_sender.send_msg(payload.clone(), protobuf).await;
-        let _ = net_ctrl_sender.send_msg(payload, protobuf).await;
+        let _ = app_ctrl_sender
+            .send_msg(payload.clone(), protobuf.clone())
+            .await;
+        let _ = net_ctrl_sender.send_msg(payload, protobuf.clone()).await;
 
         let payload = control::encode(BrokerCtrlOp::DelManager("key".to_string()));
-        let _ = app_ctrl_sender.send_msg(payload.clone(), protobuf).await;
-        let _ = net_ctrl_sender.send_msg(payload, protobuf).await;
+        let _ = app_ctrl_sender
+            .send_msg(payload.clone(), protobuf.clone())
+            .await;
+        let _ = net_ctrl_sender.send_msg(payload, protobuf.clone()).await;
 
         time::sleep(Duration::from_secs(2)).await;
     });
@@ -289,7 +325,7 @@ pub fn test_json_data(context: &mut SpecContext<TestState>) -> Result<(), String
     runtime.block_on(async {
         for (i, msg) in msgs {
             let payload = serde_json::to_vec(&msg).unwrap();
-            if let Err(e) = senders[i].send_msg(payload, None).await {
+            if let Err(e) = senders[i].send_msg(payload, MsgProps::new()).await {
                 return Err(format!("send {} error: {}", msg, e));
             }
         }

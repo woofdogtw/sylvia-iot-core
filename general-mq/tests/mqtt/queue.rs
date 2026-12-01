@@ -10,8 +10,8 @@ use laboratory::{SpecContext, expect};
 use tokio::{task, time};
 
 use general_mq::{
-    Error as GmqError, MqttConnection, MqttConnectionOptions, MqttQueue, MqttQueueOptions, Queue,
-    QueueOptions,
+    Error as GmqError, MqttConnection, MqttConnectionOptions, MqttQueue, MqttQueueOptions,
+    MsgProps, Queue, QueueOptions,
     connection::{GmqConnection, Status as ConnStatus},
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
     randomstring,
@@ -60,6 +60,7 @@ struct TestRecvMsgHandler {
     pub nack_messages: Arc<Mutex<Vec<Vec<u8>>>>,
     pub nack_errors: Arc<Mutex<Vec<String>>>,
     pub recv_content_types: Arc<Mutex<Vec<Option<String>>>>,
+    pub recv_headers: Arc<Mutex<Vec<Vec<(String, String)>>>>,
 }
 
 /// Queues check the connection status every `reconnect_millis` (default 1 second), so wait longer
@@ -141,6 +142,13 @@ impl MessageHandler for TestRecvMsgHandler {
             } else {
                 let content_type = msg.content_type().map(|v| v.to_string());
                 self.recv_content_types.lock().unwrap().push(content_type);
+                let mut headers: Vec<(String, String)> = msg
+                    .headers()
+                    .into_iter()
+                    .map(|(name, value)| (name.to_string(), value.to_string()))
+                    .collect();
+                headers.sort();
+                self.recv_headers.lock().unwrap().push(headers);
                 let data = msg.payload().to_vec();
                 self.recv_messages.lock().unwrap().push(data);
             }
@@ -499,7 +507,7 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
 
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![], None).await })
+        .block_on(async { queue.send_msg(vec![], MsgProps::new()).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to recv queue should error".to_string()),
@@ -517,7 +525,7 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
     };
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![], None).await })
+        .block_on(async { queue.send_msg(vec![], MsgProps::new()).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to not-connected queue should error".to_string()),
@@ -841,7 +849,7 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
 
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![], None).await })
+        .block_on(async { queue.send_msg(vec![], MsgProps::new()).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to recv queue should error".to_string()),
@@ -862,18 +870,23 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
     };
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![], None).await })
+        .block_on(async { queue.send_msg(vec![], MsgProps::new()).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to not-connected queue should error".to_string()),
     }
-    expect(queue.check_msg_size(0, None).is_ok()).to_equal(true)?;
-    expect(queue.check_msg_size(3 * 1024 * 1024, None).is_err()).to_equal(true)?;
+    expect(queue.check_msg_size(0, &MsgProps::new()).is_ok()).to_equal(true)?;
+    expect(
+        queue
+            .check_msg_size(3 * 1024 * 1024, &MsgProps::new())
+            .is_err(),
+    )
+    .to_equal(true)?;
 
     // The default maximum packet size is 1 MiB.
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![0; 1024 * 1024], None).await })
+        .block_on(async { queue.send_msg(vec![0; 1024 * 1024], MsgProps::new()).await })
     {
         Err(e) => match e.downcast_ref::<GmqError>() {
             Some(GmqError::PacketTooLarge) => (),
@@ -970,7 +983,9 @@ pub fn data_unicast_1to1(context: &mut SpecContext<TestState>) -> Result<(), Str
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec(), None).await;
+            let _ = queue_clone
+                .send_msg(data.as_bytes().to_vec(), MsgProps::new())
+                .await;
         });
     }
 
@@ -1005,7 +1020,7 @@ pub fn data_unicast_1to1(context: &mut SpecContext<TestState>) -> Result<(), Str
     })
 }
 
-/// Send data with and without the content type.
+/// Send data with and without the content type and headers.
 pub fn data_content_type(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
@@ -1030,39 +1045,58 @@ pub fn data_content_type(context: &mut SpecContext<TestState>) -> Result<(), Str
     };
 
     state.runtime.block_on(async move {
-        let dataset = [("1", Some("application/x-protobuf")), ("2", None)];
-        for (data, content_type) in dataset {
-            if let Err(e) = send_queue
-                .send_msg(data.as_bytes().to_vec(), content_type)
-                .await
-            {
+        let dataset = [
+            (
+                "1",
+                MsgProps::new()
+                    .content_type(Some("application/x-protobuf"))
+                    .header("k2", "v2")
+                    .header("k1", "v1"),
+            ),
+            ("2", MsgProps::new()),
+            (
+                "3",
+                MsgProps::new().headers(vec![("k".to_string(), "v".to_string())]),
+            ),
+        ];
+        for (data, props) in dataset {
+            if let Err(e) = send_queue.send_msg(data.as_bytes().to_vec(), props).await {
                 return Err(format!("send {} error: {}", data, e));
             }
         }
         let mut retry = 150;
         while retry > 0 {
             time::sleep(Duration::from_millis(10)).await;
-            if handler.recv_messages.lock().unwrap().len() == 2 {
+            if handler.recv_messages.lock().unwrap().len() == 3 {
                 break;
             }
             retry = retry - 1;
         }
         if retry == 0 {
             return Err(format!(
-                "received {}/2 messages",
+                "received {}/3 messages",
                 handler.recv_messages.lock().unwrap().len()
             ));
         }
         let messages = handler.recv_messages.lock().unwrap().clone();
         let content_types = handler.recv_content_types.lock().unwrap().clone();
-        let mut received: Vec<(Vec<u8>, Option<String>)> = messages
+        let headers = handler.recv_headers.lock().unwrap().clone();
+        let mut received: Vec<(Vec<u8>, Option<String>, Vec<(String, String)>)> = messages
             .into_iter()
             .zip(content_types.into_iter())
+            .zip(headers.into_iter())
+            .map(|((data, content_type), headers)| (data, content_type, headers))
             .collect();
         received.sort();
+        let header = |name: &str, value: &str| (name.to_string(), value.to_string());
         expect(received).to_equal(vec![
-            (b"1".to_vec(), Some("application/x-protobuf".to_string())),
-            (b"2".to_vec(), None),
+            (
+                b"1".to_vec(),
+                Some("application/x-protobuf".to_string()),
+                vec![header("k1", "v1"), header("k2", "v2")],
+            ),
+            (b"2".to_vec(), None, vec![]),
+            (b"3".to_vec(), None, vec![header("k", "v")]),
         ])
     })
 }
@@ -1104,7 +1138,9 @@ pub fn data_unicast_1to3(context: &mut SpecContext<TestState>) -> Result<(), Str
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec(), None).await;
+            let _ = queue_clone
+                .send_msg(data.as_bytes().to_vec(), MsgProps::new())
+                .await;
         });
     }
 
@@ -1191,7 +1227,9 @@ pub fn data_broadcast_1to1(context: &mut SpecContext<TestState>) -> Result<(), S
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec(), None).await;
+            let _ = queue_clone
+                .send_msg(data.as_bytes().to_vec(), MsgProps::new())
+                .await;
         });
     }
 
@@ -1262,7 +1300,9 @@ pub fn data_broadcast_1to3(context: &mut SpecContext<TestState>) -> Result<(), S
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec(), None).await;
+            let _ = queue_clone
+                .send_msg(data.as_bytes().to_vec(), MsgProps::new())
+                .await;
         });
     }
 
@@ -1346,7 +1386,7 @@ pub fn data_reliable(context: &mut SpecContext<TestState>) -> Result<(), String>
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec(), None).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), MsgProps::new()).await {
             return Err(format!("send 1 error: {}", e));
         }
         let mut retry = 150;
@@ -1383,7 +1423,7 @@ pub fn data_reliable(context: &mut SpecContext<TestState>) -> Result<(), String>
             None => return Err(format!("should have send queue - 2")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"2".to_vec(), None).await {
+        if let Err(e) = queue.send_msg(b"2".to_vec(), MsgProps::new()).await {
             return Err(format!("send 2 error: {}", e));
         }
         let queue = match resources.queues.get_mut(1) {
@@ -1444,7 +1484,7 @@ pub fn data_best_effort(context: &mut SpecContext<TestState>) -> Result<(), Stri
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec(), None).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), MsgProps::new()).await {
             return Err(format!("send 1 error: {}", e));
         }
         let mut retry = 150;
@@ -1481,7 +1521,7 @@ pub fn data_best_effort(context: &mut SpecContext<TestState>) -> Result<(), Stri
             None => return Err(format!("should have send queue - 2")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"2".to_vec(), None).await {
+        if let Err(e) = queue.send_msg(b"2".to_vec(), MsgProps::new()).await {
             return Err(format!("send 2 error: {}", e));
         }
         let queue = match resources.queues.get_mut(1) {
@@ -1542,7 +1582,7 @@ pub fn data_nack(context: &mut SpecContext<TestState>) -> Result<(), String> {
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec(), None).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), MsgProps::new()).await {
             return Err(format!("send 1 error: {}", e));
         }
         for _ in 0..150 {
@@ -1644,7 +1684,10 @@ pub fn data_receive_maximum(context: &mut SpecContext<TestState>) -> Result<(), 
         wait_connected(&recv_queue, RETRY_10MS).await?;
 
         for payload in ["1", "2"] {
-            if let Err(e) = send_queue.send_msg(payload.as_bytes().to_vec(), None).await {
+            if let Err(e) = send_queue
+                .send_msg(payload.as_bytes().to_vec(), MsgProps::new())
+                .await
+            {
                 return Err(format!("send {} error: {}", payload, e));
             }
         }
@@ -1744,6 +1787,7 @@ pub fn data_packet_size(context: &mut SpecContext<TestState>) -> Result<(), Stri
         nack_messages: Arc::new(Mutex::new(vec![])),
         nack_errors: Arc::new(Mutex::new(vec![])),
         recv_content_types: Arc::new(Mutex::new(vec![])),
+        recv_headers: Arc::new(Mutex::new(vec![])),
     };
     recv_queue.set_msg_handler(Arc::new(handler.clone()));
 
@@ -1774,19 +1818,31 @@ pub fn data_packet_size(context: &mut SpecContext<TestState>) -> Result<(), Stri
         wait_connected(&recv_queue, RETRY_10MS).await?;
 
         // The content type property: identifier (1 byte) + string length (2 bytes) + string.
-        let ct = Some("abc");
+        let ct = MsgProps::new().content_type(Some("abc"));
         let ct_len = 1 + 2 + 3;
+        // The user property: identifier (1 byte) + key length (2 bytes) + key + value length (2
+        // bytes) + value.
+        let header = MsgProps::new().header("k", "vv");
+        let header_len = 1 + 2 + 1 + 2 + 2;
+        let none = MsgProps::new();
         let dataset = [
-            (&queues[0], qos0_payload_len + 1, false, None),
-            (&queues[1], qos1_payload_len + 1, false, None),
-            (&queues[1], qos0_payload_len, false, None),
-            (&queues[0], qos0_payload_len - ct_len + 1, false, ct),
-            (&queues[0], qos0_payload_len, true, None),
-            (&queues[1], qos1_payload_len, true, None),
-            (&queues[0], qos0_payload_len - ct_len, true, ct),
+            (&queues[0], qos0_payload_len + 1, false, &none),
+            (&queues[1], qos1_payload_len + 1, false, &none),
+            (&queues[1], qos0_payload_len, false, &none),
+            (&queues[0], qos0_payload_len - ct_len + 1, false, &ct),
+            (
+                &queues[0],
+                qos0_payload_len - header_len + 1,
+                false,
+                &header,
+            ),
+            (&queues[0], qos0_payload_len, true, &none),
+            (&queues[1], qos1_payload_len, true, &none),
+            (&queues[0], qos0_payload_len - ct_len, true, &ct),
+            (&queues[0], qos0_payload_len - header_len, true, &header),
         ];
-        for (queue, len, ok, content_type) in dataset {
-            match queue.check_msg_size(len, content_type) {
+        for (queue, len, ok, props) in dataset {
+            match queue.check_msg_size(len, props) {
                 Err(GmqError::PacketTooLarge) => {
                     if ok {
                         return Err(format!("check {} bytes should be ok", len));
@@ -1799,7 +1855,7 @@ pub fn data_packet_size(context: &mut SpecContext<TestState>) -> Result<(), Stri
                     }
                 }
             }
-            match queue.send_msg(vec![b'a'; len], content_type).await {
+            match queue.send_msg(vec![b'a'; len], props.clone()).await {
                 Err(e) => {
                     if ok {
                         return Err(format!("send {} bytes error: {}", len, e));
@@ -1826,22 +1882,25 @@ pub fn data_packet_size(context: &mut SpecContext<TestState>) -> Result<(), Stri
             {
                 len = handler.recv_messages.lock().unwrap().len();
             }
-            if len == 3 {
+            if len == 4 {
                 break;
             }
             retry = retry - 1;
         }
         if retry == 0 {
-            return Err(format!("received {}/3 messages", len));
+            return Err(format!("received {}/4 messages", len));
         }
         let messages = handler.recv_messages.lock().unwrap();
         let mut lens: Vec<usize> = messages.iter().map(|m| m.len()).collect();
         lens.sort();
-        expect(lens).to_equal(vec![
+        let mut expect_lens = vec![
             qos0_payload_len - ct_len,
+            qos0_payload_len - header_len,
             qos1_payload_len,
             qos0_payload_len,
-        ])
+        ];
+        expect_lens.sort();
+        expect(lens).to_equal(expect_lens)
     })
 }
 
@@ -1981,6 +2040,7 @@ fn create_msg_rsc(
             nack_messages: Arc::new(Mutex::new(vec![])),
             nack_errors: Arc::new(Mutex::new(vec![])),
             recv_content_types: Arc::new(Mutex::new(vec![])),
+            recv_headers: Arc::new(Mutex::new(vec![])),
         };
         queue.set_msg_handler(Arc::new(handler.clone()));
         ret_handlers.push(handler);

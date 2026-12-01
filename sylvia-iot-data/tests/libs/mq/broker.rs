@@ -8,7 +8,7 @@ use tokio::time;
 
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueueOptions, MqttConnection, MqttConnectionOptions,
-    MqttQueueOptions, Queue, QueueOptions,
+    MqttQueueOptions, MsgProps, Queue, QueueOptions,
     connection::GmqConnection,
     queue::{GmqQueue, Status},
 };
@@ -464,7 +464,7 @@ pub fn application_uldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 error: {}", e));
         }
 
@@ -489,7 +489,7 @@ pub fn application_uldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 error: {}", e));
         }
 
@@ -529,7 +529,7 @@ pub fn application_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async {
-        if let Err(e) = send_queue.send_msg(vec![], None).await {
+        if let Err(e) = send_queue.send_msg(vec![], MsgProps::new()).await {
             return Err(format!("send kind error: {}", e));
         }
 
@@ -556,7 +556,7 @@ pub fn application_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("marshal wrong proc error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong proc error: {}", e));
         }
 
@@ -570,7 +570,7 @@ pub fn application_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("marshal wrong publish error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong publish error: {}", e));
         }
 
@@ -584,7 +584,7 @@ pub fn application_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("marshal wrong time error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong time error: {}", e));
         }
 
@@ -623,7 +623,7 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 error: {}", e));
         }
         let data = SendDataMsg::AppDlDataResult {
@@ -638,7 +638,7 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data1 result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 result error: {}", e));
         }
 
@@ -661,7 +661,7 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 error: {}", e));
         }
         let data = SendDataMsg::AppDlDataResult {
@@ -676,7 +676,7 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data2 result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 result error: {}", e));
         }
 
@@ -716,7 +716,7 @@ pub fn application_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async {
-        if let Err(e) = send_queue.send_msg(vec![], None).await {
+        if let Err(e) = send_queue.send_msg(vec![], MsgProps::new()).await {
             return Err(format!("send kind error: {}", e));
         }
 
@@ -739,7 +739,7 @@ pub fn application_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("marshal wrong proc error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong proc error: {}", e));
         }
 
@@ -755,7 +755,7 @@ pub fn application_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("marshal wrong resp result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong resp result error: {}", e));
         }
 
@@ -795,7 +795,7 @@ pub fn network_uldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 error: {}", e));
         }
 
@@ -819,7 +819,7 @@ pub fn network_uldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 error: {}", e));
         }
 
@@ -859,7 +859,7 @@ pub fn network_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async {
-        if let Err(e) = send_queue.send_msg(vec![], None).await {
+        if let Err(e) = send_queue.send_msg(vec![], MsgProps::new()).await {
             return Err(format!("send kind error: {}", e));
         }
 
@@ -885,7 +885,7 @@ pub fn network_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("marshal wrong proc error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong proc error: {}", e));
         }
 
@@ -899,7 +899,7 @@ pub fn network_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("marshal wrong time error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong time error: {}", e));
         }
 
@@ -913,7 +913,7 @@ pub fn network_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("marshal NUL error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send NUL error: {}", e));
         }
 
@@ -953,7 +953,7 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 error: {}", e));
         }
         let data = SendDataMsg::NetDlDataResult {
@@ -968,7 +968,7 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data1 result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 result error: {}", e));
         }
 
@@ -992,7 +992,7 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 error: {}", e));
         }
         let data = SendDataMsg::NetDlDataResult {
@@ -1007,7 +1007,7 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data2 result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 result error: {}", e));
         }
 
@@ -1047,7 +1047,7 @@ pub fn network_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async {
-        if let Err(e) = send_queue.send_msg(vec![], None).await {
+        if let Err(e) = send_queue.send_msg(vec![], MsgProps::new()).await {
             return Err(format!("send kind error: {}", e));
         }
 
@@ -1073,7 +1073,7 @@ pub fn network_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("marshal wrong proc error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong proc error: {}", e));
         }
 
@@ -1087,7 +1087,7 @@ pub fn network_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("marshal wrong publish error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong publish error: {}", e));
         }
 
@@ -1103,7 +1103,7 @@ pub fn network_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("marshal wrong resp result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload, None).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong resp result error: {}", e));
         }
 
@@ -1197,7 +1197,10 @@ pub fn protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
         ];
         for (i, kind) in kinds.into_iter().enumerate() {
             let payload = DataMsg { kind: Some(kind) }.encode_to_vec();
-            if let Err(e) = send_queue.send_msg(payload, Some(msg::PROTOBUF)).await {
+            if let Err(e) = send_queue
+                .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+                .await
+            {
                 return Err(format!("send data {} error: {}", i, e));
             }
         }
@@ -1347,7 +1350,10 @@ pub fn protobuf_wrong(context: &mut SpecContext<TestState>) -> Result<(), String
             (encode(&wrong_ext), Some(msg::PROTOBUF)),
         ];
         for (i, (payload, content_type)) in payloads.into_iter().enumerate() {
-            if let Err(e) = send_queue.send_msg(payload, content_type).await {
+            if let Err(e) = send_queue
+                .send_msg(payload, MsgProps::new().content_type(content_type))
+                .await
+            {
                 return Err(format!("send data {} error: {}", i, e));
             }
         }

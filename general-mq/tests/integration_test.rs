@@ -8,6 +8,7 @@ use general_mq::{connection::GmqConnection, queue::GmqQueue};
 mod amqp;
 mod error;
 mod mqtt;
+mod queue;
 mod tls;
 
 pub struct TestState {
@@ -23,6 +24,7 @@ async fn integration_test() -> LabResult {
     let handle = task::spawn_blocking(|| {
         describe("function test", |context| {
             context.describe_import(error::suite());
+            context.describe_import(queue::suite());
             context.describe_import(amqp::suite());
             context.describe_import(mqtt::suite());
         })

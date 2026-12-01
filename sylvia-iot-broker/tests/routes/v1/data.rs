@@ -16,7 +16,7 @@ use url::Url;
 
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueueOptions, MqttConnection, MqttConnectionOptions,
-    MqttQueueOptions, Queue, QueueOptions,
+    MqttQueueOptions, MsgProps, Queue, QueueOptions,
     connection::GmqConnection,
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
 };
@@ -173,7 +173,7 @@ impl MessageHandler for AppNetConsumerHandler {
             Err(_) => return,
             Ok(payload) => payload,
         };
-        let _ = q.send_msg(payload, None).await;
+        let _ = q.send_msg(payload, MsgProps::new()).await;
     }
 }
 
@@ -451,7 +451,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal private data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.net_prv_uldata.send_msg(payload, None).await {
+        if let Err(e) = rsc.net_prv_uldata.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send private data error: {}", e));
         }
 
@@ -507,7 +507,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal public data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.net_pub_uldata.send_msg(payload, None).await {
+        if let Err(e) = rsc.net_pub_uldata.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send public data error: {}", e));
         }
 
@@ -563,7 +563,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal not-route private data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.net_prv_uldata.send_msg(payload, None).await {
+        if let Err(e) = rsc.net_prv_uldata.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send not-route private data error: {}", e));
         }
 
@@ -617,7 +617,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal not-route public data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.net_pub_uldata.send_msg(payload, None).await {
+        if let Err(e) = rsc.net_pub_uldata.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send not-route public data error: {}", e));
         }
 
@@ -671,7 +671,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal no device data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.net_prv_uldata.send_msg(payload, None).await {
+        if let Err(e) = rsc.net_prv_uldata.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send no device data error: {}", e));
         }
 
@@ -727,7 +727,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal private data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.app_dldata.send_msg(payload, None).await {
+        if let Err(e) = rsc.app_dldata.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send private data error: {}", e));
         }
 
@@ -799,7 +799,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal private data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.app_dldata.send_msg(payload, None).await {
+        if let Err(e) = rsc.app_dldata.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send private data error: {}", e));
         }
 

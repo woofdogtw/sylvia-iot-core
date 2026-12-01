@@ -8,17 +8,17 @@ use std::{
 
 use async_trait::async_trait;
 use jiff::Timestamp;
-use log::{error, info, warn};
 use rustls::ClientConfig;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio::time;
+use tracing::{Instrument, error, info, warn};
 
 use general_mq::{
     Queue,
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
 };
-use sylvia_iot_corelib::{strings, timestamp};
+use sylvia_iot_corelib::{strings, telemetry, timestamp};
 use sylvia_iot_coremgr::libs::mq::msg::{self, Format, Message as _};
 
 use super::{super::config::DataData as DataMqConfig, Connection, new_data_queue};
@@ -107,6 +107,14 @@ impl EventHandler for DataHandler {
 #[async_trait]
 impl MessageHandler for DataHandler {
     async fn on_message(&self, queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
+        let span = telemetry::mq_span(queue.name(), &msg.headers());
+        self.handle_message(queue, msg).instrument(span).await
+    }
+}
+
+impl DataHandler {
+    /// To handle the message in the span of the message.
+    async fn handle_message(&self, queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
         const FN_NAME: &'static str = "DataHandler::on_message";
         let queue_name = queue.name();
 

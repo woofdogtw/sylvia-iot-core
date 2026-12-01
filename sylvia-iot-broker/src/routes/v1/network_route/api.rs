@@ -16,15 +16,15 @@ use axum::{
     response::IntoResponse,
 };
 use jiff::Timestamp;
-use log::{debug, error, info, warn};
 use rustls::ClientConfig;
 use serde::{Deserialize, Serialize};
 use serde_json;
 use tokio::time;
+use tracing::{debug, error, info, warn};
 use url::Url;
 
 use general_mq::{
-    Queue,
+    MsgProps, Queue,
     queue::{EventHandler as QueueEventHandler, GmqQueue, Message, MessageHandler, Status},
 };
 use sylvia_iot_corelib::{
@@ -726,7 +726,10 @@ async fn send_del_ctrl_message(
         });
         let payload = control::encode(msg);
         let ctrl_sender = { state.ctrl_senders.network_route.lock().unwrap().clone() };
-        if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
+        if let Err(e) = ctrl_sender
+            .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+            .await
+        {
             error!(
                 "[{}] send control message for {} error: {}",
                 fn_name,

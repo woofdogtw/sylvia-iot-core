@@ -4,12 +4,12 @@ use axum::{
     http::{HeaderValue, StatusCode, header, response::Builder},
     response::{IntoResponse, Response},
 };
-use log::error;
 use reqwest::{self, Client, Method};
 use serde_urlencoded;
+use tracing::error;
 use url::Url;
 
-use sylvia_iot_corelib::{err::ErrResp, role::Role};
+use sylvia_iot_corelib::{err::ErrResp, role::Role, telemetry};
 
 use super::{AmqpState, BODY_LIMIT, MqHosts, MqttState, State as AppState};
 use crate::libs::{
@@ -68,7 +68,8 @@ async fn api_bridge(fn_name: &str, client: &Client, req: Request, api_path: &str
     parts.headers.remove(header::CONTENT_LENGTH);
     let mut builder = client
         .request(parts.method, api_path)
-        .headers(parts.headers);
+        .headers(parts.headers)
+        .headers(telemetry::http_headers());
     if let Some(query_str) = parts.uri.query() {
         match serde_urlencoded::from_str::<Vec<(String, String)>>(query_str) {
             Err(e) => {
@@ -134,7 +135,8 @@ async fn list_api_bridge(
     let mut is_csv = false;
     let mut builder = client
         .request(parts.method, api_path)
-        .headers(parts.headers);
+        .headers(parts.headers)
+        .headers(telemetry::http_headers());
     if let Some(query_str) = parts.uri.query() {
         let query = match serde_urlencoded::from_str::<Vec<(String, String)>>(query_str) {
             Err(e) => {
@@ -290,6 +292,7 @@ async fn get_stream_resp(
 ) -> Result<reqwest::Response, Response> {
     match client
         .request(Method::GET, uri)
+        .headers(telemetry::http_headers())
         .header(reqwest::header::AUTHORIZATION, token)
         .build()
     {

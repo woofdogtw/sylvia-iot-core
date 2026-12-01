@@ -15,15 +15,15 @@ use axum::{
     response::IntoResponse,
 };
 use jiff::{SignedDuration, Timestamp};
-use log::{debug, error, info, warn};
 use rustls::ClientConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{self, Map};
 use tokio::time;
+use tracing::{debug, error, info, warn};
 use url::Url;
 
 use general_mq::{
-    Queue,
+    MsgProps, Queue,
     queue::{EventHandler as QueueEventHandler, GmqQueue, Message, MessageHandler, Status},
 };
 use sylvia_iot_corelib::{
@@ -1010,7 +1010,10 @@ async fn send_del_ctrl_message(
         });
         let payload = control::encode(msg);
         let ctrl_sender = { state.ctrl_senders.application.lock().unwrap().clone() };
-        if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
+        if let Err(e) = ctrl_sender
+            .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+            .await
+        {
             error!(
                 "[{}] send control message for {} error: {}",
                 fn_name,
@@ -1057,7 +1060,10 @@ async fn add_manager(
     });
     let payload = control::encode(msg);
     let ctrl_sender = { state.ctrl_senders.application.lock().unwrap().clone() };
-    if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
+    if let Err(e) = ctrl_sender
+        .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+        .await
+    {
         error!(
             "[{}] send control message for {} error: {}",
             fn_name, name, e
@@ -1077,7 +1083,10 @@ async fn delete_manager(
     let msg = BrokerCtrlOp::DelManager(key.clone());
     let payload = control::encode(msg);
     let ctrl_sender = { state.ctrl_senders.application.lock().unwrap().clone() };
-    if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
+    if let Err(e) = ctrl_sender
+        .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+        .await
+    {
         error!(
             "[{}] send control message for {} error: {}",
             fn_name, key, e
@@ -1104,7 +1113,10 @@ async fn set_manager_format(
     });
     let payload = control::encode(msg);
     let ctrl_sender = { state.ctrl_senders.application.lock().unwrap().clone() };
-    if let Err(e) = ctrl_sender.send_msg(payload, Some(msg::PROTOBUF)).await {
+    if let Err(e) = ctrl_sender
+        .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+        .await
+    {
         error!(
             "[{}] send control message for {} error: {}",
             fn_name, key, e
@@ -1288,7 +1300,10 @@ impl MgrHandler {
                 )),
             };
             let payload = msg.encode_to_vec();
-            if let Err(e) = sender.send_msg(payload, Some(msg::PROTOBUF)).await {
+            if let Err(e) = sender
+                .send_msg(payload, mq::msg_props(Format::Protobuf))
+                .await
+            {
                 error!("[{}] send data to {} error: {}", FN_NAME, sender.name(), e);
                 return Err(());
             }
@@ -1323,7 +1338,10 @@ impl MgrHandler {
                 })),
             };
             let payload = msg.encode_to_vec();
-            if let Err(e) = sender.send_msg(payload, Some(msg::PROTOBUF)).await {
+            if let Err(e) = sender
+                .send_msg(payload, mq::msg_props(Format::Protobuf))
+                .await
+            {
                 error!("[{}] send data to {} error: {}", FN_NAME, sender.name(), e);
                 return Err(());
             }

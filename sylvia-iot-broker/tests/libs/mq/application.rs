@@ -12,7 +12,7 @@ use serde_json::{self, Map, Value};
 use tokio::time;
 
 use general_mq::{
-    AmqpQueueOptions, MqttQueueOptions, Queue, QueueOptions,
+    AmqpQueueOptions, MqttQueueOptions, MsgProps, Queue, QueueOptions,
     queue::{
         EventHandler as MqEventHandler, GmqQueue, Message, MessageHandler as MqMessageHandler,
         Status as MqStatus,
@@ -626,7 +626,10 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             return Err("manager not ready".to_string());
         }
 
-        if let Err(e) = queue_send.send_msg("{}".as_bytes().to_vec(), None).await {
+        if let Err(e) = queue_send
+            .send_msg("{}".as_bytes().to_vec(), MsgProps::new())
+            .await
+        {
             return Err(format!("send DlData 0 error: {}", e));
         }
         let send_data1 = AppDlData {
@@ -638,7 +641,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 1 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload, None).await {
+        if let Err(e) = queue_send.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send DlData 1 error: {}", e));
         }
         let send_data2 = AppDlData {
@@ -650,7 +653,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 2 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload, None).await {
+        if let Err(e) = queue_send.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send DlData 2 error: {}", e));
         }
         let send_data3 = AppDlData {
@@ -663,7 +666,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 3 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload, None).await {
+        if let Err(e) = queue_send.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send DlData 3 error: {}", e));
         }
         let send_data4 = AppDlData {
@@ -677,7 +680,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 4 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload, None).await {
+        if let Err(e) = queue_send.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send DlData 4 error: {}", e));
         }
         let send_data5 = AppDlData {
@@ -691,7 +694,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 5 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload, None).await {
+        if let Err(e) = queue_send.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send DlData 5 error: {}", e));
         }
         let send_data6 = AppDlData {
@@ -704,7 +707,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 6 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload, None).await {
+        if let Err(e) = queue_send.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send DlData 6 error: {}", e));
         }
         let send_data7 = AppDlData {
@@ -718,7 +721,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 7 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload, None).await {
+        if let Err(e) = queue_send.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send DlData 7 error: {}", e));
         }
         let send_data8 = AppDlData {
@@ -732,7 +735,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 8 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload, None).await {
+        if let Err(e) = queue_send.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send DlData 8 error: {}", e));
         }
         let send_data9 = AppDlData {
@@ -745,7 +748,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("generate payload 9 error: {}", e)),
             Ok(data) => data,
         };
-        if let Err(e) = queue_send.send_msg(payload, None).await {
+        if let Err(e) = queue_send.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send DlData 9 error: {}", e));
         }
 
@@ -894,7 +897,10 @@ pub fn dldata_wrong_protobuf(context: &mut SpecContext<TestState>) -> Result<(),
             ..Default::default()
         };
         if let Err(e) = queue_send
-            .send_msg(data.encode_to_vec(), Some("text/plain"))
+            .send_msg(
+                data.encode_to_vec(),
+                MsgProps::new().content_type(Some("text/plain")),
+            )
             .await
         {
             return Err(format!("send DlData 0 error: {}", e));
@@ -936,7 +942,10 @@ pub fn dldata_wrong_protobuf(context: &mut SpecContext<TestState>) -> Result<(),
         }
         let count = payloads.len();
         for (i, payload) in payloads.into_iter().enumerate() {
-            if let Err(e) = queue_send.send_msg(payload, Some(msg::PROTOBUF)).await {
+            if let Err(e) = queue_send
+                .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+                .await
+            {
                 return Err(format!("send DlData {} error: {}", i + 1, e));
             }
         }
@@ -1405,7 +1414,10 @@ fn test_dldata(context: &mut SpecContext<TestState>, format: Format) -> Result<(
             ..Default::default()
         };
         let payload = encode_dldata(&send_data1, format)?;
-        if let Err(e) = queue_send.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue_send
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send DlData 1 error: {}", e));
         }
         let send_data2 = DlData {
@@ -1417,7 +1429,10 @@ fn test_dldata(context: &mut SpecContext<TestState>, format: Format) -> Result<(
             ..Default::default()
         };
         let payload = encode_dldata(&send_data2, format)?;
-        if let Err(e) = queue_send.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue_send
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send DlData 2 error: {}", e));
         }
         for _ in 0..WAIT_COUNT {

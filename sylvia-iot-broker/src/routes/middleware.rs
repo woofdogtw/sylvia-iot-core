@@ -15,7 +15,7 @@ use reqwest;
 use serde::{self, Deserialize};
 use tower::{Layer, Service};
 
-use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http};
+use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, telemetry};
 
 pub type RoleScopeType = (Vec<&'static str>, Vec<String>);
 type RoleScopeInner = (HashSet<&'static str>, HashSet<String>);
@@ -143,6 +143,7 @@ where
 
             let token_req = match client
                 .request(reqwest::Method::GET, auth_uri.as_str())
+                .headers(telemetry::http_headers())
                 .header(reqwest::header::AUTHORIZATION, token.as_str())
                 .build()
             {

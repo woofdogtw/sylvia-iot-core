@@ -35,20 +35,25 @@ Here are the complete table explanations:
 
 ## Common Settings
 
-| JSON5                 | CLI Parameters        | Environment Variables  | Default | Description |
-| -                     | -                     | -                      | -       | - |
-| log.level             | log.level             | LOG_LEVEL              | info    | Log level. Refer to example |
-| log.style             | log.style             | LOG_STYLE              | json    | Log style. Refer to example |
-| server.httpPort       | log.httpport          | SERVER_HTTP_PORT       | 1080    | HTTP listening port |
-| server.httpsPort      | log.httpsport         | SERVER_HTTPS_PORT      | 1443    | HTTPS listening port |
-| server.cacertFile     | log.cacertfile        | SERVER_CACERT_FILE     |         | HTTPS root certificate file location |
-| server.certFile       | log.certfile          | SERVER_CERT_FILE       |         | HTTPS certificate file location |
-| server.keyFile        | log.keyfile           | SERVER_KEY_FILE        |         | HTTPS private key file location |
-| server.staticPath     | log.static            | SERVER_STATIC_PATH     |         | Static files directory location |
-| client.connectTimeout | client.connecttimeout | CLIENT_CONNECT_TIMEOUT | 10000   | Connection timeout (milliseconds) of HTTP and message queue clients |
-| client.readTimeout    | client.readtimeout    | CLIENT_READ_TIMEOUT    | 30000   | Idle timeout (milliseconds) between two reads of HTTP clients |
-| client.cacertFile     | client.cacertfile     | CLIENT_CACERT_FILE     |         | CA certificate file location trusted by HTTP and message queue clients |
-| client.insecure       | client.insecure       | CLIENT_INSECURE        | false   | Skip server certificate verification of HTTP and message queue clients |
+| JSON5                    | CLI Parameters           | Environment Variables      | Default | Description |
+| -                        | -                        | -                          | -       | - |
+| log.level                | log.level                | LOG_LEVEL                  | info    | Log level. Refer to example |
+| log.style                | log.style                | LOG_STYLE                  | json    | Log style. Refer to example |
+| log.filter               | log.filter               | LOG_FILTER                 |         | Log filter. Replaces `log.level` |
+| server.httpPort          | log.httpport             | SERVER_HTTP_PORT           | 1080    | HTTP listening port |
+| server.httpsPort         | log.httpsport            | SERVER_HTTPS_PORT          | 1443    | HTTPS listening port |
+| server.cacertFile        | log.cacertfile           | SERVER_CACERT_FILE         |         | HTTPS root certificate file location |
+| server.certFile          | log.certfile             | SERVER_CERT_FILE           |         | HTTPS certificate file location |
+| server.keyFile           | log.keyfile              | SERVER_KEY_FILE            |         | HTTPS private key file location |
+| server.staticPath        | log.static               | SERVER_STATIC_PATH         |         | Static files directory location |
+| client.connectTimeout    | client.connecttimeout    | CLIENT_CONNECT_TIMEOUT     | 10000   | Connection timeout (milliseconds) of HTTP and message queue clients |
+| client.readTimeout       | client.readtimeout       | CLIENT_READ_TIMEOUT        | 30000   | Idle timeout (milliseconds) between two reads of HTTP clients |
+| client.cacertFile        | client.cacertfile        | CLIENT_CACERT_FILE         |         | CA certificate file location trusted by HTTP and message queue clients |
+| client.insecure          | client.insecure          | CLIENT_INSECURE            | false   | Skip server certificate verification of HTTP and message queue clients |
+| telemetry.endpoint       | telemetry.endpoint       | TELEMETRY_ENDPOINT         |         | OTLP HTTP endpoint to export spans |
+| telemetry.apiSampleRatio | telemetry.apisampleratio | TELEMETRY_API_SAMPLE_RATIO | 1.0     | Sampling ratio of HTTP request spans |
+| telemetry.mqSampleRatio  | telemetry.mqsampleratio  | TELEMETRY_MQ_SAMPLE_RATIO  | 0.01    | Sampling ratio of message queue spans |
+| telemetry.mqPropagation  | telemetry.mqpropagation  | TELEMETRY_MQ_PROPAGATION   | true    | Propagate the trace context with message queue headers |
 
 ### Detailed Explanation
 
@@ -58,6 +63,12 @@ Here are the complete table explanations:
     - `client.cacertFile` is a PEM file. The certificates are trusted in addition to the system CA certificates. Use this for self-signed certificates.
     - `client.insecure` skips all server certificate verification. **Use this for development and testing only**.
     - Without `client.cacertFile` and `client.insecure`, the clients use their default certificate verification.
+- `log.filter` uses the [`EnvFilter` syntax](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) such as `info,sylvia_iot_broker::libs::mq=debug`. Logs of third-party crates are printed only when `log.filter` is set.
+- Logs contain `traceId` and `spanId` (`json`) or ` trace=...` (`log4j`) in spans, so Grafana can link Loki logs and Tempo traces.
+- `telemetry` exports spans with OTLP over HTTP (such as Grafana Alloy or Tempo on port 4318). Spans are not exported without `telemetry.endpoint`.
+    - HTTP requests and message queue messages use separate sampling ratios (0.0 to 1.0). Spans continue the sampling decisions of the traces from other services.
+    - `telemetry.mqPropagation` adds the W3C `traceparent` header to messages (AMQP headers or MQTT 5 user properties) so traces continue across services.
+- Administrators can read and change `logFilter`, `apiSampleRatio`, `mqSampleRatio` and `mqPropagation` of a running process with `GET/PATCH /telemetry`. Like `/metrics`, there is one per process, so all services of a composite binary (`sylvia-iot-core`, router) share the same settings. Changes apply only to the process that receives the request and are lost after restarting.
 
 ## API Scopes
 

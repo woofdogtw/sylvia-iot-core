@@ -8,9 +8,9 @@ use std::{
 
 use async_trait::async_trait;
 use axum::Router;
-use log::{error, info, warn};
 use reqwest;
 use rustls::ClientConfig;
+use tracing::{error, info, warn};
 use url::Url;
 
 use general_mq::{

@@ -14,7 +14,7 @@ use reqwest;
 use serde::{self, Deserialize};
 use tower::{Layer, Service};
 
-use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http};
+use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, telemetry};
 
 #[derive(Clone)]
 pub struct GetTokenInfoData {
@@ -116,6 +116,7 @@ where
 
             let token_req = match client
                 .request(reqwest::Method::GET, auth_uri.as_str())
+                .headers(telemetry::http_headers())
                 .header(reqwest::header::AUTHORIZATION, token.as_str())
                 .build()
             {

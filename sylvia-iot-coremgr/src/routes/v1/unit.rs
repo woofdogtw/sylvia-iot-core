@@ -11,13 +11,13 @@ use axum::{
 use bytes::{Bytes, BytesMut};
 use csv::WriterBuilder;
 use futures_util::StreamExt;
-use log::error;
 use reqwest::{self, Method};
 use serde::Deserialize;
 use serde_json::Deserializer;
+use tracing::error;
 use url::Url;
 
-use sylvia_iot_corelib::err::ErrResp;
+use sylvia_iot_corelib::{err::ErrResp, telemetry};
 
 use super::{
     super::{AmqpState, MqttState, State as AppState},
@@ -138,6 +138,7 @@ pub(super) async fn delete_user_units(
     let uri = format!("{}/api/v1/unit/user/{}", state.broker_base, user_id);
     let resp = match client
         .request(Method::DELETE, uri)
+        .headers(telemetry::http_headers())
         .header(reqwest::header::AUTHORIZATION, token)
         .send()
         .await
@@ -159,6 +160,7 @@ pub(super) async fn delete_user_units(
     let uri = format!("{}/api/v1/unit/member/{}", state.broker_base, user_id);
     let resp = match client
         .request(Method::DELETE, uri)
+        .headers(telemetry::http_headers())
         .header(reqwest::header::AUTHORIZATION, token)
         .send()
         .await

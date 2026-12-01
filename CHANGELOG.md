@@ -6,15 +6,19 @@
 
 - Add timeouts (connection 10 seconds, idle 30 seconds) to HTTP clients of **sylvia-iot-broker**, **sylvia-iot-coremgr**, **sylvia-iot-data**, **sylvia-router** and **sylvia-iot-sdk**.
 - Support self-signed certificates and skipping certificate verification for HTTPS, `amqps` and `mqtts` connections.
+- Support OpenTelemetry tracing. Spans of HTTP requests and message queue messages are exported with OTLP over HTTP (the `telemetry` configuration), and the W3C trace context is propagated with HTTP headers and message queue headers. Logs in spans contain the trace ID.
+- Add `log.filter` (the `EnvFilter` syntax) and `GET/PATCH /telemetry` for administrators to change the log filter, the sampling ratios and the propagation of a running process.
 - Support Protocol Buffers messages of application and network queues besides JSON. Receivers detect the format by the content type of each message (no content type for JSON, `application/x-protobuf` for Protocol Buffers). The definitions are in `proto/` of **sylvia-iot-broker**, **sylvia-iot-coremgr** and **sylvia-iot-sdk**.
 - **general-mq**: Add `tls_config` to `AmqpConnectionOptions` and `MqttConnectionOptions`.
 - **general-mq**: Add `status_watch()`, `subscribe_errors()` and `connect_async()` to connections and queues. `connect_async()` waits for the connected status, the first error or the timeout.
 - **general-mq**: Add `content_type()` to `Message` with the AMQP `content-type` property or the MQTT 5 `Content Type` property.
+- **general-mq**: Add `MsgProps` (the content type and headers of messages to send) and `Message::headers()`. Headers are AMQP message headers or MQTT 5 user properties.
 - **sylvia-iot-corelib**: Add the `timestamp` module with `now_ms()` (the current time with milliseconds precision), `from_millis()` (milliseconds to `jiff::Timestamp`) and `serialize()` (serde serializer with the format of `strings::time_str()`).
 - **sylvia-iot-corelib**: Add the `client_config` module (the top level `client` configuration) for timeouts, CA certificates and skipping certificate verification of HTTP and message queue clients.
 - **sylvia-iot-corelib**: Add `strings::json_has_nul()` to check NUL characters in JSON.
 - **sylvia-iot-corelib**: Add `strings::sha256_hex()`.
 - **sylvia-iot-corelib**: Add the `msg` module with `Format`, content type constants and time/JSON helpers for queue messages.
+- **sylvia-iot-corelib**: Add the `telemetry` module (the top level `telemetry` configuration, trace context propagation and the telemetry settings service) and `logger::fmt_layer()`.
 - **sylvia-iot-auth**: Delete unverified users whose `expiredAt` is older than `unverifiedUser.retention` (default 30 days) every `unverifiedUser.interval` (default 1 hour), together with their clients, tokens, authorization codes and login sessions.
 - **sylvia-iot-auth**: Limit login attempts. An account is locked for 1, 2, 4... minutes (up to 1 hour) after `login.accountMaxFailures` (default 5) consecutive failures, and one IP address can try `login.ipMaxAttempts` (default 20) times per minute. 0 disables the limit. The login page responds `429 Too Many Requests` with the `error` template variable. Add `login.trustedProxies` to read client IP addresses from `X-Forwarded-For`.
 - **sylvia-iot-auth**: Services can create unverified users with `POST /user` and verify them with `PATCH /user/{userId}`.
@@ -33,6 +37,7 @@
 
 ### Changed
 
+- Logs are printed with `tracing` instead of `log4rs` in the same `json` and `log4j` formats. Logs of third-party crates that use `log` are forwarded to `tracing`.
 - Replace `chrono` with `jiff` 1.0. **sylvia-iot-auth** keeps `chrono` only for the interfaces of `oxide-auth`.
 - Reduce data copies of message queue paths in **general-mq**, **sylvia-iot-broker**, **sylvia-iot-coremgr** and **sylvia-iot-sdk**.
 - Add tests to improve the coverage, and run doc tests in CI.
@@ -42,8 +47,8 @@
 - **general-mq**: `send_msg()` of reliable AMQP queues waits for publisher confirms (`confirm_timeout_millis`, default 10 seconds) and returns `Error::Nacked`, `Error::Unroutable`, `Error::ConfirmTimeout` or `Error::ConnectionLost`. Only unicast messages are mandatory.
 - **general-mq**: MQTT uses MQTT 5 with `rumqttc-v5-next` instead of MQTT 3.1.1 with `rumqttc`. The broker must support MQTT 5. MQTT receivers acknowledge messages in `ack()` and `nack()` instead of before handling them, and the new `receive_maximum` limits unacknowledged messages. `send_msg()` of reliable MQTT queues waits for PUBACK with `confirm_timeout_millis`, and receivers check SUBACK.
 - **general-mq**: Connections and queues detect status changes by events instead of checking every `reconnect_millis`. Errors of queue event handlers wrap the original errors as `source()`.
-- **general-mq**: `send_msg()` and `check_msg_size()` take the content type of the message. The MQTT packet size includes the content type property.
-- **sylvia-iot-corelib**: `logger::JsonEncoder` and `logger::Log4jEncoder` are public. `logger::init()` prints the error instead of panicking when a logger has been set.
+- **general-mq**: `send_msg()` and `check_msg_size()` take `MsgProps` of the message. The MQTT packet size includes the content type and user properties.
+- **sylvia-iot-corelib**: `logger::init()` takes the telemetry configuration and the HTTP client to export spans, and prints the error instead of panicking when a logger has been set.
 - **sylvia-iot-auth**: The client credentials grant uses the flow of `oxide-auth`. Client secrets are compared in constant time, and refresh tokens are not issued (RFC 6749 section 4.4.3).
 - **sylvia-iot-auth**: Unverified users cannot log in, use tokens or refresh tokens.
 - **sylvia-iot-auth**: `DELETE /user/{userId}` also deletes clients, tokens (including tokens issued to the user's clients), authorization codes and login sessions of the user.

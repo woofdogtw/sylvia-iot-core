@@ -11,10 +11,10 @@ use std::{
 
 use async_trait::async_trait;
 use hex;
-use log::{error, warn};
 use serde::{Deserialize, Serialize};
 use serde_json::{self, Map, Value};
 use tokio::{sync::watch, task, time};
+use tracing::{Instrument, error, warn};
 use url::Url;
 
 use general_mq::{
@@ -23,7 +23,7 @@ use general_mq::{
         EventHandler as QueueEventHandler, GmqQueue, Message, MessageHandler, Status as QueueStatus,
     },
 };
-use sylvia_iot_corelib::{err, strings};
+use sylvia_iot_corelib::{err, strings, telemetry};
 
 pub use super::msg::{
     ApplicationDlData as DlData, ApplicationDlDataResp as DlDataResp, ApplicationUlData as UlData,
@@ -34,7 +34,7 @@ use super::{
     Connection, MAX_DATA_MSG_SIZE, MgrMqStatus, MgrStatus, Options, conn_key, data_size,
     get_connection,
     msg::{self, Format, Message as _},
-    new_data_queues, prefetch_value, remove_connection,
+    msg_props, new_data_queues, prefetch_value, remove_connection,
 };
 
 /// The manager for application queues.
@@ -299,9 +299,10 @@ impl ApplicationMgr {
             Format::Protobuf => data.encode_to_vec(),
         };
         let queue = { (*self.uldata.lock().unwrap()).clone() };
-        queue.check_msg_size(payload.len(), format.content_type())?;
+        let props = msg_props(format);
+        queue.check_msg_size(payload.len(), &props)?;
         task::spawn(async move {
-            let _ = queue.send_msg(payload, format.content_type()).await;
+            let _ = queue.send_msg(payload, props).await;
         });
         Ok(())
     }
@@ -323,7 +324,7 @@ impl ApplicationMgr {
             Format::Protobuf => data.encode_to_vec(),
         };
         let queue = { (*self.dldata_resp.lock().unwrap()).clone() };
-        queue.send_msg(payload, format.content_type()).await
+        queue.send_msg(payload, msg_props(format)).await
     }
 
     /// Send the downlink data process result to the application.
@@ -341,7 +342,7 @@ impl ApplicationMgr {
             Format::Protobuf => data.encode_to_vec(),
         };
         let queue = { (*self.dldata_result.lock().unwrap()).clone() };
-        queue.send_msg(payload, format.content_type()).await
+        queue.send_msg(payload, msg_props(format)).await
     }
 }
 
@@ -380,6 +381,14 @@ impl QueueEventHandler for MgrMqEventHandler {
 impl MessageHandler for MgrMqEventHandler {
     // Validate and decode data.
     async fn on_message(&self, queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
+        let span = telemetry::mq_span(queue.name(), &msg.headers());
+        self.handle_message(queue, msg).instrument(span).await
+    }
+}
+
+impl MgrMqEventHandler {
+    /// To handle the message in the span of the message.
+    async fn handle_message(&self, queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
         const FN_NAME: &'static str = "ApplicationMgr.on_message";
 
         let queue_name = queue.name();

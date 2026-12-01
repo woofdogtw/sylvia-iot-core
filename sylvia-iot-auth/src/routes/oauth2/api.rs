@@ -7,7 +7,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use jiff::{SignedDuration, Timestamp};
-use log::{error, warn};
 use oxide_auth::{
     code_grant::{
         accesstoken::{Error as AccessTokenError, Request},
@@ -20,6 +19,7 @@ use oxide_auth::{
 use oxide_auth_async::code_grant;
 use serde_urlencoded;
 use tera::{Context, Tera};
+use tracing::{error, warn};
 use url::Url;
 
 use sylvia_iot_corelib::{constants::ContentType, http::Json, strings};

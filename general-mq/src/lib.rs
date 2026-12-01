@@ -85,6 +85,7 @@ mod mqtt;
 
 pub use amqp::{AmqpConnection, AmqpConnectionOptions, AmqpQueue, AmqpQueueOptions};
 pub use mqtt::{MqttConnection, MqttConnectionOptions, MqttQueue, MqttQueueOptions};
+pub use queue::MsgProps;
 use queue::{EventHandler, GmqQueue, MessageHandler, Status};
 
 /// general-mq error.
@@ -168,14 +169,10 @@ impl Queue {
 
     /// To check if the message can be sent without exceeding the size limit. This can be used
     /// before spawning a task to send the message.
-    pub fn check_msg_size(
-        &self,
-        payload_len: usize,
-        content_type: Option<&str>,
-    ) -> Result<(), Error> {
+    pub fn check_msg_size(&self, payload_len: usize, props: &MsgProps) -> Result<(), Error> {
         match self {
-            Queue::Amqp(q) => q.check_msg_size(payload_len, content_type),
-            Queue::Mqtt(q) => q.check_msg_size(payload_len, content_type),
+            Queue::Amqp(q) => q.check_msg_size(payload_len, props),
+            Queue::Mqtt(q) => q.check_msg_size(payload_len, props),
         }
     }
 }
@@ -255,11 +252,11 @@ impl GmqQueue for Queue {
     async fn send_msg(
         &self,
         payload: Vec<u8>,
-        content_type: Option<&str>,
+        props: MsgProps,
     ) -> Result<(), Box<dyn StdError + Send + Sync>> {
         match self {
-            Queue::Amqp(q) => q.send_msg(payload, content_type).await,
-            Queue::Mqtt(q) => q.send_msg(payload, content_type).await,
+            Queue::Amqp(q) => q.send_msg(payload, props).await,
+            Queue::Mqtt(q) => q.send_msg(payload, props).await,
         }
     }
 }

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use log::error;
+use tracing::error;
 use url::Url;
 
 use sylvia_iot_corelib::{err::ErrResp, role::Role};

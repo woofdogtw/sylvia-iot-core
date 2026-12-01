@@ -26,27 +26,26 @@ This module provides:
 You can simply mount sylvia-iot-auth into your axum App:
 
 ```rust
+use std::{error::Error as StdError, net::SocketAddr};
+
 use axum::Router;
-use clap::App as ClapApp;
-use std::net::SocketAddr;
+use clap::Command;
+use tokio::net::TcpListener;
+
 use sylvia_iot_auth::{libs, routes};
-use tokio::{self, net::TcpListener};
 
 #[tokio::main]
-async fn main() -> std::io::Result<()> {
-    let args = ClapApp::new("your-project-name").get_matches();
+async fn main() -> Result<(), Box<dyn StdError>> {
+    let mut args = Command::new("your-project-name");
+    args = libs::config::reg_args(args);
+    let args = args.get_matches();
 
     let conf = libs::config::read_args(&args);
-    let auth_state = match routes::new_state("/auth", &conf).await {
-        Err(e) => {
-            println!("Error: {}", e);
-            return Ok(());
-        },
-        Ok(state) => state,
-    };
+    let auth_state = routes::new_state("/auth", &conf).await?;
     let app = Router::new().merge(routes::new_service(&auth_state));
-    let listener = match TcpListener::bind("0.0.0.0:1080").await.unwrap();
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await
+    let listener = TcpListener::bind("0.0.0.0:1080").await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
+    Ok(())
 }
 ```
 

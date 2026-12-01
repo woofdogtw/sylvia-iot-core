@@ -14,7 +14,7 @@ use serde_json::{self, Map, Value};
 use tokio::time;
 
 use general_mq::{
-    AmqpQueueOptions, Error as GmqError, MqttQueueOptions, Queue, QueueOptions,
+    AmqpQueueOptions, Error as GmqError, MqttQueueOptions, MsgProps, Queue, QueueOptions,
     queue::{
         EventHandler as MqEventHandler, GmqQueue, Message, MessageHandler as MqMessageHandler,
         Status as MqStatus,
@@ -675,13 +675,25 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             return Err("manager not ready".to_string());
         }
 
-        if let Err(e) = queue.send_msg(vec![], None).await {
+        if let Err(e) = queue.send_msg(vec![], MsgProps::new()).await {
             return Err(format!("send empty error: {}", e));
         }
-        if let Err(e) = queue.send_msg(vec![0xff, 0xff], Some(msg::PROTOBUF)).await {
+        if let Err(e) = queue
+            .send_msg(
+                vec![0xff, 0xff],
+                MsgProps::new().content_type(Some(msg::PROTOBUF)),
+            )
+            .await
+        {
             return Err(format!("send wrong protobuf error: {}", e));
         }
-        if let Err(e) = queue.send_msg(b"{}".to_vec(), Some("text/plain")).await {
+        if let Err(e) = queue
+            .send_msg(
+                b"{}".to_vec(),
+                MsgProps::new().content_type(Some("text/plain")),
+            )
+            .await
+        {
             return Err(format!("send unknown content type error: {}", e));
         }
 
@@ -697,7 +709,7 @@ pub fn dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> 
             Err(e) => return Err(format!("marshal pub error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, None).await {
+        if let Err(e) = queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send pub error: {}", e));
         }
 
@@ -859,13 +871,25 @@ pub fn ctrl_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
             return Err("manager not ready".to_string());
         }
 
-        if let Err(e) = queue.send_msg(vec![], None).await {
+        if let Err(e) = queue.send_msg(vec![], MsgProps::new()).await {
             return Err(format!("send empty error: {}", e));
         }
-        if let Err(e) = queue.send_msg(vec![0xff, 0xff], Some(msg::PROTOBUF)).await {
+        if let Err(e) = queue
+            .send_msg(
+                vec![0xff, 0xff],
+                MsgProps::new().content_type(Some(msg::PROTOBUF)),
+            )
+            .await
+        {
             return Err(format!("send wrong protobuf error: {}", e));
         }
-        if let Err(e) = queue.send_msg(b"{}".to_vec(), Some("text/plain")).await {
+        if let Err(e) = queue
+            .send_msg(
+                b"{}".to_vec(),
+                MsgProps::new().content_type(Some("text/plain")),
+            )
+            .await
+        {
             return Err(format!("send unknown content type error: {}", e));
         }
         let payload = msg::NetworkCtrl {
@@ -873,7 +897,10 @@ pub fn ctrl_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
             operation: None,
         }
         .encode_to_vec();
-        if let Err(e) = queue.send_msg(payload, Some(msg::PROTOBUF)).await {
+        if let Err(e) = queue
+            .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+            .await
+        {
             return Err(format!("send no operation error: {}", e));
         }
 
@@ -888,7 +915,7 @@ pub fn ctrl_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("marshal data error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, None).await {
+        if let Err(e) = queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data error: {}", e));
         }
 
@@ -1124,7 +1151,10 @@ fn test_dldata(context: &mut SpecContext<TestState>, format: Format) -> Result<(
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send data1 error: {}", e));
         }
         let mut ext = Map::<String, Value>::new();
@@ -1141,7 +1171,10 @@ fn test_dldata(context: &mut SpecContext<TestState>, format: Format) -> Result<(
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send data2 error: {}", e));
         }
         let data3 = NetDlData {
@@ -1156,7 +1189,10 @@ fn test_dldata(context: &mut SpecContext<TestState>, format: Format) -> Result<(
             Err(e) => return Err(format!("marshal data3 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send data3 error: {}", e));
         }
 
@@ -1434,7 +1470,10 @@ fn test_ctrl(context: &mut SpecContext<TestState>, format: Format) -> Result<(),
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send data1 error: {}", e));
         }
         let data2 = SendNetCtrlMsg::AddDeviceBulk {
@@ -1448,7 +1487,10 @@ fn test_ctrl(context: &mut SpecContext<TestState>, format: Format) -> Result<(),
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send data2 error: {}", e));
         }
         let data3 = SendNetCtrlMsg::AddDeviceRange {
@@ -1463,7 +1505,10 @@ fn test_ctrl(context: &mut SpecContext<TestState>, format: Format) -> Result<(),
             Err(e) => return Err(format!("marshal data3 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send data3 error: {}", e));
         }
         let data4 = SendNetCtrlMsg::DelDevice {
@@ -1477,7 +1522,10 @@ fn test_ctrl(context: &mut SpecContext<TestState>, format: Format) -> Result<(),
             Err(e) => return Err(format!("marshal data4 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send data4 error: {}", e));
         }
         let data5 = SendNetCtrlMsg::DelDeviceBulk {
@@ -1491,7 +1539,10 @@ fn test_ctrl(context: &mut SpecContext<TestState>, format: Format) -> Result<(),
             Err(e) => return Err(format!("marshal data5 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send data5 error: {}", e));
         }
         let data6 = SendNetCtrlMsg::DelDeviceRange {
@@ -1506,7 +1557,10 @@ fn test_ctrl(context: &mut SpecContext<TestState>, format: Format) -> Result<(),
             Err(e) => return Err(format!("marshal data6 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = queue.send_msg(payload, format.content_type()).await {
+        if let Err(e) = queue
+            .send_msg(payload, MsgProps::new().content_type(format.content_type()))
+            .await
+        {
             return Err(format!("send data6 error: {}", e));
         }
 

@@ -11,7 +11,7 @@ use rustls::ClientConfig;
 use url::Url;
 
 use async_trait::async_trait;
-use log::{error, info, warn};
+use tracing::{error, info, warn};
 
 use general_mq::{
     Queue,

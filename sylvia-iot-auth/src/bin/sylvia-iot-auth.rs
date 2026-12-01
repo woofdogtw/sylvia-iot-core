@@ -10,22 +10,24 @@ use axum_prometheus::PrometheusMetricLayer;
 use axum_server::{self, tls_rustls::RustlsConfig};
 use clap::{Arg as ClapArg, Command};
 use json5;
-use log::{self, error, info};
 use serde::Deserialize;
 use tokio::{self, net::TcpListener};
 use tower_http::{
     cors::CorsLayer, normalize_path::NormalizePathLayer, services::ServeDir, timeout::TimeoutLayer,
 };
+use tracing::{error, info};
 
 use sylvia_iot_auth::{libs, routes};
 use sylvia_iot_corelib::{
     logger::{self, LoggerLayer},
-    server_config, version,
+    server_config, telemetry, version,
 };
 
 #[derive(Deserialize)]
 struct AppConfig {
     log: logger::Config,
+    #[serde(default)]
+    telemetry: telemetry::Config,
     server: server_config::Config,
     auth: libs::config::Config,
 }
@@ -45,14 +47,14 @@ async fn main() -> std::io::Result<()> {
             let conf = &logger::Config {
                 ..Default::default()
             };
-            logger::init(PROJ_NAME, &conf);
+            logger::init(PROJ_NAME, &conf, &telemetry::Config::default(), None);
             error!("[{}] read config error: {}", FN_NAME, e);
             return Ok(());
         }
         Ok(conf) => conf,
     };
 
-    logger::init(PROJ_NAME, &conf.log);
+    logger::init(PROJ_NAME, &conf.log, &conf.telemetry, None);
 
     let auth_state = match routes::new_state("/auth", &conf.auth).await {
         Err(e) => {
@@ -78,6 +80,7 @@ async fn main() -> std::io::Result<()> {
             "/metrics",
             routing::get(|| async move { metric_handle.render() }),
         )
+        .merge(routes::telemetry::new_service("/telemetry", &auth_state))
         .fallback_service(ServeDir::new(static_path))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
@@ -155,6 +158,7 @@ async fn main() -> std::io::Result<()> {
         error!("[{}] launch server error: {}", FN_NAME, e);
         return Ok(());
     }
+    telemetry::shutdown();
     Ok(())
 }
 
@@ -167,6 +171,7 @@ fn init_config() -> Result<AppConfig, Box<dyn StdError>> {
             .num_args(1),
     );
     args = logger::reg_args(args);
+    args = telemetry::reg_args(args);
     args = server_config::reg_args(args);
     args = libs::config::reg_args(args);
     let args = args.get_matches();
@@ -176,6 +181,7 @@ fn init_config() -> Result<AppConfig, Box<dyn StdError>> {
         let conf: AppConfig = json5::from_str(conf_str.as_str())?;
         return Ok(AppConfig {
             log: logger::apply_default(&conf.log),
+            telemetry: telemetry::apply_default(&conf.telemetry),
             server: server_config::apply_default(&conf.server),
             auth: libs::config::apply_default(&conf.auth),
         });
@@ -183,6 +189,7 @@ fn init_config() -> Result<AppConfig, Box<dyn StdError>> {
 
     Ok(AppConfig {
         log: logger::read_args(&args),
+        telemetry: telemetry::read_args(&args),
         server: server_config::read_args(&args),
         auth: libs::config::read_args(&args),
     })

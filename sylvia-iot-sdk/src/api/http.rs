@@ -44,7 +44,7 @@ use reqwest::{Client as ReqwestClient, Method, StatusCode, header};
 use rustls::ClientConfig;
 use serde::Deserialize;
 
-use sylvia_iot_corelib::client_config;
+use sylvia_iot_corelib::{client_config, telemetry};
 
 /// The HTTP client to request Sylvia-IoT APIs. With this client, you do not need to handle 401
 /// refresh token flow.
@@ -160,7 +160,10 @@ impl Client {
                 None => self.auth_token().await?,
                 Some(token) => token,
             };
-            let mut builder = self.client.request(method.clone(), url.as_str());
+            let mut builder = self
+                .client
+                .request(method.clone(), url.as_str())
+                .headers(telemetry::http_headers());
             builder = builder.bearer_auth(token);
             if let Some(body) = body.as_ref() {
                 builder = builder.header(header::CONTENT_TYPE, "application/json");
@@ -197,6 +200,7 @@ impl Client {
         let req = match self
             .client
             .request(Method::POST, url)
+            .headers(telemetry::http_headers())
             .basic_auth(self.client_id.as_str(), Some(self.client_secret.as_str()))
             .form(&body)
             .build()

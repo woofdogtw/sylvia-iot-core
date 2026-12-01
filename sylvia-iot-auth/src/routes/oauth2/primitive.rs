@@ -2,7 +2,6 @@ use std::{borrow::Cow, sync::Arc};
 
 use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
-use log::error;
 use oxide_auth::primitives::{
     grant::{Extensions, Grant},
     issuer::{IssuedToken, RefreshedToken, TokenType},
@@ -10,6 +9,7 @@ use oxide_auth::primitives::{
     scope::Scope,
 };
 use oxide_auth_async::primitives::{Authorizer, Issuer, Registrar};
+use tracing::error;
 
 use sylvia_iot_corelib::strings;
 

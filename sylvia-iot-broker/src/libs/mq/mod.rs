@@ -23,9 +23,9 @@ use url::Url;
 
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueueOptions, MqttConnection, MqttConnectionOptions,
-    MqttQueueOptions, Queue, QueueOptions, connection::GmqConnection, queue::Status,
+    MqttQueueOptions, MsgProps, Queue, QueueOptions, connection::GmqConnection, queue::Status,
 };
-use sylvia_iot_corelib::msg::Format;
+use sylvia_iot_corelib::{msg::Format, telemetry};
 
 pub mod application;
 pub mod control;
@@ -134,6 +134,14 @@ impl Options {
             tls_config: None,
         }
     }
+}
+
+/// To create the message properties with the content type of the format and the trace context of
+/// the current span.
+pub fn msg_props(format: Format) -> MsgProps {
+    MsgProps::new()
+        .content_type(format.content_type())
+        .headers(telemetry::mq_headers())
 }
 
 /// To estimate the size of the data message in JSON. The data in JSON is a hexadecimal string, and

@@ -23,6 +23,8 @@ timing of queues and related data.
       are JSON.
     - The Protocol Buffers messages are defined in
       [**sylvia-iot-broker.proto**](https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/proto/sylvia-iot-broker.proto).
+    - Messages may have the W3C `traceparent` header (AMQP headers or MQTT 5 user properties) to
+      continue the traces of OpenTelemetry. Services can ignore it.
 - Data channels use unicast mode.
     - AMQP properties:
         - durable: true

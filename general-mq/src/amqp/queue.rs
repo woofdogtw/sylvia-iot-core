@@ -29,7 +29,8 @@ use crate::{
     ERROR_CAPACITY, Error, SharedError, StatusCell,
     connection::{GmqConnection, Status as ConnStatus},
     queue::{
-        EventHandler, GmqQueue, Message, MessageHandler, QUEUE_NAME_PATTERN, Status, name_validate,
+        EventHandler, GmqQueue, Message, MessageHandler, MsgProps, QUEUE_NAME_PATTERN, Status,
+        name_validate,
     },
 };
 
@@ -99,6 +100,8 @@ struct AmqpMessage {
     content: Vec<u8>,
     /// The content type of the message.
     content_type: Option<String>,
+    /// The headers of the message except the internal sequence header.
+    headers: Vec<(String, String)>,
 }
 
 /// The [`amqprs::consumer::AsyncConsumer`] implementation.
@@ -177,11 +180,7 @@ impl AmqpQueue {
 
     /// To check if the message can be sent. AMQP has no message size limit in the client side, so
     /// this always returns `Ok`.
-    pub fn check_msg_size(
-        &self,
-        _payload_len: usize,
-        _content_type: Option<&str>,
-    ) -> Result<(), Error> {
+    pub fn check_msg_size(&self, _payload_len: usize, _props: &MsgProps) -> Result<(), Error> {
         Ok(())
     }
 
@@ -297,7 +296,7 @@ impl GmqQueue for AmqpQueue {
     async fn send_msg(
         &self,
         payload: Vec<u8>,
-        content_type: Option<&str>,
+        props: MsgProps,
     ) -> Result<(), Box<dyn StdError + Send + Sync>> {
         if self.opts.is_recv {
             return Err(Box::new(Error::QueueIsReceiver));
@@ -315,8 +314,18 @@ impl GmqQueue for AmqpQueue {
         if self.opts.persistent {
             prop.with_persistence(true);
         }
-        if let Some(content_type) = content_type {
+        if let Some(content_type) = props.content_type.as_ref() {
             prop.with_content_type(content_type);
+        }
+        // Header names longer than 255 bytes cannot be AMQP short strings and are ignored.
+        let mut headers = FieldTable::new();
+        for (name, value) in props.headers.iter() {
+            if let Ok(name) = FieldName::try_from(name.as_str()) {
+                headers.insert(name, FieldValue::from(value.as_str()));
+            }
+        }
+        if headers.as_ref().len() > 0 {
+            prop.with_headers(headers.clone());
         }
         // Broadcast messages without subscribers are not errors, so only unicast is mandatory.
         let mandatory = self.opts.reliable && !self.opts.broadcast;
@@ -345,7 +354,7 @@ impl GmqQueue for AmqpQueue {
             let mut next_tag = confirms.next_tag.lock().await;
             let tag = *next_tag;
             if mandatory {
-                let mut headers = FieldTable::new();
+                let mut headers = headers;
                 headers.insert(seq_header(), FieldValue::from(tag.to_string()));
                 prop.with_headers(headers);
             }
@@ -447,6 +456,13 @@ impl Message for AmqpMessage {
         self.content_type.as_deref()
     }
 
+    fn headers(&self) -> Vec<(&str, &str)> {
+        self.headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect()
+    }
+
     async fn ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
         let args = BasicAckArguments {
             delivery_tag: self.delivery_tag,
@@ -488,6 +504,7 @@ impl AsyncConsumer for Consumer {
             delivery_tag: deliver.delivery_tag(),
             content,
             content_type: basic_properties.content_type().cloned(),
+            headers: get_headers(&basic_properties),
         });
 
         task::spawn(async move {
@@ -854,4 +871,21 @@ async fn to_disconnected_fn(queue: Arc<AmqpQueue>) {
 /// To get the header name of the delivery tag.
 fn seq_header() -> FieldName {
     FieldName::try_from(SEQ_HEADER).unwrap()
+}
+
+/// To get the string headers except the internal sequence header.
+fn get_headers(props: &BasicProperties) -> Vec<(String, String)> {
+    let headers = match props.headers() {
+        None => return vec![],
+        Some(headers) => headers,
+    };
+    headers
+        .as_ref()
+        .iter()
+        .filter(|(name, _)| name.as_ref().as_str() != SEQ_HEADER)
+        .filter_map(|(name, value)| match String::try_from(value.clone()) {
+            Err(_) => None,
+            Ok(value) => Some((name.as_ref().clone(), value)),
+        })
+        .collect()
 }

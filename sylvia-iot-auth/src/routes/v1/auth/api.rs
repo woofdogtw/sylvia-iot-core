@@ -5,7 +5,7 @@ use axum::{
     response::IntoResponse,
 };
 use axum_extra::headers::authorization::{Bearer, Credentials};
-use log::error;
+use tracing::error;
 
 use sylvia_iot_corelib::{err::ErrResp, http::Json};
 

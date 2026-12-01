@@ -27,27 +27,29 @@ This module:
 You can simply mount sylvia-iot-coremgr into your axum App:
 
 ```rust
+use std::{error::Error as StdError, net::SocketAddr};
+
 use axum::Router;
-use clap::App as ClapApp;
-use std::net::SocketAddr;
+use clap::Command;
+use tokio::net::TcpListener;
+
 use sylvia_iot_coremgr::{libs, routes};
-use tokio::{self, net::TcpListener};
+use sylvia_iot_corelib::client_config;
 
 #[tokio::main]
-async fn main() -> std::io::Result<()> {
-    let args = ClapApp::new("your-project-name").get_matches();
+async fn main() -> Result<(), Box<dyn StdError>> {
+    let mut args = Command::new("your-project-name");
+    args = client_config::reg_args(args);
+    args = libs::config::reg_args(args);
+    let args = args.get_matches();
 
+    let client_conf = client_config::read_args(&args);
     let conf = libs::config::read_args(&args);
-    let coremgr_state = match routes::new_state("/coremgr", &conf).await {
-        Err(e) => {
-            println!("Error: {}", e);
-            return Ok(());
-        },
-        Ok(state) => state,
-    };
+    let coremgr_state = routes::new_state("/coremgr", &conf, &client_conf).await?;
     let app = Router::new().merge(routes::new_service(&coremgr_state));
-    let listener = match TcpListener::bind("0.0.0.0:1080").await.unwrap();
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await
+    let listener = TcpListener::bind("0.0.0.0:1080").await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
+    Ok(())
 }
 ```
 

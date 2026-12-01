@@ -8,7 +8,7 @@ use axum::{
     response::IntoResponse,
 };
 use jiff::Timestamp;
-use log::{error, warn};
+use tracing::{error, warn};
 
 use sylvia_iot_corelib::{
     constants::ContentType,

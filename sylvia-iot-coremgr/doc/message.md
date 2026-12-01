@@ -4,7 +4,7 @@
 
 These messages are used from `coremgr` to `data` module(s) with **unicast** and **reliable** queues.
 
-The messages are [Protocol Buffers](https://protobuf.dev/) `DataMsg` defined in [`proto/sylvia-iot-coremgr.proto`](../proto/sylvia-iot-coremgr.proto) with the `application/x-protobuf` content type, and the kind is one of the `kind` fields. The `data` module also accepts JSON messages without content type from previous versions. The Protocol Buffers messages have the same fields as JSON messages with the following differences:
+The messages are [Protocol Buffers](https://protobuf.dev/) `DataMsg` defined in [`proto/sylvia-iot-coremgr.proto`](../proto/sylvia-iot-coremgr.proto) with the `application/x-protobuf` content type, and the kind is one of the `kind` fields. The `data` module also accepts JSON messages without content type from previous versions. Messages may have the W3C `traceparent` header (AMQP headers or MQTT 5 user properties) to continue the traces of OpenTelemetry. The Protocol Buffers messages have the same fields as JSON messages with the following differences:
 
 - Field names are in snake case, such as `data_id` for `dataId`.
 - Times are milliseconds since the Unix epoch (`int64`) instead of RFC 3339 strings.

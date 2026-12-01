@@ -29,20 +29,25 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 
 ## 共同設定
 
-| JSON5                 | 命令列參數            | 環境變數               | 預設值 | 說明 |
-| -                     | -                     | -                      | -      | - |
-| log.level             | log.level             | LOG_LEVEL              | info   | Log 等級。參照範例 |
-| log.style             | log.style             | LOG_STYLE              | json   | Log 樣式。參照範例 |
-| server.httpPort       | log.httpport          | SERVER_HTTP_PORT       | 1080   | HTTP 監聽連接埠 |
-| server.httpsPort      | log.httpsport         | SERVER_HTTPS_PORT      | 1443   | HTTPS 監聽連接埠 |
-| server.cacertFile     | log.cacertfile        | SERVER_CACERT_FILE     |        | HTTPS 根憑證擋位置 |
-| server.certFile       | log.certfile          | SERVER_CERT_FILE       |        | HTTPS 憑證擋位置 |
-| server.keyFile        | log.keyfile           | SERVER_KEY_FILE        |        | HTTPS 私鑰位置 |
-| server.staticPath     | log.static            | SERVER_STATIC_PATH     |        | 靜態檔案目錄位置 |
-| client.connectTimeout | client.connecttimeout | CLIENT_CONNECT_TIMEOUT | 10000  | HTTP 和訊息佇列用戶端的連線逾時（毫秒） |
-| client.readTimeout    | client.readtimeout    | CLIENT_READ_TIMEOUT    | 30000  | HTTP 用戶端兩次讀取之間的閒置逾時（毫秒） |
-| client.cacertFile     | client.cacertfile     | CLIENT_CACERT_FILE     |        | HTTP 和訊息佇列用戶端信任的 CA 憑證檔位置 |
-| client.insecure       | client.insecure       | CLIENT_INSECURE        | false  | HTTP 和訊息佇列用戶端跳過伺服器憑證驗證 |
+| JSON5                    | 命令列參數               | 環境變數                   | 預設值 | 說明 |
+| -                        | -                        | -                          | -      | - |
+| log.level                | log.level                | LOG_LEVEL                  | info   | Log 等級。參照範例 |
+| log.style                | log.style                | LOG_STYLE                  | json   | Log 樣式。參照範例 |
+| log.filter               | log.filter               | LOG_FILTER                 |        | Log 過濾規則，取代 `log.level` |
+| server.httpPort          | log.httpport             | SERVER_HTTP_PORT           | 1080   | HTTP 監聽連接埠 |
+| server.httpsPort         | log.httpsport            | SERVER_HTTPS_PORT          | 1443   | HTTPS 監聽連接埠 |
+| server.cacertFile        | log.cacertfile           | SERVER_CACERT_FILE         |        | HTTPS 根憑證擋位置 |
+| server.certFile          | log.certfile             | SERVER_CERT_FILE           |        | HTTPS 憑證擋位置 |
+| server.keyFile           | log.keyfile              | SERVER_KEY_FILE            |        | HTTPS 私鑰位置 |
+| server.staticPath        | log.static               | SERVER_STATIC_PATH         |        | 靜態檔案目錄位置 |
+| client.connectTimeout    | client.connecttimeout    | CLIENT_CONNECT_TIMEOUT     | 10000  | HTTP 和訊息佇列用戶端的連線逾時（毫秒） |
+| client.readTimeout       | client.readtimeout       | CLIENT_READ_TIMEOUT        | 30000  | HTTP 用戶端兩次讀取之間的閒置逾時（毫秒） |
+| client.cacertFile        | client.cacertfile        | CLIENT_CACERT_FILE         |        | HTTP 和訊息佇列用戶端信任的 CA 憑證檔位置 |
+| client.insecure          | client.insecure          | CLIENT_INSECURE            | false  | HTTP 和訊息佇列用戶端跳過伺服器憑證驗證 |
+| telemetry.endpoint       | telemetry.endpoint       | TELEMETRY_ENDPOINT         |        | 匯出 span 的 OTLP HTTP endpoint |
+| telemetry.apiSampleRatio | telemetry.apisampleratio | TELEMETRY_API_SAMPLE_RATIO | 1.0    | HTTP 請求 span 的取樣率 |
+| telemetry.mqSampleRatio  | telemetry.mqsampleratio  | TELEMETRY_MQ_SAMPLE_RATIO  | 0.01   | 訊息佇列 span 的取樣率 |
+| telemetry.mqPropagation  | telemetry.mqpropagation  | TELEMETRY_MQ_PROPAGATION   | true   | 透過訊息佇列的 header 傳遞 trace context |
 
 ### 詳細說明
 
@@ -52,6 +57,12 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
     - `client.cacertFile` 是 PEM 檔，除了系統的 CA 憑證之外，也信任檔案裡的憑證。用於自簽憑證。
     - `client.insecure` 會跳過所有伺服器憑證的驗證，**只用於開發和測試**。
     - 沒有設定 `client.cacertFile` 和 `client.insecure` 時，用戶端使用預設的憑證驗證方式。
+- `log.filter` 使用 [`EnvFilter` 語法](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html)，例如 `info,sylvia_iot_broker::libs::mq=debug`。只有設定 `log.filter` 時才會印出第三方套件的 log。
+- 在 span 裡的 log 會帶 `traceId`、`spanId`（`json`）或 ` trace=...`（`log4j`），讓 Grafana 可以在 Loki 的 log 與 Tempo 的 trace 之間互相跳轉。
+- `telemetry` 以 OTLP over HTTP 匯出 span（例如 Grafana Alloy 或 Tempo 的 4318 port）。沒有設定 `telemetry.endpoint` 就不會匯出。
+    - HTTP 請求與訊息佇列的訊息使用不同的取樣率（0.0 到 1.0）。延續其他服務傳來的 trace 時，沿用原本的取樣決定。
+    - `telemetry.mqPropagation` 會在訊息加上 W3C `traceparent` header（AMQP headers 或 MQTT 5 user properties），讓 trace 跨服務延續。
+- 管理員可以用 `GET/PATCH /telemetry` 讀取與修改執行中行程的 `logFilter`、`apiSampleRatio`、`mqSampleRatio`、`mqPropagation`。每個行程一個，和 `/metrics` 一樣，合併版（`sylvia-iot-core`、router）的所有服務共用同一份設定。只影響收到請求的行程，重啟後恢復設定值。
 
 ## API Scopes
 
@@ -68,7 +79,7 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 
 ## 認證服務（auth）
 
-| JSON5                         | 命令列參數                           | 環境變數                            | 預設值                       | 說明 |
+| JSON5                         | 命令列參數                      | 環境變數                        | 預設值                    | 說明 |
 | -                             | -                               | -                               | -                         | - |
 | auth.db.engine                | auth.db.engine                  | AUTH_DB_ENGINE                  | sqlite                    | 使用的資料庫種類 |
 | auth.db.mongodb.url           | auth.db.mongodb.url             | AUTH_DB_MONGODB_URL             | mongodb://localhost:27017 | MongoDB 連線的 URL |

@@ -2,7 +2,7 @@
 
 use axum::{Extension, extract::State, http::StatusCode, response::IntoResponse};
 use jiff::{SignedDuration, Timestamp};
-use log::error;
+use tracing::error;
 
 use sylvia_iot_corelib::{
     err::ErrResp,

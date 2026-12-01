@@ -19,8 +19,8 @@ use serde::{self, Deserialize};
 use serde_json::{Map, Value};
 use tower::{Layer, Service};
 
-use general_mq::{Queue, queue::GmqQueue};
-use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, strings};
+use general_mq::{MsgProps, Queue, queue::GmqQueue};
+use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, strings, telemetry};
 
 use super::BODY_LIMIT;
 use crate::libs::mq::msg::{self, Message as _};
@@ -211,7 +211,10 @@ where
                     err_message,
                 })),
             };
-            let _ = q.send_msg(msg.encode_to_vec(), Some(msg::PROTOBUF)).await;
+            let props = MsgProps::new()
+                .content_type(Some(msg::PROTOBUF))
+                .headers(telemetry::mq_headers());
+            let _ = q.send_msg(msg.encode_to_vec(), props).await;
             Ok(res)
         })
     }
@@ -224,6 +227,7 @@ async fn get_token(
 ) -> Result<GetTokenInfo, String> {
     let token_req = match client
         .request(reqwest::Method::GET, auth_uri)
+        .headers(telemetry::http_headers())
         .header(reqwest::header::AUTHORIZATION, auth_token)
         .build()
     {

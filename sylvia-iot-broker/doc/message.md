@@ -13,6 +13,7 @@ JSON messages are sent without content type and Protocol Buffers messages are se
 - The broker receives both formats from applications and networks.
 - The broker sends messages to an application or a network in its `format` (`json` by default, see `format` of applications and networks in [api.md](api.md)). The `dldata-resp` uses the format of the corresponding `dldata`.
 - The control channel and the data channel use Protocol Buffers. The receivers also accept JSON messages from previous versions.
+- Messages may have the W3C `traceparent` header (AMQP headers or MQTT 5 user properties) to continue the traces of OpenTelemetry. Receivers can ignore it.
 
 The Protocol Buffers messages have the same fields as JSON messages with the following differences:
 

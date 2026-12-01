@@ -44,6 +44,8 @@ use std::{
 };
 use tower::{Layer, Service};
 
+use sylvia_iot_corelib::telemetry;
+
 use crate::util::err::ErrResp;
 
 #[derive(Clone)]
@@ -146,6 +148,7 @@ where
 
             let token_req = match client
                 .request(reqwest::Method::GET, auth_uri.as_str())
+                .headers(telemetry::http_headers())
                 .header(reqwest::header::AUTHORIZATION, token.as_str())
                 .build()
             {

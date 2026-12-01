@@ -13,7 +13,7 @@ use tokio::time;
 
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueueOptions, MqttConnection, MqttConnectionOptions,
-    MqttQueueOptions, Queue, QueueOptions,
+    MqttQueueOptions, MsgProps, Queue, QueueOptions,
     connection::GmqConnection,
     queue::{GmqQueue, Message, MessageHandler, Status as QueueStatus},
 };
@@ -315,7 +315,7 @@ async fn run(config: &Config, queue: Queue, start_us: i64) -> Result<()> {
             data: format!("{:016x}", i & 0xffff_ffff_ffff_ffff),
             extension: Map::new(),
         })?;
-        if let Err(e) = queue.send_msg(payload, None).await {
+        if let Err(e) = queue.send_msg(payload, MsgProps::new()).await {
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let diff = (Timestamp::now().as_microsecond() - start_us) as u64;

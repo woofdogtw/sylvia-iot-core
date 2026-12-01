@@ -23,7 +23,8 @@ use crate::{
     ERROR_CAPACITY, Error, SharedError, StatusCell,
     connection::{GmqConnection, Status as ConnStatus},
     queue::{
-        EventHandler, GmqQueue, Message, MessageHandler, QUEUE_NAME_PATTERN, Status, name_validate,
+        EventHandler, GmqQueue, Message, MessageHandler, MsgProps, QUEUE_NAME_PATTERN, Status,
+        name_validate,
     },
 };
 
@@ -130,15 +131,10 @@ impl MqttQueue {
 
     /// To check if the message can be sent without exceeding the maximum packet size. This can be
     /// used before spawning a task to send the message.
-    pub fn check_msg_size(
-        &self,
-        payload_len: usize,
-        content_type: Option<&str>,
-    ) -> Result<(), Error> {
+    pub fn check_msg_size(&self, payload_len: usize, props: &MsgProps) -> Result<(), Error> {
         let topic_len = self.topic().len();
-        let content_type_len = content_type.map(|ct| ct.len());
         let max = self.conn.max_outgoing_size();
-        let size = publish_packet_size(topic_len, content_type_len, payload_len, self.qos());
+        let size = publish_packet_size(topic_len, props_len(props), payload_len, self.qos());
         match size > max {
             false => Ok(()),
             true => Err(Error::PacketTooLarge),
@@ -267,14 +263,14 @@ impl GmqQueue for MqttQueue {
     async fn send_msg(
         &self,
         payload: Vec<u8>,
-        content_type: Option<&str>,
+        props: MsgProps,
     ) -> Result<(), Box<dyn StdError + Send + Sync>> {
         if self.opts.is_recv {
             return Err(Box::new(Error::QueueIsReceiver));
         }
         // rumqttc closes the connection when writing an oversized packet, and the messages pending in
         // the connection will be lost.
-        self.check_msg_size(payload.len(), content_type)?;
+        self.check_msg_size(payload.len(), &props)?;
         if self.status() != Status::Connected {
             return Err(Box::new(Error::NotConnected));
         }
@@ -285,9 +281,10 @@ impl GmqQueue for MqttQueue {
         };
 
         let mut options = PublishOptions::new(self.qos());
-        if let Some(content_type) = content_type {
+        if props.content_type.is_some() || props.headers.len() > 0 {
             options = options.properties(PublishProperties {
-                content_type: Some(content_type.to_string()),
+                content_type: props.content_type,
+                user_properties: props.headers,
                 ..Default::default()
             });
         }
@@ -412,6 +409,17 @@ impl Message for MqttMessage {
             .and_then(|props| props.content_type.as_deref())
     }
 
+    fn headers(&self) -> Vec<(&str, &str)> {
+        match self.packet.properties.as_ref() {
+            None => vec![],
+            Some(props) => props
+                .user_properties
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect(),
+        }
+    }
+
     async fn ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
         self.send_ack().await
     }
@@ -524,15 +532,22 @@ fn gen_topic(opts: &MqttQueueOptions) -> String {
     opts.name.clone()
 }
 
+/// To calculate the length of the properties in the same way as rumqttc.
+fn props_len(props: &MsgProps) -> usize {
+    // Content type: identifier (1 byte) + string length (2 bytes) + string.
+    let content_type_len = props.content_type.as_ref().map_or(0, |ct| 1 + 2 + ct.len());
+    // User property: identifier (1 byte) + key length (2 bytes) + key + value length (2 bytes) +
+    // value.
+    let headers_len: usize = props
+        .headers
+        .iter()
+        .map(|(name, value)| 1 + 2 + name.len() + 2 + value.len())
+        .sum();
+    content_type_len + headers_len
+}
+
 /// To calculate the size of the Publish packet in the same way as rumqttc.
-fn publish_packet_size(
-    topic_len: usize,
-    content_type_len: Option<usize>,
-    payload_len: usize,
-    qos: QoS,
-) -> usize {
-    // The content type property: identifier (1 byte) + string length (2 bytes) + string.
-    let props_len = content_type_len.map_or(0, |len| 1 + 2 + len);
+fn publish_packet_size(topic_len: usize, props_len: usize, payload_len: usize, qos: QoS) -> usize {
     // Topic length (2 bytes) + topic + packet identifier (QoS > 0) + properties length + properties
     // + payload.
     let len = 2

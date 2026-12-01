@@ -14,10 +14,11 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{self, Map, Value};
 use tokio::{sync::watch, task, time};
+use tracing::Instrument;
 use url::Url;
 
 use general_mq::{
-    Error as GmqError, Queue,
+    Error as GmqError, MsgProps, Queue,
     queue::{
         EventHandler as QueueEventHandler, GmqQueue, Message, MessageHandler, Status as QueueStatus,
     },
@@ -25,7 +26,7 @@ use general_mq::{
 
 use sylvia_iot_corelib::{
     msg::{self as msg_util, Format},
-    timestamp,
+    telemetry, timestamp,
 };
 
 use super::{
@@ -351,10 +352,12 @@ impl ApplicationMgr {
             .encode_to_vec(),
         };
         let queue = { (*self.dldata.lock().unwrap()).clone() };
-        queue.check_msg_size(payload.len(), self.opts.format.content_type())?;
-        let content_type = self.opts.format.content_type();
+        let props = MsgProps::new()
+            .content_type(self.opts.format.content_type())
+            .headers(telemetry::mq_headers());
+        queue.check_msg_size(payload.len(), &props)?;
         task::spawn(async move {
-            let _ = queue.send_msg(payload, content_type).await;
+            let _ = queue.send_msg(payload, props).await;
         });
         Ok(())
     }
@@ -398,6 +401,14 @@ impl QueueEventHandler for MgrMqEventHandler {
 impl MessageHandler for MgrMqEventHandler {
     // Validate and decode data.
     async fn on_message(&self, queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
+        let span = telemetry::mq_span(queue.name(), &msg.headers());
+        self.handle_message(queue, msg).instrument(span).await
+    }
+}
+
+impl MgrMqEventHandler {
+    /// To handle the message in the span of the message.
+    async fn handle_message(&self, queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
         const _FN_NAME: &'static str = "ApplicationMgr.on_message";
 
         let queue_name = queue.name();

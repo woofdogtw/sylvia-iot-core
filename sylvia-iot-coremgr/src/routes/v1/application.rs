@@ -13,10 +13,10 @@ use bytes::{Bytes, BytesMut};
 use csv::WriterBuilder;
 use futures_util::StreamExt;
 use hex;
-use log::error;
 use reqwest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Deserializer, Map, Value};
+use tracing::error;
 use url::Url;
 
 use sylvia_iot_broker::libs::mq::MAX_DATA_MSG_SIZE;
@@ -24,7 +24,7 @@ use sylvia_iot_corelib::{
     err::ErrResp,
     http::{Json, Path},
     msg::Format,
-    strings,
+    strings, telemetry,
 };
 
 use super::{
@@ -250,6 +250,7 @@ async fn post_application(
     let builder = client
         .request(reqwest::Method::POST, api_path)
         .headers(headers)
+        .headers(telemetry::http_headers())
         .json(&body);
     let api_req = match builder.build() {
         Err(e) => {
@@ -681,6 +682,7 @@ async fn patch_application(
         let uri = format!("{}/api/v1/application/{}", broker_base, application_id);
         let mut builder = client
             .request(reqwest::Method::PATCH, uri)
+            .headers(telemetry::http_headers())
             .header(reqwest::header::AUTHORIZATION, &token)
             .json(&request::PatchApplicationBody { data: patch_data });
         if let Some(content_type) = headers.get(header::CONTENT_TYPE) {
@@ -1212,6 +1214,7 @@ async fn check_application_code_inner(
     let uri = format!("{}/api/v1/application/count", broker_base);
     let req = match client
         .request(reqwest::Method::GET, uri)
+        .headers(telemetry::http_headers())
         .header(reqwest::header::AUTHORIZATION, token)
         .query(&[("unit", unit_id), ("code", code)])
         .build()

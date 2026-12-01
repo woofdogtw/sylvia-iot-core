@@ -6,6 +6,16 @@ use async_trait::async_trait;
 use regex::Regex;
 use tokio::sync::{broadcast, watch};
 
+/// The properties of a message to send.
+#[derive(Clone, Debug, Default)]
+#[non_exhaustive]
+pub struct MsgProps {
+    /// The content type of the payload.
+    pub content_type: Option<String>,
+    /// The headers. AMQP sends them as message headers and MQTT sends them as user properties.
+    pub headers: Vec<(String, String)>,
+}
+
 /// Queue status.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Status {
@@ -76,11 +86,11 @@ pub trait GmqQueue: Send + Sync {
     /// To close the queue.
     async fn close(&mut self) -> Result<(), Box<dyn StdError + Send + Sync>>;
 
-    /// To send a message with the optional content type (for **senders** only).
+    /// To send a message with the properties (for **senders** only).
     async fn send_msg(
         &self,
         payload: Vec<u8>,
-        content_type: Option<&str>,
+        props: MsgProps,
     ) -> Result<(), Box<dyn StdError + Send + Sync>>;
 }
 
@@ -92,6 +102,11 @@ pub trait Message: Send + Sync {
 
     /// To get the content type of the payload if the sender sets it.
     fn content_type(&self) -> Option<&str>;
+
+    /// To get the headers that the sender sets.
+    fn headers(&self) -> Vec<(&str, &str)> {
+        vec![]
+    }
 
     /// Use this if the message is processed successfully.
     async fn ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>>;
@@ -118,6 +133,31 @@ pub trait EventHandler: Send + Sync {
 pub trait MessageHandler: Send + Sync {
     /// Triggered for new incoming [`Message`]s.
     async fn on_message(&self, queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>);
+}
+
+impl MsgProps {
+    /// To create properties without the content type and headers.
+    pub fn new() -> Self {
+        MsgProps::default()
+    }
+
+    /// To set the content type.
+    pub fn content_type(mut self, value: Option<&str>) -> Self {
+        self.content_type = value.map(|v| v.to_string());
+        self
+    }
+
+    /// To add a header.
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_string(), value.to_string()));
+        self
+    }
+
+    /// To set all headers.
+    pub fn headers(mut self, value: Vec<(String, String)>) -> Self {
+        self.headers = value;
+        self
+    }
 }
 
 /// To validate the queue name.

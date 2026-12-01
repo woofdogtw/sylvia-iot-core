@@ -68,6 +68,7 @@ tower-http = { version = "0.7.1", default-features = false, features = [
     "normalize-path",
     "timeout",
 ] }
+tracing = "0.1.44"
 url = "2.5.9"
 
 [dev-dependencies]
