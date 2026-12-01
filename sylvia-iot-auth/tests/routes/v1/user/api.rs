@@ -1464,6 +1464,7 @@ pub fn delete_admin(context: &mut SpecContext<TestState>) -> Result<(), String> 
                     scope: None,
                     client_id: client_id.to_string(),
                     user_id: user_id.to_string(),
+                    pkce: None,
                 })
                 .await?;
         }

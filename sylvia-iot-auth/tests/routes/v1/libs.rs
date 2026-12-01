@@ -36,6 +36,8 @@ struct PostLoginStateParam<'a> {
     scope: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     state: Option<&'a str>,
+    code_challenge: &'a str,
+    code_challenge_method: &'a str,
 }
 
 #[derive(Debug, Serialize)]
@@ -45,6 +47,8 @@ struct PostAuthorizeRequest<'a> {
     client_id: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     scope: Option<&'a str>,
+    code_challenge: &'a str,
+    code_challenge_method: &'a str,
     session_id: &'a str,
     allow: &'a str,
 }
@@ -66,6 +70,7 @@ struct PostTokenRequest<'a> {
     redirect_uri: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     client_id: Option<&'a str>,
+    code_verifier: &'a str,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +117,8 @@ pub fn get_token_client_id(
         client_id,
         scope,
         state: Some("/"),
+        code_challenge: crate::TEST_CODE_CHALLENGE,
+        code_challenge_method: "S256",
     };
     let state = serde_urlencoded::to_string(state).unwrap();
     let params = PostLoginRequest {
@@ -153,6 +160,8 @@ pub fn get_token_client_id(
         client_id,
         scope,
         redirect_uri: crate::TEST_REDIRECT_URI,
+        code_challenge: crate::TEST_CODE_CHALLENGE,
+        code_challenge_method: "S256",
         session_id: session_id.as_str(),
         allow: "yes",
     };
@@ -193,6 +202,7 @@ pub fn get_token_client_id(
             None => Some(client_id),
             Some(_) => None,
         },
+        code_verifier: crate::TEST_CODE_VERIFIER,
     };
     let mut req = server.post("/auth/oauth2/token").form(&params);
     if let Some(secret) = client_secret {

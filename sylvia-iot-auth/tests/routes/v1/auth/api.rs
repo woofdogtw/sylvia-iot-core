@@ -246,6 +246,7 @@ fn test_post_logout(runtime: &Runtime, state: &routes::State) -> Result<(), Stri
             client_id: "public".to_string(),
             redirect_uri: crate::TEST_REDIRECT_URI.to_string().to_string(),
             user_id: "user".to_string(),
+            pkce: None,
         };
         if let Err(e) = state.model.authorization_code().add(&code).await {
             return Err(format!("add authorization code user 1 error: {}", e));

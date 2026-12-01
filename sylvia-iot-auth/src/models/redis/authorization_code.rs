@@ -32,6 +32,7 @@ struct Schema {
     client_id: String,
     #[serde(rename = "userId")]
     user_id: String,
+    pkce: Option<String>,
 }
 
 const PREFIX: &'static str = "auth:authorizationCode:";
@@ -66,6 +67,7 @@ pub async fn get(
         scope: code.scope,
         client_id: code.client_id,
         user_id: code.user_id,
+        pkce: code.pkce,
     }))
 }
 
@@ -80,6 +82,7 @@ pub async fn add(
         scope: code.scope.clone(),
         client_id: code.client_id.to_string(),
         user_id: code.user_id.to_string(),
+        pkce: code.pkce.clone(),
     };
     let item_str = serde_json::to_string(&code)?;
     let _: () = conn

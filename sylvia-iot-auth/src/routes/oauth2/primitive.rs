@@ -3,7 +3,7 @@ use std::{borrow::Cow, sync::Arc};
 use async_trait::async_trait;
 use jiff::{SignedDuration, Timestamp};
 use oxide_auth::primitives::{
-    grant::{Extensions, Grant},
+    grant::{Extensions, Grant, Value},
     issuer::{IssuedToken, RefreshedToken, TokenType},
     registrar::{BoundClient, ClientUrl, ExactUrl, PreGrant, RegisteredUrl, RegistrarError},
     scope::Scope,
@@ -13,6 +13,7 @@ use tracing::error;
 
 use sylvia_iot_corelib::strings;
 
+use super::endpoint;
 use crate::models::{
     Model,
     access_token::{self, AccessToken, QueryCond as AccessTokenQuery},
@@ -117,9 +118,13 @@ impl Primitive {
 
 #[async_trait]
 impl Authorizer for Primitive {
-    async fn authorize(&mut self, grant: Grant) -> Result<String, ()> {
+    async fn authorize(&mut self, mut grant: Grant) -> Result<String, ()> {
         const FN_NAME: &'static str = "authorize";
 
+        let pkce = grant
+            .extensions
+            .remove(&endpoint::pkce())
+            .and_then(|value| value.into_private_value().ok().flatten());
         let scope = grant.scope.to_string();
         let code = AuthorizationCode {
             code: strings::randomstring(SECRET_LEN),
@@ -131,6 +136,7 @@ impl Authorizer for Primitive {
             },
             client_id: grant.client_id,
             user_id: grant.owner_id,
+            pkce,
         };
 
         match self.model.authorization_code().add(&code).await {
@@ -166,6 +172,10 @@ impl Authorizer for Primitive {
             return Ok(None);
         }
 
+        let mut extensions = Extensions::new();
+        if let Some(pkce) = auth_code.pkce {
+            extensions.set(&endpoint::pkce(), Value::private(Some(pkce)));
+        }
         Ok(Some(Grant {
             owner_id: auth_code.user_id,
             client_id: auth_code.client_id,
@@ -190,7 +200,7 @@ impl Authorizer for Primitive {
                 Ok(uri) => uri,
             },
             until: to_chrono(&auth_code.expires_at),
-            extensions: Extensions::new(),
+            extensions,
         }))
     }
 }

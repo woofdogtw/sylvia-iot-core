@@ -37,13 +37,36 @@ your own user account and client, you can do so using the CLI, or you can follow
   **/network/redirect**, you can set the redirect URI as
   `["http://localhost/network/redirect","https://network.example.com/network/redirect"]`.
 
+## PKCE
+
+All clients must use [**PKCE**](https://www.rfc-editor.org/rfc/rfc7636) (Proof Key for Code
+Exchange) with the `S256` method in the authorization code flow, including clients with secrets.
+For each login, the client generates a random `code_verifier`, sends its hash `code_challenge` when
+starting the flow, and sends the `code_verifier` when exchanging the authorization code for the
+token. Someone who steals the authorization code cannot get the token without the `code_verifier`.
+
+- `code_verifier`: 43 to 128 characters of `A-Z`, `a-z`, `0-9`, `-`, `.`, `_` and `~`, such as 32
+  random bytes in base64url without padding.
+- `code_challenge`: `BASE64URL(SHA256(code_verifier))` without padding.
+
+You can generate them with openssl:
+
+```shell
+CODE_VERIFIER=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
+CODE_CHALLENGE=$(printf '%s' "$CODE_VERIFIER" | openssl dgst -sha256 -binary | openssl base64 | tr '+/' '-_' | tr -d '=')
+```
+
+The following examples use the values in RFC 7636: the `code_verifier`
+`dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk` and the `code_challenge`
+`E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`. Use new values for each login in your applications.
+
 ## Using Browser and Curl
 
 Here, we will explain how to log in with your account credentials and obtain a session ID to access
 the authorization page and obtain the token. The following examples use the user account and client
 created in the [**Quick Start**](../guide/quick.md) guide.
 
-Open your browser and enter the URL `http://localhost:1080/auth/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public`
+Open your browser and enter the URL `http://localhost:1080/auth/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256`
 
 Enter your account credentials. If you are redirected to the authorization page, it means you have
 successfully logged in. The page will display the API scopes required by this client. If you agree,
@@ -58,7 +81,7 @@ The `code` in the URL is the authorization code. You need to use the curl comman
 to obtain the token:
 
 ```shell
-curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&code=62a801a7d6ceaf2d1018cbac60a6b3d1744295016214bfec6214397d73368278&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public'
+curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&code=62a801a7d6ceaf2d1018cbac60a6b3d1744295016214bfec6214397d73368278&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 ```
 
 If you see the following message, it means you have obtained the token (your content will be
@@ -74,7 +97,7 @@ If you want to use the curl command to assist with your program development, you
 steps. First, use the following command to log in and obtain the session ID:
 
 ```shell
-curl -v -X POST http://localhost:1080/auth/oauth2/login -d 'state=response_type%3Dcode%26client_id%3Dpublic%26redirect_uri%3Dhttp%253A%252F%252Flocalhost%253A1080%252Fauth%252Foauth2%252Fredirect&account=admin&password=admin'
+curl -v -X POST http://localhost:1080/auth/oauth2/login -d 'state=response_type%3Dcode%26client_id%3Dpublic%26redirect_uri%3Dhttp%253A%252F%252Flocalhost%253A1080%252Fauth%252Foauth2%252Fredirect%26code_challenge%3DE9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM%26code_challenge_method%3DS256&account=admin&password=admin'
 ```
 
 If you see the response like this (your content will be slightly different):
@@ -83,7 +106,7 @@ If you see the response like this (your content will be slightly different):
 < HTTP/1.1 302 Found
 < content-length: 0
 < access-control-allow-credentials: true
-< location: /auth/oauth2/authorize?response_type=code&client_id=public&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a
+< location: /auth/oauth2/authorize?response_type=code&client_id=public&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a
 < vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 < access-control-expose-headers: location
 < date: Sat, 15 Jul 2023 04:25:21 GMT
@@ -93,7 +116,7 @@ Keep the content of `session_id` from the **location** field and use it in the n
 within 60 seconds:
 
 ```shell
-curl -v -X POST http://localhost:1080/auth/oauth2/authorize -d 'allow=yes&session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a&client_id=public&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect'
+curl -v -X POST http://localhost:1080/auth/oauth2/authorize -d 'allow=yes&session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a&client_id=public&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'
 ```
 
 If you see the response like this (your content will be slightly different):
@@ -112,7 +135,7 @@ The `code` in the **location** field is the authorization code. You need to use 
 within 30 seconds to obtain the token:
 
 ```shell
-curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&code=eee02ae34b6c93f955ebf244bccec2b7e6534e1a8dc451a2ed92a790be7b14bb&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public'
+curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&code=eee02ae34b6c93f955ebf244bccec2b7e6534e1a8dc451a2ed92a790be7b14bb&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 ```
 
 If you see the following message, it means you have obtained the token (your content will be
@@ -135,6 +158,10 @@ Here are the endpoints involved in the OAuth2 authentication flow:
         - `scope`: (**Optional**) The requested scope of access.
         - `state`: (**Optional**) Will be included when receiving the authorization code. Generally
           used to retain the previous page information for returning after login.
+        - `code_challenge`: The PKCE code challenge.
+        - `code_challenge_method`: Must be `S256`.
+    - Redirects with the `invalid_request` error if `code_challenge` is missing or
+      `code_challenge_method` is not `S256`.
 - `GET /auth/oauth2/login`
     - Displays the account login page.
     - Query parameters will be automatically populated from the previous step.
@@ -176,10 +203,14 @@ Here are the endpoints involved in the OAuth2 authentication flow:
           grant.
         - `code`: The value of the authorization code. For `authorization_code` only.
         - `redirect_uri`: The redirect URI of the client. For `authorization_code` only.
+        - `code_verifier`: The PKCE code verifier of the `code_challenge`. For
+          `authorization_code` only.
         - `client_id`: Client identifier. For clients without secrets.
         - `scope`: (**Optional**) The requested scopes of access. For `client_credentials` only.
     - Clients with secrets must use HTTP Basic authentication (`Authorization: Basic` with
       `client_id:client_secret`) instead of `client_id`.
+    - The endpoint responds the `invalid_request` error if the `code_verifier` is missing or does
+      not match the `code_challenge`.
     - The client credentials grant requires a client with a secret. The token is issued to the
       owner of the client without a refresh token.
     - Response content:
@@ -221,6 +252,8 @@ For the client authorization page, please reserve the following variables:
       corresponds to the information from the `POST /login` endpoint.
 - Other parameters should be referred to as described in the `GET /auth/oauth2/authorize` endpoint
   section.
+    - `code_challenge` and `code_challenge_method` must be posted with other parameters. Templates
+      of previous versions need to add them.
 
 You can choose to implement the login or authorization web page content and provide the following
 parameters in the [**Configuration File**](../guide/configuration.md):

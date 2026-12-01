@@ -20,7 +20,7 @@ use oxide_auth_async::code_grant;
 use serde_urlencoded;
 use tera::{Context, Tera};
 use tracing::{error, warn};
-use url::Url;
+use url::{Url, form_urlencoded};
 
 use sylvia_iot_corelib::{constants::ContentType, http::Json, strings};
 
@@ -383,6 +383,9 @@ pub async fn authorize(
     if let Some(ref state) = state {
         context.insert("state", state);
     }
+    for key in ["code_challenge", "code_challenge_method"] {
+        context.insert(key, &req.extension(key));
+    }
     let page = match tera.render(TMPL_GRANT, &context) {
         Err(e) => {
             let err_str = e.to_string();
@@ -615,11 +618,31 @@ async fn check_auth_params(
             }
         },
     }
-    Ok(())
+
+    // PKCE with the S256 method is required for all clients.
+    match (req.code_challenge.as_ref(), req.code_challenge_method.as_deref()) {
+        (None, _) => Err(redirect_invalid_request(
+            &req.redirect_uri,
+            "code_challenge required",
+        )),
+        (Some(_), Some("S256")) => Ok(()),
+        (Some(_), _) => Err(redirect_invalid_request(
+            &req.redirect_uri,
+            "code_challenge_method must be S256",
+        )),
+    }
 }
 
 fn redirect_invalid_scope(redirect_uri: &str) -> Response {
     resp_found(format!("{}?error=invalid_scope", redirect_uri))
+}
+
+fn redirect_invalid_request(redirect_uri: &str, description: &str) -> Response {
+    let description: String = form_urlencoded::byte_serialize(description.as_bytes()).collect();
+    resp_found(format!(
+        "{}?error=invalid_request&error_description={}",
+        redirect_uri, description
+    ))
 }
 
 fn redirect_server_error(fn_name: &str, redirect_uri: &str, description: Option<&str>) -> Response {

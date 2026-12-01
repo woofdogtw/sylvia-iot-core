@@ -137,6 +137,7 @@ pub fn add_none(context: &mut SpecContext<TestState>) -> Result<(), String> {
         scope: None,
         client_id: "client_id_add".to_string(),
         user_id: "user_id_add".to_string(),
+        pkce: None,
     };
     if let Err(e) = runtime.block_on(async { authorization_code::add(pool, &code).await }) {
         return Err(format!("add error: {}", e.to_string()));
@@ -167,6 +168,7 @@ pub fn add_some(context: &mut SpecContext<TestState>) -> Result<(), String> {
         scope: Some("scope_add".to_string()),
         client_id: "client_id_add".to_string(),
         user_id: "user_id_add".to_string(),
+        pkce: Some("challengeS".to_string()),
     };
     if let Err(e) = runtime.block_on(async { authorization_code::add(pool, &code).await }) {
         return Err(format!("add error: {}", e.to_string()));
@@ -197,6 +199,7 @@ pub fn del(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "client_id_del".to_string(),
         redirect_uri: "redirect_uri_del".to_string(),
         user_id: "user_id_del".to_string(),
+        pkce: None,
     };
     let cond = QueryCond {
         code: Some(&code.code),

@@ -68,6 +68,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -83,6 +85,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -98,6 +102,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "id".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -113,6 +119,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -128,6 +136,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: Some("scope3".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -143,6 +153,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: Some("\\".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -152,12 +164,38 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         INVALID_SCOPE,
     )?;
 
+    // PKCE with the S256 method is required.
+    for (challenge, method) in [
+        (None, Some("S256")),
+        (Some(crate::TEST_CODE_CHALLENGE), None),
+        (Some(crate::TEST_CODE_CHALLENGE), Some("plain")),
+    ] {
+        let params = request::GetAuthRequest {
+            response_type: "code".to_string(),
+            redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+            client_id: "public".to_string(),
+            scope: None,
+            state: None,
+            code_challenge: challenge.map(|v| v.to_string()),
+            code_challenge_method: method.map(|v| v.to_string()),
+        };
+        test_get_auth(
+            runtime,
+            routes_state,
+            Some(&params),
+            StatusCode::FOUND,
+            INVALID_REQUEST,
+        )?;
+    }
+
     let params = request::GetAuthRequest {
         response_type: "code".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(runtime, routes_state, Some(&params), StatusCode::FOUND, "")?;
 
@@ -167,6 +205,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: Some("scope1".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(runtime, routes_state, Some(&params), StatusCode::FOUND, "")
 }
@@ -210,6 +250,8 @@ pub fn get_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_login(
         runtime,
@@ -226,6 +268,8 @@ pub fn get_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_login(
         runtime,
@@ -242,6 +286,8 @@ pub fn get_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_login(
         runtime,
@@ -258,6 +304,8 @@ pub fn get_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: Some("scope1".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_login(
         runtime,
@@ -273,8 +321,10 @@ pub fn get_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let app = Router::new().merge(routes::new_service(routes_state));
     let server = TestServer::new(app);
     let raw_state = format!(
-        "response_type=code&client_id=public&{}&state=\"><script>alert(1)</script>&allow=yes",
-        serde_urlencoded::to_string([("redirect_uri", crate::TEST_REDIRECT_URI)]).unwrap()
+        "response_type=code&client_id=public&{}&code_challenge={}&code_challenge_method=S256\
+         &state=\"><script>alert(1)</script>&allow=yes",
+        serde_urlencoded::to_string([("redirect_uri", crate::TEST_REDIRECT_URI)]).unwrap(),
+        crate::TEST_CODE_CHALLENGE
     );
     let req = server
         .get("/auth/oauth2/login")
@@ -328,6 +378,8 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_login(
         runtime,
@@ -345,6 +397,8 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_login(
         runtime,
@@ -362,6 +416,8 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_login(
         runtime,
@@ -388,6 +444,8 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_login(
         runtime,
@@ -405,6 +463,8 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: Some("scope1".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_login(
         runtime,
@@ -420,8 +480,10 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let app = Router::new().merge(routes::new_service(routes_state));
     let server = TestServer::new(app);
     let raw_state = format!(
-        "response_type=code&client_id=public&{}&allow=yes",
-        serde_urlencoded::to_string([("redirect_uri", crate::TEST_REDIRECT_URI)]).unwrap()
+        "response_type=code&client_id=public&{}&code_challenge={}&code_challenge_method=S256\
+         &allow=yes",
+        serde_urlencoded::to_string([("redirect_uri", crate::TEST_REDIRECT_URI)]).unwrap(),
+        crate::TEST_CODE_CHALLENGE
     );
     let req = server
         .post("/auth/oauth2/login")
@@ -434,6 +496,7 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(resp.status_code()).to_equal(StatusCode::FOUND)?;
     let location = read_location(&resp)?;
     expect(location.as_str().contains("allow=")).to_equal(false)?;
+    expect(location.as_str().contains(crate::TEST_CODE_CHALLENGE)).to_equal(true)?;
     expect(location.as_str().contains("session_id=")).to_equal(true)
 }
 
@@ -449,6 +512,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -471,6 +536,25 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         INVALID_REQUEST,
     )?;
 
+    // PKCE is required.
+    let params = request::GetAuthorizeRequest {
+        response_type: "code".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        client_id: "public".to_string(),
+        scope: None,
+        state: None,
+        session_id: session_id.clone(),
+        code_challenge: None,
+        code_challenge_method: None,
+    };
+    test_get_authorize(
+        runtime,
+        routes_state,
+        Some(&params),
+        StatusCode::FOUND,
+        INVALID_REQUEST,
+    )?;
+
     let params = request::GetAuthorizeRequest {
         response_type: "type".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
@@ -478,6 +562,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(
         runtime,
@@ -494,6 +580,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(
         runtime,
@@ -510,6 +598,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(
         runtime,
@@ -526,6 +616,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(
         runtime,
@@ -542,6 +634,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: Some("scope3".to_string()),
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(
         runtime,
@@ -558,6 +652,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(runtime, routes_state, Some(&params), StatusCode::OK, "")?;
 
@@ -568,6 +664,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: Some("scope1".to_string()),
         state: Some("public-state".to_string()),
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(runtime, routes_state, Some(&params), StatusCode::OK, "")?;
 
@@ -578,6 +676,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: Some("scope1".to_string()),
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(runtime, routes_state, Some(&params), StatusCode::OK, "")?;
 
@@ -589,6 +689,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: Some("\"><script>alert(1)</script>".to_string()),
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let app = Router::new().merge(routes::new_service(routes_state));
     let server = TestServer::new(app);
@@ -615,6 +717,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -645,6 +749,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -662,6 +768,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -679,6 +787,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -696,6 +806,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(runtime, routes_state, Some(&params), StatusCode::OK, "")?;
 
@@ -705,6 +817,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -727,6 +841,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -744,6 +860,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -761,6 +879,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(runtime, routes_state, Some(&params), StatusCode::OK, "")?;
 
@@ -770,6 +890,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -792,6 +914,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: Some("no".to_string()),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -809,6 +933,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: Some("no".to_string()),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -826,6 +952,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: Some("public-state".to_string()),
         session_id: session_id.clone(),
         allow: Some(ALLOW_VALUE.to_string()),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     // The session is removed after denying.
     test_post_authorize(
@@ -842,6 +970,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -865,6 +995,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: Some(ALLOW_VALUE.to_string()),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -881,6 +1013,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         client_id: "private".to_string(),
         scope: Some("scope1".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -956,6 +1090,8 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     // The first login upgrades the hash with a new salt, and the second login keeps them.
     let mut upgraded: Option<(String, String)> = None;
@@ -1186,6 +1322,8 @@ pub fn post_login_limit(context: &mut SpecContext<TestState>) -> Result<(), Stri
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let login = |auth: (&str, &str), status: StatusCode, error: &str| {
         test_post_login(
@@ -1458,6 +1596,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1473,6 +1612,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "code".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1488,6 +1628,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: "uri".to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1503,6 +1644,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1518,6 +1660,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("id".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1533,6 +1676,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("private".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1548,6 +1692,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1558,11 +1703,48 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         "",
     )?;
 
+    // The code verifier is required and must match the code challenge.
+    let wrong_verifier = format!("{}x", &crate::TEST_CODE_VERIFIER[1..]);
+    for verifier in [None, Some(wrong_verifier.as_str())] {
+        let mut params = request::PostTokenRequest {
+            grant_type: "authorization_code".to_string(),
+            code: "public".to_string(),
+            redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+            client_id: Some("public".to_string()),
+            code_verifier: verifier.map(|v| v.to_string()),
+        };
+        test_post_token(
+            runtime,
+            routes_state,
+            Some(&mut params),
+            None,
+            StatusCode::BAD_REQUEST,
+            INVALID_REQUEST,
+        )?;
+    }
+    // Confidential clients also need PKCE.
+    let mut params = request::PostTokenRequest {
+        grant_type: "authorization_code".to_string(),
+        code: "private".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        client_id: None,
+        code_verifier: None,
+    };
+    test_post_token(
+        runtime,
+        routes_state,
+        Some(&mut params),
+        Some("Basic cHJpdmF0ZTpwcml2YXRl"),
+        StatusCode::BAD_REQUEST,
+        INVALID_REQUEST,
+    )?;
+
     let mut params = request::PostTokenRequest {
         grant_type: "type".to_string(),
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1578,6 +1760,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "code".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1593,6 +1776,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: "uri".to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1608,6 +1792,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1623,6 +1808,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("id".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1638,6 +1824,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1653,6 +1840,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("private".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1668,6 +1856,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -2047,6 +2236,7 @@ pub fn middleware_api_scope(context: &mut SpecContext<TestState>) -> Result<(), 
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     let public_token = test_post_token(
         runtime,
@@ -2537,6 +2727,8 @@ fn test_post_token(
                     client_id: "public".to_string(),
                     scope: None,
                     state: None,
+                    code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+                    code_challenge_method: Some("S256".to_string()),
                 };
                 if params.code.as_str() == "private" {
                     auth_params.client_id = "private".to_string();
@@ -2563,6 +2755,8 @@ fn test_post_token(
                     state: None,
                     session_id: session_id.to_string(),
                     allow: Some(ALLOW_VALUE.to_string()),
+                    code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+                    code_challenge_method: Some("S256".to_string()),
                 };
                 if params.code.as_str() == "private" {
                     body.client_id = "private".to_string();
@@ -2715,6 +2909,7 @@ fn test_post_refresh(
                     code: params.refresh_token.clone(),
                     redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
                     client_id: None,
+                    code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
                 };
                 if params.refresh_token.as_str() == "public" {
                     body.code = "public".to_string();

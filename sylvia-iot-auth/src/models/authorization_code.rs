@@ -14,6 +14,8 @@ pub struct AuthorizationCode {
     pub scope: Option<String>,
     pub client_id: String,
     pub user_id: String,
+    /// The PKCE challenge data encoded by oxide-auth.
+    pub pkce: Option<String>,
 }
 
 /// The query condition to get item(s).

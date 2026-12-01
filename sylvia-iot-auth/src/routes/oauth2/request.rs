@@ -24,6 +24,8 @@ pub struct GetAuthRequest {
     pub redirect_uri: String,
     pub scope: Option<String>,
     pub state: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -45,6 +47,8 @@ pub struct AuthorizationRequest {
     redirect_uri: String,
     scope: Option<String>,
     state: Option<String>,
+    code_challenge: Option<String>,
+    code_challenge_method: Option<String>,
     session_id: String,
     allow: Option<String>,
 }
@@ -57,7 +61,8 @@ pub struct AccessTokenRequest {
     code: Option<String>,         // for authorization code grant flow
     redirect_uri: Option<String>, // for authorization code grant flow
     client_id: Option<String>,
-    scope: Option<String>, // for client credentials grant flow
+    scope: Option<String>,         // for client credentials grant flow
+    code_verifier: Option<String>, // for authorization code grant flow
 }
 
 #[derive(Deserialize, Serialize)]
@@ -197,8 +202,13 @@ impl OxideAuthorizationRequest for AuthorizationRequest {
         Some(Cow::from(&self.response_type))
     }
 
-    fn extension(&'_ self, _key: &str) -> Option<Cow<'_, str>> {
-        None
+    fn extension(&'_ self, key: &str) -> Option<Cow<'_, str>> {
+        let value = match key {
+            "code_challenge" => self.code_challenge.as_ref(),
+            "code_challenge_method" => self.code_challenge_method.as_ref(),
+            _ => None,
+        };
+        value.map(|v| Cow::from(v.as_str()))
     }
 }
 
@@ -267,8 +277,11 @@ impl OxideAccessTokenRequest for AccessTokenRequest {
         Some(Cow::from(&self.grant_type))
     }
 
-    fn extension(&'_ self, _key: &str) -> Option<Cow<'_, str>> {
-        None
+    fn extension(&'_ self, key: &str) -> Option<Cow<'_, str>> {
+        match key {
+            "code_verifier" => self.code_verifier.as_ref().map(|v| Cow::from(v.as_str())),
+            _ => None,
+        }
     }
 
     fn allow_credentials_in_body(&self) -> bool {

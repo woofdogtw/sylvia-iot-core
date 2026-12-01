@@ -33,6 +33,7 @@ struct Schema {
     client_id: String,
     #[serde(rename = "userId")]
     user_id: String,
+    pkce: Option<String>,
     #[serde(rename = "createdAt")]
     created_at: DateTime,
 }
@@ -79,6 +80,7 @@ impl AuthorizationCodeModel for Model {
                 scope: item.scope,
                 client_id: item.client_id,
                 user_id: item.user_id,
+                pkce: item.pkce,
             }));
         }
         Ok(None)
@@ -92,6 +94,7 @@ impl AuthorizationCodeModel for Model {
             scope: code.scope.clone(),
             client_id: code.client_id.clone(),
             user_id: code.user_id.clone(),
+            pkce: code.pkce.clone(),
             created_at: to_bson_time(&(code.expires_at - SignedDuration::from_secs(EXPIRES))),
         };
         self.conn

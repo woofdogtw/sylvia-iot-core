@@ -25,6 +25,7 @@ struct Schema {
     scope: Option<String>,
     client_id: String,
     user_id: String,
+    pkce: Option<String>,
 }
 
 const TABLE_NAME: &'static str = "authorization_code";
@@ -35,6 +36,7 @@ const FIELDS: &'static [&'static str] = &[
     "scope",
     "client_id",
     "user_id",
+    "pkce",
 ];
 const TABLE_INIT_SQL: &'static str = "\
     CREATE TABLE IF NOT EXISTS authorization_code (\
@@ -44,6 +46,7 @@ const TABLE_INIT_SQL: &'static str = "\
     scope TEXT,\
     client_id TEXT NOT NULL,\
     user_id TEXT NOT NULL,\
+    pkce TEXT,\
     PRIMARY KEY (code))";
 
 impl Model {
@@ -92,6 +95,7 @@ impl AuthorizationCodeModel for Model {
             scope: row.scope,
             client_id: row.client_id,
             user_id: row.user_id,
+            pkce: row.pkce,
         }))
     }
 
@@ -106,6 +110,7 @@ impl AuthorizationCodeModel for Model {
             .push_bind(code.scope.as_deref())
             .push_bind(code.client_id.as_str())
             .push_bind(code.user_id.as_str())
+            .push_bind(code.pkce.as_deref())
             .push_unseparated(")");
         let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())

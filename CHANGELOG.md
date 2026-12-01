@@ -52,6 +52,8 @@
 - **sylvia-iot-auth**: The client credentials grant uses the flow of `oxide-auth`. Client secrets are compared in constant time, and refresh tokens are not issued (RFC 6749 section 4.4.3).
 - **sylvia-iot-auth**: Unverified users cannot log in, use tokens or refresh tokens.
 - **sylvia-iot-auth**: `DELETE /user/{userId}` also deletes clients, tokens (including tokens issued to the user's clients), authorization codes and login sessions of the user.
+- **sylvia-iot-auth**: All clients must use PKCE (RFC 7636) with the `S256` method in the authorization code flow, including clients with secrets. `GET /oauth2/auth` takes `code_challenge` and `code_challenge_method`, and `POST /oauth2/token` takes `code_verifier`. Custom grant page templates must post `code_challenge` and `code_challenge_method`.
+- **sylvia-iot-coremgr-cli**: `login` uses PKCE.
 - **sylvia-iot-coremgr**: `DELETE /user/{userId}` also deletes units owned by the user, including their resources in the broker and message brokers.
 - **sylvia-iot-broker**: Write APIs respond `err_broker_not_unit_owner` to unit members who are not the owner instead of `*_not_exist` or `404`, and `DELETE` APIs respond `404` instead of `204` for nonexistent resources and non-members.
 - **sylvia-iot-broker**: The control channel (`broker.ctrl.*`) and the data channel (`broker.data`) use Protocol Buffers. Receivers still accept JSON messages from previous versions.

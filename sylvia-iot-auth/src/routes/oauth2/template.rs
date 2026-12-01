@@ -105,6 +105,12 @@ pub const GRANT: &'static str= "\
         {% if state %}
             <input type=\"hidden\" name=\"state\" value=\"{{state}}\">\
         {% endif %}
+        {% if code_challenge %}
+            <input type=\"hidden\" name=\"code_challenge\" value=\"{{code_challenge}}\">\
+        {% endif %}
+        {% if code_challenge_method %}
+            <input type=\"hidden\" name=\"code_challenge_method\" value=\"{{code_challenge_method}}\">\
+        {% endif %}
         <div class=\"row\">\
             <button type=\"submit\" class=\"btn btn-primary btn-block\" onclick=\"document.getElementById('allow').value='{{allow_value}}';\">Accept</button>\
             <button type=\"submit\" class=\"btn btn-block\" onclick=\"document.getElementById('allow').value='no';\">Deny</button>\
