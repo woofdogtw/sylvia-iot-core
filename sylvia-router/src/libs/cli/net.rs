@@ -133,6 +133,8 @@ struct WanConf {
     static4: Option<Static4>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pppoe: Option<Pppoe>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    metric: Option<u32>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -252,6 +254,13 @@ pub fn reg_args(cmd: Command) -> Command {
                         .help("PPPoE password")
                         .num_args(1)
                         .required_if_eq("type", "pppoe"),
+                )
+                .arg(
+                    Arg::new("metric")
+                        .long("metric")
+                        .help("Route metric. The default metric follows the WAN order")
+                        .num_args(1)
+                        .value_parser(clap::value_parser!(u32)),
                 ),
         )
         .subcommand(Command::new("lan.get").about("Get LAN configurations"))
@@ -519,6 +528,7 @@ async fn wan_set(
                 }),
                 _ => None,
             },
+            metric: args.get_one::<u32>("metric").copied(),
         },
     };
     let client = Client::new();

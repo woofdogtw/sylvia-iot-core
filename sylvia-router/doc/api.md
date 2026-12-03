@@ -275,6 +275,7 @@ Get all WAN interface configurations.
             - *object* `pppoe`: (**required when type=pppoe**)
                 - *string* `username`: The user name.
                 - *string* `password`: The password.
+            - *number* `metric`: (**present when it is set manually**) The route metric. The default metric follows the WAN order of the configuration (100 for the first WAN, 101 for the second, and so on).
         - *object* `conn4`: The IPv4 connection information when the interface is up. Any empty field means no configurations or it is not connected.
             - *string* `address`: The IP address CIDR.
             - *string* `gateway`: The gateway address.
@@ -353,8 +354,11 @@ Set one WAN interface configurations.
         - *string* `gateway`: The gateway address.
         - *string[]* `dns`: DNS server addresses.
     - *object* `pppoe`: (**required when type=pppoe**)
-        - *string* `username`: The user name.
+        - *string* `username`: The user name. It is case-sensitive, and leading and trailing spaces are removed.
         - *string* `password`: The password.
+    - *number* `metric`: (**optional**) The route metric (1 to 4294967295) of the default routes. Smaller metrics are preferred. The default metric follows the WAN order of the configuration (100 for the first WAN, 101 for the second, and so on).
+
+With PPPoE, the WAN interface itself has no IP address.
 
 - **Example**
 

@@ -16,6 +16,8 @@ const INVALID_ADDR_MSG: &'static str =
     "cannot be broadcast, link local, loopback, multicast, unspecified address";
 const LEASE_TIME_SEC_MAX: usize = 604800;
 const LEASE_TIME_SEC_MIN: usize = 60;
+/// The route metric of the first WAN. The following WANs use the next numbers in order.
+const WAN_METRIC_BASE: u32 = 100;
 
 /// `GET /{base}/api/v1/net/wan`
 pub async fn get_wan(State(state): State<AppState>) -> impl IntoResponse {
@@ -23,8 +25,8 @@ pub async fn get_wan(State(state): State<AppState>) -> impl IntoResponse {
 
     match task::spawn_blocking(move || {
         let mut res = response::GetWan { data: vec![] };
-        for iface in state.config.wan.iter() {
-            let (conf, conn4) = match network::get_wan_conf(iface.name.as_str()) {
+        for (index, iface) in state.config.wan.iter().enumerate() {
+            let (mut conf, conn4) = match network::get_wan_conf(iface.name.as_str()) {
                 Err(e) => {
                     error!("[{}] command error: {}", FN_NAME, e);
                     return Err(ErrResp::ErrRsc(Some(format!("command error: {}", e))));
@@ -37,6 +39,9 @@ pub async fn get_wan(State(state): State<AppState>) -> impl IntoResponse {
                     Some(info) => info,
                 },
             };
+            if conf.metric == Some(auto_wan_metric(index)) {
+                conf.metric = None;
+            }
 
             res.data.push(response::GetWanData {
                 wan_id: iface.name.clone(),
@@ -72,27 +77,32 @@ pub async fn put_wan(
         return Err(ErrResp::ErrParam(Some(e)));
     };
 
-    let mut wan_ifname = "".to_string();
-    for wan in state.config.wan.iter() {
-        if wan.name.eq(&param.wan_id) {
-            wan_ifname = wan.ifname.clone();
-            break;
-        }
-    }
-    if wan_ifname.len() == 0 {
-        return Err(ErrResp::ErrNotFound(None));
-    }
+    let (index, wan_ifname) = match state
+        .config
+        .wan
+        .iter()
+        .enumerate()
+        .find(|(_, wan)| wan.name.eq(&param.wan_id))
+    {
+        None => return Err(ErrResp::ErrNotFound(None)),
+        Some((index, wan)) => (index, wan.ifname.clone()),
+    };
+    let metric = body.data.metric.unwrap_or(auto_wan_metric(index));
+    let pppoe_ifname = network::pppoe_ifname(index);
 
     match task::spawn_blocking(move || {
-        match network::set_wan_conf(param.wan_id.as_str(), wan_ifname.as_str(), &body.data) {
+        match network::set_wan_conf(
+            param.wan_id.as_str(),
+            wan_ifname.as_str(),
+            pppoe_ifname.as_str(),
+            &body.data,
+            metric,
+        ) {
             Err(e) => {
                 error!("[{}] command error: {}", FN_NAME, e);
-                return Err(ErrResp::ErrRsc(Some(format!("command error: {}", e))));
+                Err(ErrResp::ErrRsc(Some(format!("command error: {}", e))))
             }
-            Ok(info) => match info {
-                None => Err(ErrResp::ErrNotFound(None)),
-                Some(_) => Ok(()),
-            },
+            Ok(_) => Ok(()),
         }
     })
     .await
@@ -522,6 +532,10 @@ fn parse_put_wan(data: &mut WanConf) -> Result<(), String> {
             }
         }
     }
+    if data.metric == Some(0) {
+        // IPv6 routes use the default metric 1024 instead of 0.
+        return Err("invalid `metric`: 0".to_string());
+    }
     match data.pppoe.as_ref() {
         None => {
             if data.conf_type.eq(ConnType::PPPOE) {
@@ -529,20 +543,28 @@ fn parse_put_wan(data: &mut WanConf) -> Result<(), String> {
             }
         }
         Some(pppoe) => {
-            if pppoe.username.len() == 0 {
+            // PAP/CHAP user names are case-sensitive, so only leading and trailing spaces are
+            // removed.
+            let username = pppoe.username.trim();
+            if username.len() == 0 {
                 return Err(format!("invalid `pppoe.username`: {}", pppoe.username));
             }
             if pppoe.password.len() == 0 {
                 return Err(format!("invalid `pppoe.password`: {}", pppoe.password));
             }
             data.pppoe = Some(Pppoe {
-                username: pppoe.username.to_lowercase(),
+                username: username.to_string(),
                 password: pppoe.password.clone(),
             })
         }
     }
 
     Ok(())
+}
+
+/// The default route metric of the WAN by its order in the configuration.
+fn auto_wan_metric(index: usize) -> u32 {
+    WAN_METRIC_BASE + index as u32
 }
 
 fn parse_put_lan(data: &LanConf4) -> Result<(), String> {
