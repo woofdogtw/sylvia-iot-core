@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::{DateTime, Document, doc};
 use serde::{Deserialize, Serialize};
@@ -9,6 +8,7 @@ use serde_json::{Map, Value};
 use sylvia_iot_broker::models::{Model, unit::QueryCond};
 
 use super::{super::common::unit as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 /// MongoDB schema.
 #[derive(Debug, Deserialize, Serialize)]
@@ -60,12 +60,12 @@ pub fn get_by_unit_id(context: &mut SpecContext<TestState>) -> Result<(), String
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().unit();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         unit_id: "unit_id_get_none".to_string(),
         code: "code_get_none".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         owner_id: "owner_id_get_none".to_string(),
         member_ids: vec![],
         name: "name_get".to_string(),
@@ -112,8 +112,8 @@ pub fn get_by_unit_id(context: &mut SpecContext<TestState>) -> Result<(), String
     let item = Schema {
         unit_id: "unit_id_get_some".to_string(),
         code: "code_get_some".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         owner_id: "owner_id_get_some".to_string(),
         member_ids: vec!["member_id1".to_string(), "member_id2".to_string()],
         name: "name_get".to_string(),
@@ -206,12 +206,12 @@ pub fn get_by_code(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().unit();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         unit_id: "unit_id_get".to_string(),
         code: "code_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         owner_id: "owner_id_get".to_string(),
         member_ids: vec![],
         name: "name_get".to_string(),
@@ -264,15 +264,15 @@ pub fn get_by_owner_unit(context: &mut SpecContext<TestState>) -> Result<(), Str
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().unit();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let unit_id_get = "unit_id_get";
     let unit_id_not_get = "unit_id_not_get";
     let unit_id_get_other = "unit_id_get_other";
     let item = Schema {
         unit_id: unit_id_get.to_string(),
         code: "code_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         owner_id: "owner_id_get".to_string(),
         member_ids: vec![],
         name: "name_get".to_string(),
@@ -286,8 +286,8 @@ pub fn get_by_owner_unit(context: &mut SpecContext<TestState>) -> Result<(), Str
     let item = Schema {
         unit_id: unit_id_not_get.to_string(),
         code: "code_not_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         owner_id: "owner_id_get".to_string(),
         member_ids: vec![],
         name: "name_get".to_string(),
@@ -301,8 +301,8 @@ pub fn get_by_owner_unit(context: &mut SpecContext<TestState>) -> Result<(), Str
     let item = Schema {
         unit_id: unit_id_get_other.to_string(),
         code: "code_get_other".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         owner_id: "owner_id_get_other".to_string(),
         member_ids: vec![],
         name: "name_get".to_string(),
@@ -353,15 +353,15 @@ pub fn get_by_member_unit(context: &mut SpecContext<TestState>) -> Result<(), St
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().unit();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let unit_id_get = "unit_id_get";
     let unit_id_not_get = "unit_id_not_get";
     let unit_id_get_other = "unit_id_get_other";
     let item = Schema {
         unit_id: unit_id_get.to_string(),
         code: "code_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         owner_id: "owner_id_get".to_string(),
         member_ids: vec!["member_id_get".to_string()],
         name: "name_get".to_string(),
@@ -375,8 +375,8 @@ pub fn get_by_member_unit(context: &mut SpecContext<TestState>) -> Result<(), St
     let item = Schema {
         unit_id: unit_id_not_get.to_string(),
         code: "code_not_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         owner_id: "owner_id_get".to_string(),
         member_ids: vec!["member_id_get".to_string()],
         name: "name_get".to_string(),
@@ -390,8 +390,8 @@ pub fn get_by_member_unit(context: &mut SpecContext<TestState>) -> Result<(), St
     let item = Schema {
         unit_id: unit_id_get_other.to_string(),
         code: "code_get_other".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         owner_id: "owner_id_get_other".to_string(),
         member_ids: vec!["member_id_get_other".to_string()],
         name: "name_get".to_string(),
@@ -531,7 +531,8 @@ pub fn count(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
     let model = state.mongodb.as_ref().unwrap().unit();
 
-    common_test::count(runtime, model)
+    common_test::count(runtime, model)?;
+    common_test::count_nul(runtime, model)
 }
 
 /// Test `list()`.
@@ -572,4 +573,24 @@ pub fn list_cursor(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = state.mongodb.as_ref().unwrap().unit();
 
     common_test::list_cursor(runtime, model)
+}
+
+/// Test `add_member()`.
+pub fn add_member(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.mongodb.as_ref().unwrap().unit();
+
+    common_test::add_member(runtime, model)
+}
+
+/// Test `del_member()`.
+pub fn del_member(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.mongodb.as_ref().unwrap().unit();
+
+    common_test::del_member(runtime, model)
 }

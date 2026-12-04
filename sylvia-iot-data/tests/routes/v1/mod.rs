@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use laboratory::{Suite, describe};
 
 use sylvia_iot_auth::models::Model as AuthModel;
@@ -304,7 +304,7 @@ fn create_users_tokens(state: &mut HashMap<&'static str, TestState>) -> () {
     let runtime = state.runtime.as_ref().unwrap();
     let auth_db = state.auth_db.as_ref().unwrap();
 
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let mut roles = HashMap::<String, bool>::new();
     roles.insert(Role::MANAGER.to_string(), true);

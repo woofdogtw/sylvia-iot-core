@@ -3,15 +3,15 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 /// The item content.
 #[derive(Debug, PartialEq)]
 pub struct ApplicationDlData {
     pub data_id: String,
-    pub proc: DateTime<Utc>,
-    pub resp: Option<DateTime<Utc>>,
+    pub proc: Timestamp,
+    pub resp: Option<Timestamp>,
     pub status: i32,
     pub unit_id: String,
     pub device_id: Option<String>,
@@ -59,8 +59,8 @@ pub struct QueryCond<'a> {
     pub device_id: Option<&'a str>,
     pub network_code: Option<&'a str>,
     pub network_addr: Option<&'a str>,
-    pub proc_gte: Option<DateTime<Utc>>,
-    pub proc_lte: Option<DateTime<Utc>>,
+    pub proc_gte: Option<Timestamp>,
+    pub proc_lte: Option<Timestamp>,
 }
 
 /// The query condition for the list operation.
@@ -77,13 +77,13 @@ pub struct ListQueryCond<'a> {
     /// To get the specified device/data profile.
     pub profile: Option<&'a str>,
     /// To get data greater than and equal to the specified `proc` time.
-    pub proc_gte: Option<DateTime<Utc>>,
+    pub proc_gte: Option<Timestamp>,
     /// To get data less than and equal to the specified `proc` time.
-    pub proc_lte: Option<DateTime<Utc>>,
+    pub proc_lte: Option<Timestamp>,
     /// To get data greater than and equal to the specified `resp` time.
-    pub resp_gte: Option<DateTime<Utc>>,
+    pub resp_gte: Option<Timestamp>,
     /// To get data less than and equal to the specified `resp` time.
-    pub resp_lte: Option<DateTime<Utc>>,
+    pub resp_lte: Option<Timestamp>,
 }
 
 /// The query condition for the update operation.
@@ -94,7 +94,7 @@ pub struct UpdateQueryCond<'a> {
 
 /// The update fields.
 pub struct Updates {
-    pub resp: DateTime<Utc>,
+    pub resp: Timestamp,
     /// The status will be changed for the following cases:
     /// - Zero and positive value changes non-zero status data.
     /// - Negative value changes smaller status value data.
@@ -125,13 +125,15 @@ pub trait ApplicationDlDataModel: Sync {
         cursor: Option<Box<dyn Cursor>>,
     ) -> Result<(Vec<ApplicationDlData>, Option<Box<dyn Cursor>>), Box<dyn StdError>>;
 
-    /// To add an item.
+    /// To add an item. If the item has been added by `update()`, other fields are updated and
+    /// `resp` and `status` are kept.
     async fn add(&self, data: &ApplicationDlData) -> Result<(), Box<dyn StdError>>;
 
     /// To delete one or more items.
     async fn del(&self, cond: &QueryCond) -> Result<(), Box<dyn StdError>>;
 
-    /// To update one or more items.
+    /// To update the result of the item. If the item does not exist, add the item with the
+    /// result only, and `add()` fills other fields later.
     async fn update(
         &self,
         cond: &UpdateQueryCond,

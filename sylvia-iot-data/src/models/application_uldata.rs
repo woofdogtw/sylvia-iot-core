@@ -3,21 +3,21 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 /// The item content.
 #[derive(Debug, PartialEq)]
 pub struct ApplicationUlData {
     pub data_id: String,
-    pub proc: DateTime<Utc>,
-    pub publish: DateTime<Utc>,
+    pub proc: Timestamp,
+    pub publish: Timestamp,
     pub unit_code: Option<String>,
     pub network_code: String,
     pub network_addr: String,
     pub unit_id: String,
     pub device_id: String,
-    pub time: DateTime<Utc>,
+    pub time: Timestamp,
     pub profile: String,
     pub data: String,
     pub extension: Option<Map<String, Value>>,
@@ -59,8 +59,8 @@ pub struct ListOptions<'a> {
 pub struct QueryCond<'a> {
     pub unit_id: Option<&'a str>,
     pub device_id: Option<&'a str>,
-    pub proc_gte: Option<DateTime<Utc>>,
-    pub proc_lte: Option<DateTime<Utc>>,
+    pub proc_gte: Option<Timestamp>,
+    pub proc_lte: Option<Timestamp>,
 }
 
 /// The query condition for the list operation.
@@ -77,17 +77,17 @@ pub struct ListQueryCond<'a> {
     /// To get the specified device/data profile.
     pub profile: Option<&'a str>,
     /// To get data greater than and equal to the specified `proc` time.
-    pub proc_gte: Option<DateTime<Utc>>,
+    pub proc_gte: Option<Timestamp>,
     /// To get data less than and equal to the specified `proc` time.
-    pub proc_lte: Option<DateTime<Utc>>,
+    pub proc_lte: Option<Timestamp>,
     /// To get data greater than and equal to the specified `pub` time.
-    pub pub_gte: Option<DateTime<Utc>>,
+    pub pub_gte: Option<Timestamp>,
     /// To get data less than and equal to the specified `pub` time.
-    pub pub_lte: Option<DateTime<Utc>>,
+    pub pub_lte: Option<Timestamp>,
     /// To get data greater than and equal to the specified `time` time.
-    pub time_gte: Option<DateTime<Utc>>,
+    pub time_gte: Option<Timestamp>,
     /// To get data less than and equal to the specified `time` time.
-    pub time_lte: Option<DateTime<Utc>>,
+    pub time_lte: Option<Timestamp>,
 }
 
 /// Model operations.

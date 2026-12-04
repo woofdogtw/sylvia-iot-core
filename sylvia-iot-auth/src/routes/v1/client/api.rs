@@ -7,8 +7,8 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::Utc;
-use log::{error, warn};
+use jiff::Timestamp;
+use tracing::{error, warn};
 
 use sylvia_iot_corelib::{
     constants::ContentType,
@@ -94,7 +94,7 @@ pub async fn post_client(
         },
     };
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let client_id = strings::random_id(&now, ID_RAND_LEN);
     let mut client = Client {
         client_id: client_id.clone(),
@@ -441,26 +441,31 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
             let mut args = args.split(",");
             let mut sort_cond = vec![];
             while let Some(arg) = args.next() {
-                let mut cond = arg.split(":");
-                let key = match cond.next() {
-                    None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
-                    Some(field) => match field {
-                        "created" => SortKey::CreatedAt,
-                        "modified" => SortKey::ModifiedAt,
-                        "name" => SortKey::Name,
-                        _ => {
-                            return Err(ErrResp::ErrParam(Some(format!(
-                                "invalid sort key {}",
-                                field
-                            ))));
-                        }
-                    },
+                let (field, asc) = match arg.split_once(':') {
+                    None => (arg, None),
+                    Some((field, asc)) => (field, Some(asc)),
                 };
-                let asc = match cond.next() {
+                let key = match field {
+                    "created" => SortKey::CreatedAt,
+                    "modified" => SortKey::ModifiedAt,
+                    "name" => SortKey::Name,
+                    _ => {
+                        return Err(ErrResp::ErrParam(Some(format!(
+                            "invalid sort key {}",
+                            field
+                        ))));
+                    }
+                };
+                let asc = match asc {
                     None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
                     Some(asc) => match asc {
                         "asc" => true,
                         "desc" => false,
+                        _ if asc.contains(':') => {
+                            return Err(ErrResp::ErrParam(Some(
+                                "invalid sort condition".to_string(),
+                            )));
+                        }
                         _ => {
                             return Err(ErrResp::ErrParam(Some(format!(
                                 "invalid sort asc {}",
@@ -469,11 +474,6 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
                         }
                     },
                 };
-                if cond.next().is_some() {
-                    return Err(ErrResp::ErrParam(Some(
-                        "invalid sort condition".to_string(),
-                    )));
-                }
                 sort_cond.push(SortCond { key, asc });
             }
             Ok(sort_cond)
@@ -526,7 +526,7 @@ fn get_updates(
             "at least one parameter".to_string(),
         )));
     }
-    updates.modified_at = Some(Utc::now());
+    updates.modified_at = Some(Timestamp::now());
     Ok(updates)
 }
 

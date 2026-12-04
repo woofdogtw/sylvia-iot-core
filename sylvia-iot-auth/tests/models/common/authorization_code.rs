@@ -1,20 +1,21 @@
-use chrono::{SubsecRound, Utc};
 use laboratory::expect;
 use tokio::runtime::Runtime;
 
 use sylvia_iot_auth::models::authorization_code::{
     AuthorizationCode, AuthorizationCodeModel, QueryCond,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn AuthorizationCodeModel) -> Result<(), String> {
     let code = AuthorizationCode {
         code: "code_add_none".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         redirect_uri: "redirect_uri_add".to_string(),
         scope: None,
         client_id: "client_id_add".to_string(),
         user_id: "user_id_add".to_string(),
+        pkce: None,
     };
     if let Err(e) = runtime.block_on(async { model.add(&code).await }) {
         return Err(format!("model.add() none error: {}", e));
@@ -31,11 +32,12 @@ pub fn add(runtime: &Runtime, model: &dyn AuthorizationCodeModel) -> Result<(), 
 
     let code = AuthorizationCode {
         code: "code_add_some".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         redirect_uri: "redirect_uri_add".to_string(),
         scope: Some("scope".to_string()),
         client_id: "client_id_add".to_string(),
         user_id: "user_id_add".to_string(),
+        pkce: Some("challengeS".to_string()),
     };
     if let Err(e) = runtime.block_on(async { model.add(&code).await }) {
         return Err(format!("model.add() some error: {}", e));
@@ -55,11 +57,12 @@ pub fn add(runtime: &Runtime, model: &dyn AuthorizationCodeModel) -> Result<(), 
 pub fn add_dup(runtime: &Runtime, model: &dyn AuthorizationCodeModel) -> Result<(), String> {
     let code = AuthorizationCode {
         code: "code_add".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         redirect_uri: "redirect_uri_add".to_string(),
         scope: None,
         client_id: "client_id_add".to_string(),
         user_id: "user_id_add".to_string(),
+        pkce: None,
     };
     if let Err(e) = runtime.block_on(async { model.add(&code).await }) {
         return Err(format!("model.add() error: {}", e));
@@ -76,11 +79,12 @@ pub fn del_by_code(runtime: &Runtime, model: &dyn AuthorizationCodeModel) -> Res
     let code_not_del = "code_not_del";
     let mut code = AuthorizationCode {
         code: code_del.to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         redirect_uri: "redirect_uri_del".to_string(),
         scope: None,
         client_id: "client_id_del".to_string(),
         user_id: "user_id_del".to_string(),
+        pkce: None,
     };
     let cond = QueryCond {
         code: Some(code_del),
@@ -115,11 +119,12 @@ pub fn del_twice(runtime: &Runtime, model: &dyn AuthorizationCodeModel) -> Resul
     let code_del = "code_del";
     let code = AuthorizationCode {
         code: code_del.to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         redirect_uri: "redirect_uri_del".to_string(),
         scope: None,
         client_id: "client_id_del".to_string(),
         user_id: "user_id_del".to_string(),
+        pkce: None,
     };
     let cond = QueryCond {
         code: Some(code_del),
@@ -145,11 +150,12 @@ pub fn del_by_client_id(
     let code_not_del = "code_not_del";
     let mut code = AuthorizationCode {
         code: code_del1.to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         redirect_uri: "redirect_uri_del".to_string(),
         scope: None,
         client_id: "client_id_del".to_string(),
         user_id: "user_id_del".to_string(),
+        pkce: None,
     };
     let cond = QueryCond {
         client_id: Some("client_id_del"),
@@ -196,11 +202,12 @@ pub fn del_by_user_id(runtime: &Runtime, model: &dyn AuthorizationCodeModel) -> 
     let code_not_del = "code_not_del";
     let mut code = AuthorizationCode {
         code: code_del1.to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         redirect_uri: "redirect_uri_del".to_string(),
         scope: None,
         client_id: "client_id_del".to_string(),
         user_id: "user_id_del".to_string(),
+        pkce: None,
     };
     let cond = QueryCond {
         user_id: Some("user_id_del"),
@@ -249,11 +256,12 @@ pub fn del_by_user_client(
     let code_not_del = "code_not_del";
     let mut code = AuthorizationCode {
         code: code_del.to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         redirect_uri: "redirect_uri_del".to_string(),
         scope: None,
         client_id: "client_id_del".to_string(),
         user_id: "user_id_del".to_string(),
+        pkce: None,
     };
     let cond = QueryCond {
         client_id: Some("client_id_del"),

@@ -3,6 +3,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use rustls::ClientConfig;
 use url::Url;
 
 use general_mq::{
@@ -18,21 +19,19 @@ const QUEUE_NAME: &'static str = "broker.data";
 pub fn new(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
     host_uri: &Url,
+    tls_config: Option<Arc<ClientConfig>>,
     persistent: bool,
     handler: Arc<dyn EventHandler>,
 ) -> Result<Queue, String> {
-    let conn = get_connection(&conn_pool, host_uri)?;
+    let conn = get_connection(&conn_pool, host_uri, tls_config, None)?;
     let mut queue = match conn {
         Connection::Amqp(conn, counter) => {
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: QUEUE_NAME.to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    persistent,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(QUEUE_NAME.to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .persistent(persistent)
+                    .broadcast(false),
                 &conn,
             );
             {
@@ -42,13 +41,10 @@ pub fn new(
         }
         Connection::Mqtt(conn, counter) => {
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: QUEUE_NAME.to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(QUEUE_NAME.to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 &conn,
             );
             {

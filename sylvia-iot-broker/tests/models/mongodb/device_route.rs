@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::{DateTime, Document, doc};
 use serde::{Deserialize, Serialize};
@@ -8,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sylvia_iot_broker::models::Model;
 
 use super::{super::common::device_route as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 /// MongoDB schema.
 #[derive(Debug, Deserialize, Serialize)]
@@ -69,7 +69,7 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().device_route();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         route_id: "route_id_get".to_string(),
         unit_id: "unit_id_get".to_string(),
@@ -81,8 +81,8 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
         network_code: "network_code_get".to_string(),
         network_addr: "network_addr_get".to_string(),
         profile: "profile_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
     };
     if let Err(e) =
         runtime.block_on(async { conn.collection::<Schema>(COL_NAME).insert_one(item).await })

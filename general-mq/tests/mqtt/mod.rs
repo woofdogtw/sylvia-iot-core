@@ -23,6 +23,12 @@ pub fn suite() -> Suite<TestState> {
             context.it("connect() with timeout", connection::connect_timeout);
             context.it("connect() with reconnect", connection::connect_reconnect);
             context.it("connect() with IPv6", connection::connect_ipv6);
+            context.it("connect() with TLS", connection::connect_tls);
+            context.it("connect_async()", connection::connect_async);
+            context.it(
+                "connect_async() with errors and timeout",
+                connection::connect_async_error,
+            );
 
             context.it("remove_handler()", connection::remove_handler);
 
@@ -42,6 +48,7 @@ pub fn suite() -> Suite<TestState> {
             context.it("connect() with handler", queue::connect_with_handler);
             context.it("connect() after connect()", queue::connect_after_connect);
             context.it("connect() with reconnect", queue::connect_reconnect);
+            context.it("connect_async()", queue::connect_async);
 
             context.it("clear_handler()", queue::clear_handler);
 
@@ -77,6 +84,7 @@ pub fn suite() -> Suite<TestState> {
             context.it("reconnect", queue::reconnect);
 
             context.it("unicast 1 to 1", queue::data_unicast_1to1);
+            context.it("content type", queue::data_content_type);
             context.it("unicast 1 to 3", queue::data_unicast_1to3);
 
             context.it("broadcast 1 to 1", queue::data_broadcast_1to1);
@@ -84,6 +92,8 @@ pub fn suite() -> Suite<TestState> {
 
             context.it_skip("reliable", queue::data_reliable);
             context.it("best effort", queue::data_best_effort);
+            context.it("nack", queue::data_nack);
+            context.it("receive maximum", queue::data_receive_maximum);
             context.it("packet size limit", queue::data_packet_size);
 
             context.after_each(clear_state);

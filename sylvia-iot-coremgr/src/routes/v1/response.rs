@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use sylvia_iot_corelib::msg::Format;
+
 #[derive(Deserialize)]
 pub struct GetTokenInfo {
     pub data: TokenInfo,
@@ -93,6 +95,8 @@ pub struct GetApplicationData {
     pub modified_at: String,
     #[serde(rename = "hostUri")]
     pub host_uri: String,
+    #[serde(default)]
+    pub format: Format,
     pub name: String,
     pub info: Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -147,6 +151,8 @@ pub struct GetNetworkData {
     pub modified_at: String,
     #[serde(rename = "hostUri")]
     pub host_uri: String,
+    #[serde(default)]
+    pub format: Format,
     pub name: String,
     pub info: Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]

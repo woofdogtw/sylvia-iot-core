@@ -9,7 +9,7 @@
 General purposed interfaces for message queues. Now we provide the following implementations:
 
 - AMQP 0-9-1
-- MQTT
+- MQTT 5
 
 By using these classes, you can configure queues with the following properties:
 
@@ -21,6 +21,11 @@ By using these classes, you can configure queues with the following properties:
 - MQTT uses **shared queues** to implement unicast.
 - AMQP uses **confirm channels** to implement reliable publish, and MQTT uses **QoS 1** to
   implement reliable publish/subscribe.
+- The reliable `send_msg()` waits for the AMQP publisher confirm or the MQTT PUBACK. Unicast
+  messages that cannot be routed to a receiver return an error.
+- Receivers **MUST** call `ack()` or `nack()` for every message. The broker stops sending
+  messages after reaching the AMQP `prefetch` or the MQTT `receive_maximum` of unacknowledged
+  messages.
 
 # Relationships of Connections and Queues
 

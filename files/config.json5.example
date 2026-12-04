@@ -2,6 +2,13 @@
     "log": {
         "level": "info",    // none, debug, [info], warn, error
         "style": "log4j",   // [json], log4j
+        //"filter": "info,sylvia_iot_broker::libs::mq=debug",  // EnvFilter syntax, replaces level
+    },
+    "telemetry": {
+        //"endpoint": "http://localhost:4318",  // OTLP HTTP endpoint, spans are not exported if not set
+        "apiSampleRatio": 1.0,      // sampling ratio of HTTP request spans
+        "mqSampleRatio": 0.01,      // sampling ratio of message queue spans
+        "mqPropagation": true,      // propagate the trace context with message queue headers
     },
     "server": {
         "httpPort": 1080,
@@ -10,6 +17,12 @@
         "certFile": "/home/user/rust/conf/certs/sylvia-iot.crt",
         "keyFile": "/home/user/rust/conf/certs/sylvia-iot.key",
         "staticPath": "/home/user/rust/static",
+    },
+    "client": {
+        "connectTimeout": 10000,    // milliseconds
+        "readTimeout": 30000,       // milliseconds
+        //"cacertFile": "/home/user/rust/conf/certs/ca.crt",    // trusted in addition to the system CA
+        "insecure": false,          // skip server certificate verification for development and testing only
     },
     "auth": {
         "db": {
@@ -26,6 +39,15 @@
         "templates": {      // Jinja2 template paths.
             "login": "/home/user/rust/static/login.j2",
             "grant": "/home/user/rust/static/grant.j2",
+        },
+        "unverifiedUser": {
+            "retention": 2592000,   // seconds to keep expired unverified users, default: 2592000 (30 days)
+            "interval": 3600,       // seconds between checks, default: 3600
+        },
+        "login": {
+            "trustedProxies": [],       // reverse proxies (IP or CIDR) to trust X-Forwarded-For, default: []
+            "accountMaxFailures": 5,    // consecutive failures to lock an account, 0 to disable, default: 5
+            "ipMaxAttempts": 20,        // attempts of one IP address per minute, 0 to disable, default: 20
         },
         "apiScopes": {
             "auth.tokeninfo.get": [],
@@ -65,7 +87,7 @@
             },
         },
         "mq": {
-            "prefetch": 100,                            // AMQP prefetch
+            "prefetch": 100,                            // AMQP prefetch, MQTT receive maximum
             "persistent": false,                        // AMQP persistent
             "sharedPrefix": "$share/sylvia-iot-broker/",// MQTT shared subscription prefix
         },
@@ -105,6 +127,12 @@
             "unit.patch": [],
             "unit.delete": [],
             "unit.delete.user": [],
+            "unit.invite.post": [],
+            "unit.invite.get": [],
+            "unit.invite.delete": [],
+            "unit.join.post": [],
+            "unit.member.delete": [],
+            "unit.member.delete.user": [],
             "application.post": [],
             "application.get": [],
             "application.patch": [],
@@ -146,6 +174,8 @@
                 "password": "guest",
                 "ttl": 3600,
                 "length": 10000,
+                "apiScheme": "http",                // management API scheme: [http], https
+                "apiPort": 15672,                   // management API port
             },
             "emqx": {
                 "hosts": [                          // available message broker hosts. empty means unlimited.
@@ -153,6 +183,8 @@
                 ],
                 "apiKey": "key",
                 "apiSecret": "secret",
+                "apiScheme": "http",                // management API scheme: [http], https
+                "apiPort": 18083,                   // management API port
             },
             "rumqttd": {
                 "mqttPort": 1883,
@@ -191,12 +223,12 @@
         "mqChannels": {
             "broker": {                             // broker.data queue
                 "url": "amqp://localhost",
-                "prefetch": 100,                            // AMQP prefetch
+                "prefetch": 100,                            // AMQP prefetch, MQTT receive maximum
                 "sharedPrefix": "$share/sylvia-iot-data/",  // MQTT shared subscription prefix
             },
             "coremgr": {                            // coremgr.data queue
                 "url": "amqp://localhost",
-                "prefetch": 100,                            // AMQP prefetch
+                "prefetch": 100,                            // AMQP prefetch, MQTT receive maximum
                 "sharedPrefix": "$share/sylvia-iot-data/",  // MQTT shared subscription prefix
             },
         },

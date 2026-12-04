@@ -21,6 +21,10 @@ pub struct ManagementOpts {
     pub ttl: Option<usize>,
     /// Default queue length.
     pub length: Option<usize>,
+    /// Management API scheme.
+    pub api_scheme: String,
+    /// Management API port.
+    pub api_port: u16,
 }
 
 /// Policies for `broker.*` queues.
@@ -107,7 +111,10 @@ pub async fn put_user(
     username: &str,
     password: &str,
 ) -> Result<(), ErrResp> {
-    let uri = format!("http://{}:15672/api/users/{}", hostname, username);
+    let uri = format!(
+        "{}://{}:{}/api/users/{}",
+        opts.api_scheme, hostname, opts.api_port, username
+    );
     let req = match client
         .request(Method::PUT, uri)
         .basic_auth(opts.username.as_str(), Some(opts.password.as_str()))
@@ -142,7 +149,10 @@ pub async fn delete_user(
     hostname: &str,
     username: &str,
 ) -> Result<(), ErrResp> {
-    let uri = format!("http://{}:15672/api/users/{}", hostname, username);
+    let uri = format!(
+        "{}://{}:{}/api/users/{}",
+        opts.api_scheme, hostname, opts.api_port, username
+    );
     let req = match client
         .request(Method::DELETE, uri)
         .basic_auth(opts.username.as_str(), Some(opts.password.as_str()))
@@ -176,7 +186,10 @@ pub async fn put_vhost(
     hostname: &str,
     username: &str,
 ) -> Result<(), ErrResp> {
-    let uri = format!("http://{}:15672/api/vhosts/{}", hostname, username);
+    let uri = format!(
+        "{}://{}:{}/api/vhosts/{}",
+        opts.api_scheme, hostname, opts.api_port, username
+    );
     let req = match client
         .request(Method::PUT, uri)
         .basic_auth(opts.username.as_str(), Some(opts.password.as_str()))
@@ -210,7 +223,10 @@ pub async fn delete_vhost(
     hostname: &str,
     username: &str,
 ) -> Result<(), ErrResp> {
-    let uri = format!("http://{}:15672/api/vhosts/{}", hostname, username);
+    let uri = format!(
+        "{}://{}:{}/api/vhosts/{}",
+        opts.api_scheme, hostname, opts.api_port, username
+    );
     let req = match client
         .request(Method::DELETE, uri)
         .basic_auth(opts.username.as_str(), Some(opts.password.as_str()))
@@ -246,8 +262,8 @@ pub async fn put_permissions(
     username: &str,
 ) -> Result<(), ErrResp> {
     let uri = format!(
-        "http://{}:15672/api/permissions/{}/{}",
-        hostname, username, username
+        "{}://{}:{}/api/permissions/{}/{}",
+        opts.api_scheme, hostname, opts.api_port, username, username
     );
     let config_pattern = match q_type {
         QueueType::Application => format!(
@@ -305,8 +321,8 @@ pub async fn get_policies(
     username: &str,
 ) -> Result<BrokerPolicies, ErrResp> {
     let uri = format!(
-        "http://{}:15672/api/policies/{}/sylvia-iot-broker",
-        hostname, username
+        "{}://{}:{}/api/policies/{}/sylvia-iot-broker",
+        opts.api_scheme, hostname, opts.api_port, username
     );
     let req = match client
         .request(Method::GET, uri)
@@ -365,8 +381,8 @@ pub async fn put_policies(
     policies: &BrokerPolicies,
 ) -> Result<(), ErrResp> {
     let uri = format!(
-        "http://{}:15672/api/policies/{}/sylvia-iot-broker",
-        hostname, username
+        "{}://{}:{}/api/policies/{}/sylvia-iot-broker",
+        opts.api_scheme, hostname, opts.api_port, username
     );
     let is_delete = match policies.ttl {
         None | Some(0) => match policies.length {
@@ -438,8 +454,8 @@ pub async fn publish_message(
     payload: String, // Base64
 ) -> Result<(), ErrResp> {
     let uri = format!(
-        "http://{}:15672/api/exchanges/{}/amq.default/publish",
-        hostname, username
+        "{}://{}:{}/api/exchanges/{}/amq.default/publish",
+        opts.api_scheme, hostname, opts.api_port, username
     );
     let body = PostExchangesBody {
         properties: Map::<String, Value>::new(),
@@ -483,8 +499,8 @@ pub async fn stats(
     queue: &str, // uldata,dldata,dldata-resp,dldata-result,ctrl
 ) -> Result<Stats, ErrResp> {
     let uri = format!(
-        "http://{}:15672/api/queues/{}/broker.{}.{}?msg_rates_age=60&msg_rates_incr=5",
-        hostname, username, username, queue
+        "{}://{}:{}/api/queues/{}/broker.{}.{}?msg_rates_age=60&msg_rates_incr=5",
+        opts.api_scheme, hostname, opts.api_port, username, username, queue
     );
     let req = match client
         .request(Method::GET, uri)

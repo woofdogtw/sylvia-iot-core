@@ -1,14 +1,13 @@
 use std::{collections::HashMap, error::Error as StdError};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use laboratory::{SpecContext, expect};
-use sql_builder::{SqlBuilder, quote};
-use sqlx::{AssertSqlSafe, SqlitePool};
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite, SqlitePool};
 
 use sylvia_iot_data::models::{Model, coremgr_opdata::CoremgrOpData};
 
 use super::{super::common::coremgr_opdata as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 struct Db<'a> {
     conn: &'a SqlitePool,
@@ -58,7 +57,7 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let conn = state.sqlite.as_ref().unwrap().get_connection();
-    let sql = SqlBuilder::delete_from(TABLE_NAME).sql().unwrap();
+    let sql = format!("DELETE FROM {}", TABLE_NAME);
     let _ = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await });
 }
 
@@ -190,14 +189,15 @@ pub fn list_cursor(context: &mut SpecContext<TestState>) -> Result<(), String> {
 #[async_trait]
 impl<'a> common_test::Db for Db<'a> {
     async fn get(&self, data_id: &str) -> Result<Option<CoremgrOpData>, Box<dyn StdError>> {
-        let sql = SqlBuilder::select_from(TABLE_NAME)
-            .fields(FIELDS)
-            .and_where_eq("data_id", quote(data_id))
-            .sql()?;
+        let mut builder = QueryBuilder::<Sqlite>::new(format!(
+            "SELECT {} FROM {} WHERE data_id=",
+            FIELDS.join(","),
+            TABLE_NAME
+        ));
+        builder.push_bind(data_id);
 
-        let result: Result<Schema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
-            .fetch_one(self.conn)
-            .await;
+        let result: Result<Schema, sqlx::Error> =
+            builder.build_query_as().fetch_one(self.conn).await;
 
         let row = match result {
             Err(e) => match e {
@@ -209,8 +209,8 @@ impl<'a> common_test::Db for Db<'a> {
 
         Ok(Some(CoremgrOpData {
             data_id: row.data_id,
-            req_time: Utc.timestamp_nanos(row.req_time * 1000000),
-            res_time: Utc.timestamp_nanos(row.res_time * 1000000),
+            req_time: timestamp::from_millis(row.req_time),
+            res_time: timestamp::from_millis(row.res_time),
             latency_ms: row.latency_ms,
             status: row.status,
             source_ip: row.source_ip,

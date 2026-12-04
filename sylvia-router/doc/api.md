@@ -7,6 +7,8 @@ API - Router
 - [Common error codes](#errcode)
 - [Service APIs](#service)
     - [`GET /version` Get service version](#get_version)
+    - [`GET /telemetry` Get telemetry settings](#get_telemetry)
+    - [`PATCH /telemetry` Update telemetry settings](#patch_telemetry)
 - [System APIs](#sys)
     - [`GET /router/api/v1/sys/usage` Get resource usage](#get_sys_usage)
     - [`GET /router/api/v1/sys/time` Get system time](#get_sys_time)
@@ -121,6 +123,68 @@ Get service name and version information.
         1.0.0
         ```
 
+
+## <a name="get_telemetry"></a>Get telemetry settings
+
+Get the log filter and the tracing settings of the process that receives the request. Only **admin** can use this API.
+
+    GET /telemetry
+
+#### Response
+
+- **200 OK**: The settings. Parameters are:
+
+    - *object* `data`:
+        - *string* `logFilter`: The log filter in the `EnvFilter` syntax.
+        - *number* `apiSampleRatio`: The sampling ratio (0.0 to 1.0) of HTTP request spans.
+        - *number* `mqSampleRatio`: The sampling ratio (0.0 to 1.0) of message queue spans.
+        - *boolean* `mqPropagation`: Propagate the trace context with message queue headers.
+
+    - **Example**
+
+        ```json
+        {
+            "data": {
+                "logFilter": "info",
+                "apiSampleRatio": 1.0,
+                "mqSampleRatio": 0.01,
+                "mqPropagation": true
+            }
+        }
+        ```
+
+- **401, 403, 500, 503**: See [Notes](#notes).
+
+## <a name="patch_telemetry"></a>Update telemetry settings
+
+Change the log filter and the tracing settings of the process that receives the request. The changes are lost after restarting, and other processes (such as other replicas) are not changed. Only **admin** can use this API.
+
+    PATCH /telemetry
+
+#### Parameters
+
+- *object* `data`: At least one of the following parameters.
+    - *string* `logFilter`: (**optional**) The log filter in the `EnvFilter` syntax such as `info,sylvia_iot_broker::libs::mq=debug`.
+    - *number* `apiSampleRatio`: (**optional**) The sampling ratio (0.0 to 1.0) of HTTP request spans.
+    - *number* `mqSampleRatio`: (**optional**) The sampling ratio (0.0 to 1.0) of message queue spans.
+    - *boolean* `mqPropagation`: (**optional**) Propagate the trace context with message queue headers.
+
+- **Example**
+
+    ```json
+    {
+        "data": {
+            "logFilter": "info,sylvia_iot_broker::libs::mq=debug",
+            "mqSampleRatio": 0.1
+        }
+    }
+    ```
+
+#### Response
+
+- **204 No Content**
+- **400, 401, 403, 500, 503**: See [Notes](#notes).
+
 # <a name="sys"></a>System APIs
 
 ## <a name="get_sys_usage"></a>Get resource usage
@@ -211,6 +275,7 @@ Get all WAN interface configurations.
             - *object* `pppoe`: (**required when type=pppoe**)
                 - *string* `username`: The user name.
                 - *string* `password`: The password.
+            - *number* `metric`: (**present when it is set manually**) The route metric. The default metric follows the WAN order of the configuration (100 for the first WAN, 101 for the second, and so on).
         - *object* `conn4`: The IPv4 connection information when the interface is up. Any empty field means no configurations or it is not connected.
             - *string* `address`: The IP address CIDR.
             - *string* `gateway`: The gateway address.
@@ -289,8 +354,11 @@ Set one WAN interface configurations.
         - *string* `gateway`: The gateway address.
         - *string[]* `dns`: DNS server addresses.
     - *object* `pppoe`: (**required when type=pppoe**)
-        - *string* `username`: The user name.
+        - *string* `username`: The user name. It is case-sensitive, and leading and trailing spaces are removed.
         - *string* `password`: The password.
+    - *number* `metric`: (**optional**) The route metric (1 to 4294967295) of the default routes. Smaller metrics are preferred. The default metric follows the WAN order of the configuration (100 for the first WAN, 101 for the second, and so on).
+
+With PPPoE, the WAN interface itself has no IP address.
 
 - **Example**
 

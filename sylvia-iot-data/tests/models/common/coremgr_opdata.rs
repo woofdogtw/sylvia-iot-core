@@ -1,12 +1,12 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::SignedDuration;
 use laboratory::expect;
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
 
-use sylvia_iot_corelib::strings;
+use sylvia_iot_corelib::{strings, timestamp};
 use sylvia_iot_data::models::coremgr_opdata::{
     CoremgrOpData, CoremgrOpDataModel, ListOptions, ListQueryCond, QueryCond, SortCond, SortKey,
 };
@@ -20,13 +20,13 @@ pub trait Db {
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn CoremgrOpDataModel, db: &dyn Db) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut body = Map::<String, Value>::new();
     body.insert("key".to_string(), Value::String("value".to_string()));
     let data = CoremgrOpData {
         data_id: strings::random_id(&now, 8),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(2).unwrap(),
+        res_time: now + SignedDuration::from_millis(2),
         latency_ms: 2,
         status: 200,
         source_ip: "::1".to_string(),
@@ -50,11 +50,11 @@ pub fn add(runtime: &Runtime, model: &dyn CoremgrOpDataModel, db: &dyn Db) -> Re
     };
     expect(get_data).to_equal(data)?;
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let data = CoremgrOpData {
         data_id: strings::random_id(&now, 8),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(2).unwrap(),
+        res_time: now + SignedDuration::from_millis(2),
         latency_ms: 2,
         status: 400,
         source_ip: "::1".to_string(),
@@ -81,11 +81,11 @@ pub fn add(runtime: &Runtime, model: &dyn CoremgrOpDataModel, db: &dyn Db) -> Re
 
 /// Test `add()` with duplicate key.
 pub fn add_dup(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let data = CoremgrOpData {
         data_id: strings::random_id(&now, 8),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(2).unwrap(),
+        res_time: now + SignedDuration::from_millis(2),
         latency_ms: 2,
         status: 200,
         source_ip: "::1".to_string(),
@@ -112,11 +112,11 @@ pub fn del_by_user(
     model: &dyn CoremgrOpDataModel,
     db: &dyn Db,
 ) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = CoremgrOpData {
         data_id: "data_id1".to_string(),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(2).unwrap(),
+        res_time: now + SignedDuration::from_millis(2),
         latency_ms: 2,
         status: 200,
         source_ip: "::1".to_string(),
@@ -168,11 +168,11 @@ pub fn del_by_user(
 
 /// Test `del()` twice.
 pub fn del_twice(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let data = CoremgrOpData {
         data_id: "data_id1".to_string(),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(2).unwrap(),
+        res_time: now + SignedDuration::from_millis(2),
         latency_ms: 2,
         status: 200,
         source_ip: "::1".to_string(),
@@ -204,11 +204,11 @@ pub fn del_by_client(
     model: &dyn CoremgrOpDataModel,
     db: &dyn Db,
 ) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = CoremgrOpData {
         data_id: "data_id1".to_string(),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(2).unwrap(),
+        res_time: now + SignedDuration::from_millis(2),
         latency_ms: 2,
         status: 200,
         source_ip: "::1".to_string(),
@@ -264,11 +264,11 @@ pub fn del_by_req(
     model: &dyn CoremgrOpDataModel,
     db: &dyn Db,
 ) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = CoremgrOpData {
         data_id: "data_id1".to_string(),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(2).unwrap(),
+        res_time: now + SignedDuration::from_millis(2),
         latency_ms: 2,
         status: 200,
         source_ip: "::1".to_string(),
@@ -281,20 +281,20 @@ pub fn del_by_req(
         err_message: None,
     };
     let cond = QueryCond {
-        req_gte: Some(now + TimeDelta::try_milliseconds(1).unwrap()),
-        req_lte: Some(now + TimeDelta::try_milliseconds(2).unwrap()),
+        req_gte: Some(now + SignedDuration::from_millis(1)),
+        req_lte: Some(now + SignedDuration::from_millis(2)),
         ..Default::default()
     };
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(1).unwrap();
+        data.req_time = now + SignedDuration::from_millis(1);
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(2).unwrap();
+        data.req_time = now + SignedDuration::from_millis(2);
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(3).unwrap();
+        data.req_time = now + SignedDuration::from_millis(3);
         model.add(&data).await?;
         model.del(&cond).await
     }) {
@@ -332,11 +332,11 @@ pub fn del_by_req(
 
 /// Test `count()`.
 pub fn count(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = CoremgrOpData {
         data_id: "data_id1".to_string(),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(10).unwrap(),
+        res_time: now + SignedDuration::from_millis(10),
         latency_ms: 10,
         status: 200,
         source_ip: "::1".to_string(),
@@ -351,27 +351,27 @@ pub fn count(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), St
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(1);
+        data.res_time = now + SignedDuration::from_millis(9);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(2);
+        data.res_time = now + SignedDuration::from_millis(8);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.client_id = "client_id2".to_string();
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(3);
+        data.res_time = now + SignedDuration::from_millis(7);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.user_id = "user_id2".to_string();
         data.body = Some(Map::new());
         model.add(&data).await?;
         data.data_id = "data_id5".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(6).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(4);
+        data.res_time = now + SignedDuration::from_millis(6);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.user_id = "user_id3".to_string();
         data.client_id = "client_id3".to_string();
         data.status = 400;
@@ -413,8 +413,8 @@ pub fn count(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), St
     expect(count).to_equal(1)?;
 
     let cond = ListQueryCond {
-        req_gte: Some(now + TimeDelta::try_milliseconds(1).unwrap()),
-        req_lte: Some(now + TimeDelta::try_milliseconds(3).unwrap()),
+        req_gte: Some(now + SignedDuration::from_millis(1)),
+        req_lte: Some(now + SignedDuration::from_millis(3)),
         ..Default::default()
     };
     let count = match runtime.block_on(async { model.count(&cond).await }) {
@@ -424,8 +424,8 @@ pub fn count(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), St
     expect(count).to_equal(3)?;
 
     let cond = ListQueryCond {
-        res_gte: Some(now + TimeDelta::try_milliseconds(9).unwrap()),
-        res_lte: Some(now + TimeDelta::try_milliseconds(11).unwrap()),
+        res_gte: Some(now + SignedDuration::from_millis(9)),
+        res_lte: Some(now + SignedDuration::from_millis(11)),
         ..Default::default()
     };
     let count = match runtime.block_on(async { model.count(&cond).await }) {
@@ -448,11 +448,11 @@ pub fn count(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), St
 
 /// Test `list()`.
 pub fn list(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = CoremgrOpData {
         data_id: "data_id1".to_string(),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(10).unwrap(),
+        res_time: now + SignedDuration::from_millis(10),
         latency_ms: 10,
         status: 200,
         source_ip: "::1".to_string(),
@@ -467,27 +467,27 @@ pub fn list(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), Str
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(1);
+        data.res_time = now + SignedDuration::from_millis(9);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(2);
+        data.res_time = now + SignedDuration::from_millis(8);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.client_id = "client_id2".to_string();
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(3);
+        data.res_time = now + SignedDuration::from_millis(7);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.user_id = "user_id2".to_string();
         data.body = Some(Map::new());
         model.add(&data).await?;
         data.data_id = "data_id5".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(6).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(4);
+        data.res_time = now + SignedDuration::from_millis(6);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.user_id = "user_id3".to_string();
         data.client_id = "client_id3".to_string();
         data.status = 400;
@@ -538,8 +538,8 @@ pub fn list(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), Str
     expect(list.len()).to_equal(1)?;
 
     let cond = ListQueryCond {
-        req_gte: Some(now + TimeDelta::try_milliseconds(1).unwrap()),
-        req_lte: Some(now + TimeDelta::try_milliseconds(3).unwrap()),
+        req_gte: Some(now + SignedDuration::from_millis(1)),
+        req_lte: Some(now + SignedDuration::from_millis(3)),
         ..Default::default()
     };
     opts.cond = &cond;
@@ -550,8 +550,8 @@ pub fn list(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), Str
     expect(list.len()).to_equal(3)?;
 
     let cond = ListQueryCond {
-        res_gte: Some(now + TimeDelta::try_milliseconds(9).unwrap()),
-        res_lte: Some(now + TimeDelta::try_milliseconds(11).unwrap()),
+        res_gte: Some(now + SignedDuration::from_millis(9)),
+        res_lte: Some(now + SignedDuration::from_millis(11)),
         ..Default::default()
     };
     opts.cond = &cond;
@@ -576,11 +576,11 @@ pub fn list(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), Str
 
 /// Test `list()` with sorting.
 pub fn list_sort(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = CoremgrOpData {
         data_id: "data_id1".to_string(),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(10).unwrap(),
+        res_time: now + SignedDuration::from_millis(10),
         latency_ms: 10,
         status: 200,
         source_ip: "::1".to_string(),
@@ -595,27 +595,27 @@ pub fn list_sort(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<()
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(1);
+        data.res_time = now + SignedDuration::from_millis(9);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(2);
+        data.res_time = now + SignedDuration::from_millis(8);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.client_id = "client_id2".to_string();
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(3);
+        data.res_time = now + SignedDuration::from_millis(7);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.user_id = "user_id2".to_string();
         data.body = Some(Map::new());
         model.add(&data).await?;
         data.data_id = "data_id5".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(6).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(4);
+        data.res_time = now + SignedDuration::from_millis(6);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.user_id = "user_id3".to_string();
         data.client_id = "client_id3".to_string();
         data.status = 400;
@@ -737,11 +737,11 @@ pub fn list_sort(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<()
 
 /// Test `list()` with offset/limit.
 pub fn list_offset_limit(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = CoremgrOpData {
         data_id: "data_id1".to_string(),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(10).unwrap(),
+        res_time: now + SignedDuration::from_millis(10),
         latency_ms: 10,
         status: 200,
         source_ip: "::1".to_string(),
@@ -756,27 +756,27 @@ pub fn list_offset_limit(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> R
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(1);
+        data.res_time = now + SignedDuration::from_millis(9);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(2);
+        data.res_time = now + SignedDuration::from_millis(8);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.client_id = "client_id2".to_string();
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(3);
+        data.res_time = now + SignedDuration::from_millis(7);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.user_id = "user_id2".to_string();
         data.body = Some(Map::new());
         model.add(&data).await?;
         data.data_id = "data_id5".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(6).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(4);
+        data.res_time = now + SignedDuration::from_millis(6);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.user_id = "user_id3".to_string();
         data.client_id = "client_id3".to_string();
         data.status = 400;
@@ -860,11 +860,11 @@ pub fn list_offset_limit(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> R
 
 /// Test `list()` with cursors.
 pub fn list_cursor(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = CoremgrOpData {
         data_id: "data_id1".to_string(),
         req_time: now,
-        res_time: now + TimeDelta::try_milliseconds(10).unwrap(),
+        res_time: now + SignedDuration::from_millis(10),
         latency_ms: 10,
         status: 200,
         source_ip: "::1".to_string(),
@@ -879,27 +879,27 @@ pub fn list_cursor(runtime: &Runtime, model: &dyn CoremgrOpDataModel) -> Result<
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(1);
+        data.res_time = now + SignedDuration::from_millis(9);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(2);
+        data.res_time = now + SignedDuration::from_millis(8);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.client_id = "client_id2".to_string();
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(3);
+        data.res_time = now + SignedDuration::from_millis(7);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.user_id = "user_id2".to_string();
         data.body = Some(Map::new());
         model.add(&data).await?;
         data.data_id = "data_id5".to_string();
-        data.req_time = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.res_time = now + TimeDelta::try_milliseconds(6).unwrap();
-        data.latency_ms = data.res_time.timestamp_millis() - data.req_time.timestamp_millis();
+        data.req_time = now + SignedDuration::from_millis(4);
+        data.res_time = now + SignedDuration::from_millis(6);
+        data.latency_ms = data.res_time.as_millisecond() - data.req_time.as_millisecond();
         data.user_id = "user_id3".to_string();
         data.client_id = "client_id3".to_string();
         data.status = 400;

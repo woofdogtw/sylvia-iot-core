@@ -14,14 +14,17 @@ use amqprs::{
 };
 use async_trait::async_trait;
 use lapin::uri::{AMQPScheme, AMQPUri};
+use rustls::ClientConfig;
 use tokio::{
+    sync::{broadcast, watch},
     task::{self, JoinHandle},
     time,
 };
+use tokio_rustls::TlsConnector;
 use url::{Host, Url};
 
 use crate::{
-    ID_SIZE,
+    ERROR_CAPACITY, Error, ID_SIZE, StatusCell,
     connection::{EventHandler, GmqConnection, Status},
     randomstring,
 };
@@ -32,7 +35,9 @@ pub struct AmqpConnection {
     /// Options of the connection.
     opts: InnerOptions,
     /// Connection status.
-    status: Arc<Mutex<Status>>,
+    status: StatusCell<Status>,
+    /// The sender of connection errors.
+    errors: broadcast::Sender<Arc<dyn StdError + Send + Sync>>,
     /// Hold the connection instance.
     conn: Arc<Mutex<Option<AmqprsConnection>>>,
     /// Event handlers.
@@ -42,6 +47,7 @@ pub struct AmqpConnection {
 }
 
 /// The connection options.
+#[non_exhaustive]
 pub struct AmqpConnectionOptions {
     /// Connection URI. Use `amqp|amqps://username:password@host:port/vhost` format.
     ///
@@ -55,6 +61,8 @@ pub struct AmqpConnectionOptions {
     ///
     /// Default or zero value is `1000`.
     pub reconnect_millis: u64,
+    /// TLS configuration for `amqps`. Use `None` for the default configuration.
+    pub tls_config: Option<Arc<ClientConfig>>,
 }
 
 /// The validated options for management.
@@ -101,9 +109,12 @@ impl AmqpConnection {
             ))
             .virtual_host(&uri.vhost);
         if uri.scheme == AMQPScheme::AMQPS {
-            let adaptor = match TlsAdaptor::without_client_auth(None, tls_domain) {
-                Err(e) => return Err(e.to_string()),
-                Ok(adaptor) => adaptor,
+            let adaptor = match opts.tls_config {
+                None => match TlsAdaptor::without_client_auth(None, tls_domain) {
+                    Err(e) => return Err(e.to_string()),
+                    Ok(adaptor) => adaptor,
+                },
+                Some(config) => TlsAdaptor::new(TlsConnector::from(config), tls_domain),
             };
             args.tls_adaptor(adaptor);
         }
@@ -120,7 +131,8 @@ impl AmqpConnection {
                     _ => opts.reconnect_millis,
                 },
             },
-            status: Arc::new(Mutex::new(Status::Closed)),
+            status: StatusCell::new(Status::Closed),
+            errors: broadcast::channel(ERROR_CAPACITY).0,
             conn: Arc::new(Mutex::new(None)),
             handlers: Arc::new(Mutex::new(HashMap::<String, Arc<dyn EventHandler>>::new())),
             ev_loop: Arc::new(Mutex::new(None)),
@@ -139,7 +151,15 @@ impl AmqpConnection {
 #[async_trait]
 impl GmqConnection for AmqpConnection {
     fn status(&self) -> Status {
-        *self.status.lock().unwrap()
+        self.status.get()
+    }
+
+    fn status_watch(&self) -> watch::Receiver<Status> {
+        self.status.subscribe()
+    }
+
+    fn subscribe_errors(&self) -> broadcast::Receiver<Arc<dyn StdError + Send + Sync>> {
+        self.errors.subscribe()
     }
 
     fn add_handler(&mut self, handler: Arc<dyn EventHandler>) -> String {
@@ -158,7 +178,7 @@ impl GmqConnection for AmqpConnection {
             if (*task_handle_mutex).is_some() {
                 return Ok(());
             }
-            *self.status.lock().unwrap() = Status::Connecting;
+            self.status.set(Status::Connecting);
             *task_handle_mutex = Some(create_event_loop(self));
         }
         Ok(())
@@ -169,9 +189,7 @@ impl GmqConnection for AmqpConnection {
             None => return Ok(()),
             Some(handle) => handle.abort(),
         }
-        {
-            *self.status.lock().unwrap() = Status::Closing;
-        }
+        self.status.set(Status::Closing);
 
         let conn = { self.conn.lock().unwrap().take() };
         let mut result: Result<(), AmqprsError> = Ok(());
@@ -179,9 +197,7 @@ impl GmqConnection for AmqpConnection {
             result = conn.close().await;
         }
 
-        {
-            *self.status.lock().unwrap() = Status::Closed;
-        }
+        self.status.set(Status::Closed);
         let handlers = { (*self.handlers.lock().unwrap()).clone() };
         for (id, handler) in handlers {
             let conn = Arc::new(self.clone());
@@ -197,12 +213,41 @@ impl GmqConnection for AmqpConnection {
     }
 }
 
+impl AmqpConnectionOptions {
+    /// Create options with the connection URI.
+    pub fn new(uri: impl Into<String>) -> Self {
+        AmqpConnectionOptions {
+            uri: uri.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Set the connection timeout in milliseconds.
+    pub fn connect_timeout_millis(mut self, value: u64) -> Self {
+        self.connect_timeout_millis = value;
+        self
+    }
+
+    /// Set the time in milliseconds from disconnection to reconnection.
+    pub fn reconnect_millis(mut self, value: u64) -> Self {
+        self.reconnect_millis = value;
+        self
+    }
+
+    /// Set the TLS configuration.
+    pub fn tls_config(mut self, value: Option<Arc<ClientConfig>>) -> Self {
+        self.tls_config = value;
+        self
+    }
+}
+
 impl Default for AmqpConnectionOptions {
     fn default() -> Self {
         AmqpConnectionOptions {
             uri: "amqp://localhost".to_string(),
             connect_timeout_millis: DEF_CONN_TIMEOUT_MS,
             reconnect_millis: DEF_RECONN_TIME_MS,
+            tls_config: None,
         }
     }
 }
@@ -221,21 +266,29 @@ fn create_event_loop(conn: &AmqpConnection) -> JoinHandle<()> {
                     )
                     .await
                     {
-                        Err(_) | Ok(Err(_)) => {
+                        Err(_) => {
+                            let _ = this.errors.send(Arc::new(Error::ConnectTimeout));
+                            time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
+                            continue;
+                        }
+                        Ok(Err(e)) => {
+                            let _ = this.errors.send(Arc::new(e));
                             time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
                             continue;
                         }
                         Ok(Ok(conn)) => conn,
                     };
-                    {
-                        let mut status_mutex = this.status.lock().unwrap();
-                        if *status_mutex == Status::Closing || *status_mutex == Status::Closed {
-                            continue;
-                        }
-                        *status_mutex = Status::Connected;
-                    }
+                    // Keep the connection before notifying the status for queues to open channels.
                     {
                         *this.conn.lock().unwrap() = Some(conn);
+                    }
+                    if !this.status.set_if(Status::Connected, |s| {
+                        s != Status::Closing && s != Status::Closed
+                    }) {
+                        if let Some(conn) = { this.conn.lock().unwrap().take() } {
+                            let _ = conn.close().await;
+                        }
+                        continue;
                     }
 
                     let handlers = { (*this.handlers.lock().unwrap()).clone() };
@@ -247,25 +300,24 @@ fn create_event_loop(conn: &AmqpConnection) -> JoinHandle<()> {
                     }
                 }
                 Status::Connected => {
-                    time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
-                    let mut to_disconnected = true;
-                    {
-                        if let Some(conn) = (*this.conn.lock().unwrap()).as_ref() {
-                            if conn.is_open() {
-                                to_disconnected = false;
+                    let conn = { this.conn.lock().unwrap().clone() };
+                    if let Some(conn) = conn {
+                        // Wait for the network failure or the closing from the broker. The timer
+                        // covers the failure that happens before listening.
+                        tokio::select! {
+                            _ = conn.listen_network_io_failure() => {}
+                            _ = time::sleep(Duration::from_millis(this.opts.reconnect_millis)) => {
+                                if conn.is_open() {
+                                    continue;
+                                }
                             }
                         }
                     }
-                    if !to_disconnected {
-                        continue;
-                    }
 
-                    {
-                        let mut status_mutex = this.status.lock().unwrap();
-                        if *status_mutex == Status::Closing || *status_mutex == Status::Closed {
-                            continue;
-                        }
-                        *status_mutex = Status::Disconnected;
+                    if !this.status.set_if(Status::Disconnected, |s| {
+                        s != Status::Closing && s != Status::Closed
+                    }) {
+                        continue;
                     }
                     let conn = { this.conn.lock().unwrap().take() };
                     if let Some(conn) = conn {
@@ -282,12 +334,10 @@ fn create_event_loop(conn: &AmqpConnection) -> JoinHandle<()> {
                         });
                     }
                     time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
-                    {
-                        let mut status_mutex = this.status.lock().unwrap();
-                        if *status_mutex == Status::Closing || *status_mutex == Status::Closed {
-                            continue;
-                        }
-                        *status_mutex = Status::Connecting;
+                    if !this.status.set_if(Status::Connecting, |s| {
+                        s != Status::Closing && s != Status::Closed
+                    }) {
+                        continue;
                     }
                     let handlers = { (*this.handlers.lock().unwrap()).clone() };
                     for (id, handler) in handlers {
@@ -300,7 +350,7 @@ fn create_event_loop(conn: &AmqpConnection) -> JoinHandle<()> {
                     }
                 }
                 Status::Disconnected => {
-                    *this.status.lock().unwrap() = Status::Connecting;
+                    this.status.set(Status::Connecting);
                 }
             }
         }

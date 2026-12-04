@@ -1,11 +1,14 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
-use sql_builder::{SqlBuilder, quote};
-use sqlx::{AssertSqlSafe, SqlitePool};
+use jiff::Timestamp;
+use sqlx::SqlitePool;
 
-use super::super::login_session::{LoginSession, LoginSessionModel, QueryCond};
+use super::{
+    super::login_session::{LoginSession, LoginSessionModel, QueryCond},
+    Sql,
+};
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -64,9 +67,12 @@ impl LoginSessionModel for Model {
             session_id: Some(session_id),
             ..Default::default()
         };
-        let sql = get_query_sql(SqlBuilder::select_from(TABLE_NAME).fields(FIELDS), &cond).sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        get_query_sql(&mut sql, &cond);
 
-        let result: Result<Schema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<Schema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -79,7 +85,7 @@ impl LoginSessionModel for Model {
         };
         Ok(Some(LoginSession {
             session_id: row.session_id,
-            expires_at: Utc.timestamp_nanos(row.expires_at * 1000000),
+            expires_at: timestamp::from_millis(row.expires_at),
             user_id: row.user_id,
             client_id: row.client_id,
             redirect_uri: row.redirect_uri,
@@ -88,46 +94,40 @@ impl LoginSessionModel for Model {
 
     async fn add(&self, session: &LoginSession) -> Result<(), Box<dyn StdError>> {
         // SQLite has no TTL, so remove expired sessions here.
-        let sql = SqlBuilder::delete_from(TABLE_NAME)
-            .and_where_lt("expires_at", Utc::now().timestamp_millis())
-            .sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::delete(TABLE_NAME);
+        sql.and_where()
+            .push("expires_at<")
+            .push_bind(Timestamp::now().as_millisecond());
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
 
-        let values = vec![
-            quote(session.session_id.as_str()),
-            session.expires_at.timestamp_millis().to_string(),
-            quote(session.user_id.as_str()),
-            quote(session.client_id.as_str()),
-            quote(session.redirect_uri.as_str()),
-        ];
-        let sql = SqlBuilder::insert_into(TABLE_NAME)
-            .fields(FIELDS)
-            .values(&values)
-            .sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::insert(TABLE_NAME, FIELDS);
+        sql.builder
+            .push("VALUES (")
+            .separated(",")
+            .push_bind(session.session_id.as_str())
+            .push_bind(session.expires_at.as_millisecond())
+            .push_bind(session.user_id.as_str())
+            .push_bind(session.client_id.as_str())
+            .push_bind(session.redirect_uri.as_str())
+            .push_unseparated(")");
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
     async fn del(&self, cond: &QueryCond) -> Result<(), Box<dyn StdError>> {
-        let sql = get_query_sql(&mut SqlBuilder::delete_from(TABLE_NAME), cond).sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::delete(TABLE_NAME);
+        get_query_sql(&mut sql, cond);
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 }
 
 /// Transforms query conditions to the SQL builder.
-fn get_query_sql<'a>(builder: &'a mut SqlBuilder, cond: &QueryCond<'a>) -> &'a mut SqlBuilder {
+fn get_query_sql(sql: &mut Sql, cond: &QueryCond) {
     if let Some(value) = cond.session_id {
-        builder.and_where_eq("session_id", quote(value));
+        sql.and_where().push("session_id=").push_bind(value);
     }
     if let Some(value) = cond.user_id {
-        builder.and_where_eq("user_id", quote(value));
+        sql.and_where().push("user_id=").push_bind(value);
     }
-    builder
 }

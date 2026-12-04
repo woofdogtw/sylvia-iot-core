@@ -34,27 +34,23 @@ This project only support a JSON5 configuration file without parsing other comma
 You can simply mount sylvia-router into your axum App:
 
 ```rust
+use std::{error::Error as StdError, fs, net::SocketAddr};
+
 use axum::Router;
-use clap::App as ClapApp;
-use std::net::SocketAddr;
-use sylvia_router::{libs, routes};
-use tokio::{self, net::TcpListener};
+use tokio::net::TcpListener;
+
+use sylvia_iot_corelib::client_config;
+use sylvia_router::{libs::config::Config, routes};
 
 #[tokio::main]
-async fn main() -> std::io::Result<()> {
-    let args = ClapApp::new("your-project-name").get_matches();
-
-    let conf = libs::config::read_args(&args);
-    let router_state = match routes::new_state("/router", &conf).await {
-        Err(e) => {
-            println!("Error: {}", e);
-            return Ok(());
-        },
-        Ok(state) => state,
-    };
+async fn main() -> Result<(), Box<dyn StdError>> {
+    let conf: Config = json5::from_str(fs::read_to_string("router.json5")?.as_str())?;
+    let client_conf = client_config::Config::default();
+    let router_state = routes::new_state("/router", &conf, &client_conf).await?;
     let app = Router::new().merge(routes::new_service(&router_state));
-    let listener = match TcpListener::bind("0.0.0.0:1080").await.unwrap();
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await
+    let listener = TcpListener::bind("0.0.0.0:1080").await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await?;
+    Ok(())
 }
 ```
 

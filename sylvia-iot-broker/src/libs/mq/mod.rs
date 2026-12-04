@@ -17,17 +17,20 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use rustls::ClientConfig;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueueOptions, MqttConnection, MqttConnectionOptions,
-    MqttQueueOptions, Queue, QueueOptions, connection::GmqConnection, queue::Status,
+    MqttQueueOptions, MsgProps, Queue, QueueOptions, connection::GmqConnection, queue::Status,
 };
+use sylvia_iot_corelib::{msg::Format, telemetry};
 
 pub mod application;
 pub mod control;
 pub mod data;
+pub mod msg;
 pub mod network;
 
 /// The general connection type with reference counter for upper layer maintenance.
@@ -38,7 +41,7 @@ pub enum Connection {
 }
 
 /// Manager status.
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub enum MgrStatus {
     /// One or more queues are not connected.
     NotReady,
@@ -73,13 +76,19 @@ pub struct Options {
     pub id: String,
     /// The associated application/network code.
     pub name: String,
-    /// AMQP prefetch option.
+    /// AMQP prefetch option and MQTT receive maximum option.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prefetch: Option<u16>,
     pub persistent: bool,
     /// MQTT shared queue prefix option.
     #[serde(rename = "sharedPrefix", skip_serializing_if = "Option::is_none")]
     pub shared_prefix: Option<String>,
+    /// The initial format of sent messages.
+    #[serde(default)]
+    pub format: Format,
+    /// TLS configuration of the connection.
+    #[serde(skip)]
+    pub tls_config: Option<Arc<ClientConfig>>,
 }
 
 /// Support application/network host schemes.
@@ -91,50 +100,88 @@ pub const SUPPORT_SCHEMES: &'static [&'static str] = &["amqp", "amqps", "mqtt", 
 /// channel.
 pub const MAX_DATA_MSG_SIZE: usize = 1024 * 1024 - 16 * 1024;
 
-/// The default prefetch value for AMQP.
+/// The default prefetch value for AMQP and the receive maximum for MQTT.
 const DEF_PREFETCH: u16 = 100;
+/// The estimated size of JSON field names and quotes of data messages.
+const DATA_MSG_FIELDS_SIZE: usize = 512;
 
-impl Copy for MgrStatus {}
+impl Options {
+    /// To convert to the Protobuf control message.
+    pub fn to_msg(&self) -> msg::CtrlMgrOptions {
+        msg::CtrlMgrOptions {
+            unit_id: self.unit_id.clone(),
+            unit_code: self.unit_code.clone(),
+            id: self.id.clone(),
+            name: self.name.clone(),
+            prefetch: self.prefetch.map(|v| v as u32),
+            persistent: self.persistent,
+            shared_prefix: self.shared_prefix.clone(),
+            format: self.format.as_i32(),
+        }
+    }
 
-impl Clone for MgrStatus {
-    fn clone(&self) -> MgrStatus {
-        *self
+    /// To convert from the Protobuf control message.
+    pub fn from_msg(opts: msg::CtrlMgrOptions) -> Self {
+        Options {
+            format: Format::from_i32(opts.format),
+            unit_id: opts.unit_id,
+            unit_code: opts.unit_code,
+            id: opts.id,
+            name: opts.name,
+            prefetch: opts.prefetch.map(|v| v.min(u16::MAX as u32) as u16),
+            persistent: opts.persistent,
+            shared_prefix: opts.shared_prefix,
+            tls_config: None,
+        }
     }
 }
 
+/// To create the message properties with the content type of the format and the trace context of
+/// the current span.
+pub fn msg_props(format: Format) -> MsgProps {
+    MsgProps::new()
+        .content_type(format.content_type())
+        .headers(telemetry::mq_headers())
+}
+
+/// To estimate the size of the data message in JSON. The data in JSON is a hexadecimal string, and
+/// the field names of JSON are within the reserved space.
+fn data_size(encoded_len: usize, data_len: usize) -> usize {
+    encoded_len + data_len + DATA_MSG_FIELDS_SIZE
+}
+
 /// Utility function to get the message queue connection instance. A new connection will be created
-/// if the host does not exist.
+/// if the key (see [`conn_key`]) does not exist.
 fn get_connection(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
     host_uri: &Url,
+    tls_config: Option<Arc<ClientConfig>>,
+    prefetch: Option<u16>,
 ) -> Result<Connection, String> {
-    let uri = host_uri.to_string();
+    let prefetch = prefetch_value(prefetch);
+    let key = conn_key(host_uri, prefetch);
     let mut mutex = conn_pool.lock().unwrap();
-    if let Some(conn) = mutex.get(&uri) {
+    if let Some(conn) = mutex.get(&key) {
         return Ok(conn.clone());
     }
 
     match host_uri.scheme() {
         "amqp" | "amqps" => {
-            let opts = AmqpConnectionOptions {
-                uri: host_uri.to_string(),
-                ..Default::default()
-            };
+            let opts = AmqpConnectionOptions::new(host_uri.to_string()).tls_config(tls_config);
             let mut conn = AmqpConnection::new(opts)?;
             let _ = conn.connect();
             let conn = Connection::Amqp(conn, Arc::new(Mutex::new(0)));
-            mutex.insert(uri, conn.clone());
+            mutex.insert(key, conn.clone());
             Ok(conn)
         }
         "mqtt" | "mqtts" => {
-            let opts = MqttConnectionOptions {
-                uri: host_uri.to_string(),
-                ..Default::default()
-            };
+            let opts = MqttConnectionOptions::new(host_uri.to_string())
+                .tls_config(tls_config)
+                .receive_maximum(prefetch);
             let mut conn = MqttConnection::new(opts)?;
             let _ = conn.connect();
             let conn = Connection::Mqtt(conn, Arc::new(Mutex::new(0)));
-            mutex.insert(uri, conn.clone());
+            mutex.insert(key, conn.clone());
             Ok(conn)
         }
         s => Err(format!("unsupport scheme {}", s)),
@@ -144,12 +191,12 @@ fn get_connection(
 /// Utility function to remove connection from the pool if the reference count meet zero.
 async fn remove_connection(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
-    host_uri: &String,
+    key: &String,
     count: isize,
 ) -> Result<(), Box<dyn StdError + Send + Sync>> {
     let conn = {
         let mut mutex = conn_pool.lock().unwrap();
-        match mutex.get(host_uri) {
+        match mutex.get(key) {
             None => return Ok(()),
             Some(conn) => match conn {
                 Connection::Amqp(_, counter) => {
@@ -168,7 +215,7 @@ async fn remove_connection(
                 }
             },
         }
-        mutex.remove(host_uri)
+        mutex.remove(key)
     };
     if let Some(conn) = conn {
         match conn {
@@ -181,6 +228,23 @@ async fn remove_connection(
         }
     }
     Ok(())
+}
+
+/// To get the key of the connection pool. AMQP uses the URL because each queue has its prefetch.
+/// MQTT also uses the prefetch because it is the receive maximum of the whole connection.
+fn conn_key(host_uri: &Url, prefetch: u16) -> String {
+    match host_uri.scheme() {
+        "mqtt" | "mqtts" => format!("{} {}", host_uri, prefetch),
+        _ => host_uri.to_string(),
+    }
+}
+
+/// To get the prefetch value or the default value.
+fn prefetch_value(prefetch: Option<u16>) -> u16 {
+    match prefetch {
+        None | Some(0) => DEF_PREFETCH,
+        Some(prefetch) => prefetch,
+    }
 }
 
 /// The utility function for creating application/network control queue with the following name:
@@ -215,37 +279,25 @@ fn new_ctrl_queues(
 
     match conn {
         Connection::Amqp(conn, _) => {
-            let prefetch = match opts.prefetch {
-                None => DEF_PREFETCH,
-                Some(prefetch) => match prefetch {
-                    0 => DEF_PREFETCH,
-                    _ => prefetch,
-                },
-            };
+            let prefetch = prefetch_value(opts.prefetch);
 
             let ctrl_opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: format!("{}.{}.{}.ctrl", prefix, unit, opts.name.as_str()),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    prefetch,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(format!("{}.{}.{}.ctrl", prefix, unit, opts.name.as_str()))
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false)
+                    .prefetch(prefetch),
                 conn,
             );
             ctrl = Arc::new(Mutex::new(Queue::new(ctrl_opts)?));
         }
         Connection::Mqtt(conn, _) => {
             let ctrl_opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: format!("{}.{}.{}.ctrl", prefix, unit, opts.name.as_str()),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: opts.shared_prefix.clone(),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(format!("{}.{}.{}.ctrl", prefix, unit, opts.name.as_str()))
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false)
+                    .shared_prefix(opts.shared_prefix.clone()),
                 conn,
             );
             ctrl = Arc::new(Mutex::new(Queue::new(ctrl_opts)?));
@@ -302,60 +354,52 @@ fn new_data_queues(
 
     match conn {
         Connection::Amqp(conn, _) => {
-            let prefetch = match opts.prefetch {
-                None => DEF_PREFETCH,
-                Some(prefetch) => match prefetch {
-                    0 => DEF_PREFETCH,
-                    _ => prefetch,
-                },
-            };
+            let prefetch = prefetch_value(opts.prefetch);
 
             let uldata_opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: format!("{}.{}.{}.uldata", prefix, unit, opts.name.as_str()),
-                    is_recv: is_network,
-                    reliable: true,
-                    persistent: opts.persistent,
-                    broadcast: false,
-                    prefetch,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(format!("{}.{}.{}.uldata", prefix, unit, opts.name.as_str()))
+                    .is_recv(is_network)
+                    .reliable(true)
+                    .persistent(opts.persistent)
+                    .broadcast(false)
+                    .prefetch(prefetch),
                 conn,
             );
             let dldata_opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: format!("{}.{}.{}.dldata", prefix, unit, opts.name.as_str()),
-                    is_recv: !is_network,
-                    reliable: true,
-                    persistent: opts.persistent,
-                    broadcast: false,
-                    prefetch,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(format!("{}.{}.{}.dldata", prefix, unit, opts.name.as_str()))
+                    .is_recv(!is_network)
+                    .reliable(true)
+                    .persistent(opts.persistent)
+                    .broadcast(false)
+                    .prefetch(prefetch),
                 conn,
             );
             let dldata_resp_opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: format!("{}.{}.{}.dldata-resp", prefix, unit, opts.name.as_str()),
-                    is_recv: is_network,
-                    reliable: true,
-                    persistent: opts.persistent,
-                    broadcast: false,
-                    prefetch,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(format!(
+                    "{}.{}.{}.dldata-resp",
+                    prefix,
+                    unit,
+                    opts.name.as_str()
+                ))
+                .is_recv(is_network)
+                .reliable(true)
+                .persistent(opts.persistent)
+                .broadcast(false)
+                .prefetch(prefetch),
                 conn,
             );
             let dldata_result_opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: format!("{}.{}.{}.dldata-result", prefix, unit, opts.name.as_str()),
-                    is_recv: is_network,
-                    reliable: true,
-                    persistent: opts.persistent,
-                    broadcast: false,
-                    prefetch,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(format!(
+                    "{}.{}.{}.dldata-result",
+                    prefix,
+                    unit,
+                    opts.name.as_str()
+                ))
+                .is_recv(is_network)
+                .reliable(true)
+                .persistent(opts.persistent)
+                .broadcast(false)
+                .prefetch(prefetch),
                 conn,
             );
             uldata = Arc::new(Mutex::new(Queue::new(uldata_opts)?));
@@ -368,47 +412,45 @@ fn new_data_queues(
         }
         Connection::Mqtt(conn, _) => {
             let uldata_opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: format!("{}.{}.{}.uldata", prefix, unit, opts.name.as_str()),
-                    is_recv: is_network,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: opts.shared_prefix.clone(),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(format!("{}.{}.{}.uldata", prefix, unit, opts.name.as_str()))
+                    .is_recv(is_network)
+                    .reliable(true)
+                    .broadcast(false)
+                    .shared_prefix(opts.shared_prefix.clone()),
                 conn,
             );
             let dldata_opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: format!("{}.{}.{}.dldata", prefix, unit, opts.name.as_str()),
-                    is_recv: !is_network,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: opts.shared_prefix.clone(),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(format!("{}.{}.{}.dldata", prefix, unit, opts.name.as_str()))
+                    .is_recv(!is_network)
+                    .reliable(true)
+                    .broadcast(false)
+                    .shared_prefix(opts.shared_prefix.clone()),
                 conn,
             );
             let dldata_resp_opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: format!("{}.{}.{}.dldata-resp", prefix, unit, opts.name.as_str()),
-                    is_recv: is_network,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: opts.shared_prefix.clone(),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(format!(
+                    "{}.{}.{}.dldata-resp",
+                    prefix,
+                    unit,
+                    opts.name.as_str()
+                ))
+                .is_recv(is_network)
+                .reliable(true)
+                .broadcast(false)
+                .shared_prefix(opts.shared_prefix.clone()),
                 conn,
             );
             let dldata_result_opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: format!("{}.{}.{}.dldata-result", prefix, unit, opts.name.as_str()),
-                    is_recv: is_network,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: opts.shared_prefix.clone(),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(format!(
+                    "{}.{}.{}.dldata-result",
+                    prefix,
+                    unit,
+                    opts.name.as_str()
+                ))
+                .is_recv(is_network)
+                .reliable(true)
+                .broadcast(false)
+                .shared_prefix(opts.shared_prefix.clone()),
                 conn,
             );
             uldata = Arc::new(Mutex::new(Queue::new(uldata_opts)?));

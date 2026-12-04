@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{Suite, describe};
 use tokio::runtime::Runtime;
 
@@ -29,6 +29,8 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
         context.it("GET /oauth2/authorize", api::get_authorize);
         context.it("POST /oauth2/authorize", api::post_authorize);
         context.it("user status and password hash upgrade", api::user_status);
+        context.it("POST /oauth2/login limits", api::post_login_limit);
+        context.it("delete expired unverified users", api::unverified_cleanup);
         context.it(
             "POST /oauth2/token with authorization code",
             api::post_token,
@@ -37,8 +39,13 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
             "POST /oauth2/token with client credentials",
             api::post_token_client,
         );
+        context.it(
+            "POST /oauth2/token with invalid Basic headers",
+            api::post_token_basic_auth,
+        );
         context.it("POST /oauth2/refresh", api::post_refresh);
         context.it("middleware with API scopes", api::middleware_api_scope);
+        context.it("middleware with invalid tokens", api::middleware_invalid);
 
         context
             .before_all(move |state| {
@@ -54,28 +61,28 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
 
 fn before_all_dataset(runtime: &Runtime, model: &dyn Model) {
     runtime.block_on(async {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("admin".to_string(), true);
         if let Err(e) = model.user().add(&create_user("admin", now, roles)).await {
             println!("add user admin error: {}", e);
         }
 
-        let now = now + TimeDelta::try_seconds(1).unwrap();
+        let now = now + SignedDuration::from_secs(1);
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("dev".to_string(), true);
         if let Err(e) = model.user().add(&create_user("dev", now, roles)).await {
             println!("add user dev error: {}", e);
         }
 
-        let now = now + TimeDelta::try_seconds(1).unwrap();
+        let now = now + SignedDuration::from_secs(1);
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("manager".to_string(), true);
         if let Err(e) = model.user().add(&create_user("manager", now, roles)).await {
             println!("add user manager error: {}", e);
         }
 
-        let now = now + TimeDelta::try_seconds(1).unwrap();
+        let now = now + SignedDuration::from_secs(1);
         let roles = HashMap::<String, bool>::new();
         if let Err(e) = model.user().add(&create_user("user", now, roles)).await {
             println!("add user user error: {}", e);
@@ -102,6 +109,12 @@ fn before_all_dataset(runtime: &Runtime, model: &dyn Model) {
         client.redirect_uris = vec![":://".to_string()];
         if let Err(e) = model.client().add(&client).await {
             println!("add client bad-redirect error: {}", e);
+        }
+
+        let mut client = create_client("bad-scope", "dev", Some("bad-scope".to_string()));
+        client.scopes = vec!["bad\"scope".to_string()];
+        if let Err(e) = model.client().add(&client).await {
+            println!("add client bad-scope error: {}", e);
         }
     });
 }

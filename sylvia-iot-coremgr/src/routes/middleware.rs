@@ -7,22 +7,23 @@ use std::{
 };
 
 use axum::{
-    body::{self, Body},
+    body::{self, Body, HttpBody},
     extract::{ConnectInfo, Request},
-    http::Method,
+    http::{Method, header},
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
 use futures::future::BoxFuture;
+use jiff::Timestamp;
 use reqwest;
-use serde::{self, Deserialize, Serialize};
+use serde::{self, Deserialize};
 use serde_json::{Map, Value};
 use tower::{Layer, Service};
 
-use general_mq::{Queue, queue::GmqQueue};
-use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, strings};
+use general_mq::{MsgProps, Queue, queue::GmqQueue};
+use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, strings, telemetry};
 
 use super::BODY_LIMIT;
+use crate::libs::mq::msg::{self, Message as _};
 
 #[derive(Clone)]
 pub struct GetTokenInfoData {
@@ -72,49 +73,16 @@ struct GetTokenInfoDataInner {
     _scopes: Vec<String>,
 }
 
-#[derive(Serialize)]
-struct SendDataMsg {
-    kind: String,
-    data: SendDataKind,
+/// The error response body.
+#[derive(Deserialize)]
+struct ErrBody {
+    code: String,
+    message: Option<String>,
 }
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendDataKind {
-    Operation {
-        #[serde(rename = "dataId")]
-        data_id: String,
-        #[serde(rename = "reqTime")]
-        req_time: String,
-        #[serde(rename = "resTime")]
-        res_time: String,
-        #[serde(rename = "latencyMs")]
-        latency_ms: i64,
-        status: isize,
-        #[serde(rename = "sourceIp")]
-        source_ip: String,
-        method: String,
-        path: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        body: Option<Map<String, Value>>,
-        #[serde(rename = "userId")]
-        user_id: String,
-        #[serde(rename = "clientId")]
-        client_id: String,
-        #[serde(rename = "errCode", skip_serializing_if = "Option::is_none")]
-        err_code: Option<String>,
-        #[serde(rename = "errMessage", skip_serializing_if = "Option::is_none")]
-        err_message: Option<String>,
-    },
-}
-
-struct DataMsgKind;
 
 const DATA_ID_RAND_LEN: usize = 12;
-
-impl DataMsgKind {
-    const OPERATION: &'static str = "operation";
-}
+/// The maximum size of error response bodies to read the code and the message.
+const ERR_BODY_LIMIT: usize = 64 * 1024;
 
 impl LogService {
     pub fn new(client: reqwest::Client, auth_uri: String, queue: Option<Queue>) -> Self {
@@ -172,7 +140,7 @@ where
                 Some(q) => q,
             };
 
-            let req_time = Utc::now();
+            let req_time = Timestamp::now();
 
             // Collect body (and generate a new stream) and information for logging the operation.
             let source_ip = match req.extensions().get::<ConnectInfo<SocketAddr>>() {
@@ -193,8 +161,7 @@ where
                 }
                 Ok(body_bytes) => body_bytes,
             };
-            let log_body = match serde_json::from_slice::<Map<String, Value>>(&body_bytes.to_vec())
-            {
+            let log_body = match serde_json::from_slice::<Map<String, Value>>(&body_bytes) {
                 Err(_) => None,
                 Ok(mut body) => {
                     // Remove secret contents.
@@ -212,13 +179,6 @@ where
 
             // Do the request.
             let res = svc.call(req).await?;
-            let (err_code, err_message) = match res.status().is_success() {
-                false => {
-                    // TODO: extract (code, message) pair of response body.
-                    (None, None)
-                }
-                true => (None, None),
-            };
 
             // Send log.
             let auth_token = match auth_token.as_ref() {
@@ -229,28 +189,32 @@ where
                 Err(_) => return Ok(res),
                 Ok(token_info) => token_info,
             };
-            let res_time = Utc::now();
-            let msg = SendDataMsg {
-                kind: DataMsgKind::OPERATION.to_string(),
-                data: SendDataKind::Operation {
+            let (res, err_code, err_message) = match res.status().is_success() {
+                false => read_err_body(res).await,
+                true => (res, None, None),
+            };
+            let res_time = Timestamp::now();
+            let msg = msg::DataMsg {
+                kind: Some(msg::DataKind::Operation(msg::DataOperation {
                     data_id: strings::random_id(&req_time, DATA_ID_RAND_LEN),
-                    req_time: strings::time_str(&req_time),
-                    res_time: strings::time_str(&res_time),
-                    latency_ms: res_time.timestamp_millis() - req_time.timestamp_millis(),
-                    status: res.status().as_u16() as isize,
+                    req_time: req_time.as_millisecond(),
+                    res_time: res_time.as_millisecond(),
+                    latency_ms: res_time.as_millisecond() - req_time.as_millisecond(),
+                    status: res.status().as_u16() as i32,
                     source_ip,
-                    method,
+                    method: method.to_string(),
                     path,
-                    body: log_body,
+                    body: log_body.as_ref().map(msg::json_to_bytes),
                     user_id: token_info.data.user_id,
                     client_id: token_info.data.client_id,
                     err_code,
                     err_message,
-                },
+                })),
             };
-            if let Ok(payload) = serde_json::to_vec(&msg) {
-                let _ = q.send_msg(payload).await;
-            }
+            let props = MsgProps::new()
+                .content_type(Some(msg::PROTOBUF))
+                .headers(telemetry::mq_headers());
+            let _ = q.send_msg(msg.encode_to_vec(), props).await;
             Ok(res)
         })
     }
@@ -263,6 +227,7 @@ async fn get_token(
 ) -> Result<GetTokenInfo, String> {
     let token_req = match client
         .request(reqwest::Method::GET, auth_uri)
+        .headers(telemetry::http_headers())
         .header(reqwest::header::AUTHORIZATION, auth_token)
         .build()
     {
@@ -281,4 +246,32 @@ async fn get_token(
         Err(e) => Err(format!("read auth body error: {}", e)),
         Ok(info) => Ok(info),
     }
+}
+
+/// To read the code and the message of the error response body, and rebuild the response with the
+/// same body. Bodies with unknown or larger than [`ERR_BODY_LIMIT`] sizes are not read.
+async fn read_err_body(res: Response) -> (Response, Option<String>, Option<String>) {
+    let size = res.body().size_hint().exact().or_else(|| {
+        res.headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok())
+    });
+    if !size.is_some_and(|size| size <= ERR_BODY_LIMIT as u64) {
+        return (res, None, None);
+    }
+    let (parts, body) = res.into_parts();
+    let bytes = match body::to_bytes(body, ERR_BODY_LIMIT).await {
+        Err(_) => return (Response::from_parts(parts, Body::empty()), None, None),
+        Ok(bytes) => bytes,
+    };
+    let (code, message) = match serde_json::from_slice::<ErrBody>(&bytes) {
+        Err(_) => (None, None),
+        Ok(body) => (Some(body.code), body.message),
+    };
+    (
+        Response::from_parts(parts, Body::from(bytes)),
+        code,
+        message,
+    )
 }

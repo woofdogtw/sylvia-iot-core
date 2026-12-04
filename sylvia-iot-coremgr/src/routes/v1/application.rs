@@ -13,17 +13,18 @@ use bytes::{Bytes, BytesMut};
 use csv::WriterBuilder;
 use futures_util::StreamExt;
 use hex;
-use log::error;
 use reqwest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Deserializer, Map, Value};
+use tracing::error;
 use url::Url;
 
 use sylvia_iot_broker::libs::mq::MAX_DATA_MSG_SIZE;
 use sylvia_iot_corelib::{
     err::ErrResp,
     http::{Json, Path},
-    strings,
+    msg::Format,
+    strings, telemetry,
 };
 
 use super::{
@@ -61,6 +62,8 @@ struct Application {
     modified_at: String,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    #[serde(default)]
+    format: Format,
     name: String,
     info: Map<String, Value>,
 }
@@ -80,6 +83,7 @@ struct CsvItem {
     modified_at: String,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    format: Format,
     name: String,
     info: Option<String>,
 }
@@ -100,7 +104,7 @@ struct DlData {
 }
 
 const CSV_FIELDS: &'static [u8] =
-    b"\xEF\xBB\xBFapplicationId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,name,info\n";
+    b"\xEF\xBB\xBFapplicationId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,format,name,info\n";
 
 pub fn new_service(scope_path: &str, state: &AppState) -> Router {
     Router::new().nest(
@@ -167,9 +171,8 @@ async fn post_application(
     match check_unit_owner(FN_NAME, &state, &token, Some(&unit)).await {
         Err(e) => return e,
         Ok(false) => {
-            // TODO: member management
-            let e = "the user is not the unit owner".to_string();
-            return ErrResp::ErrParam(Some(e)).into_response();
+            let (code, msg) = ErrReq::NOT_UNIT_OWNER;
+            return ErrResp::Custom(code, msg, None).into_response();
         }
         Ok(true) => (),
     }
@@ -247,6 +250,7 @@ async fn post_application(
     let builder = client
         .request(reqwest::Method::POST, api_path)
         .headers(headers)
+        .headers(telemetry::http_headers())
         .json(&body);
     let api_req = match builder.build() {
         Err(e) => {
@@ -401,6 +405,7 @@ async fn get_application_list(state: State<AppState>, req: Request) -> impl Into
                                 created_at: v.created_at,
                                 modified_at: v.modified_at,
                                 host_uri: v.host_uri,
+                                format: v.format,
                                 name: v.name,
                                 info: None,
                             };
@@ -543,6 +548,7 @@ async fn patch_application(
 
     let data = &body.data;
     if data.host_uri.is_none()
+        && data.format.is_none()
         && data.name.is_none()
         && data.info.is_none()
         && data.ttl.is_none()
@@ -583,14 +589,14 @@ async fn patch_application(
     match check_unit_owner(FN_NAME, &state, &token, Some(&unit)).await {
         Err(e) => return e,
         Ok(false) => {
-            // TODO: member management
-            let e = "the user is not the unit owner".to_string();
-            return ErrResp::ErrParam(Some(e)).into_response();
+            let (code, msg) = ErrReq::NOT_UNIT_OWNER;
+            return ErrResp::Custom(code, msg, None).into_response();
         }
         Ok(true) => (),
     }
 
     let mut patch_data = request::PatchApplicationData {
+        format: data.format.clone(),
         name: data.name.clone(),
         info: data.info.clone(),
         ..Default::default()
@@ -667,11 +673,16 @@ async fn patch_application(
     }
 
     // Send request body to the sylvia-iot-broker.
-    if patch_data.host_uri.is_some() || patch_data.name.is_some() || patch_data.info.is_some() {
+    if patch_data.host_uri.is_some()
+        || patch_data.format.is_some()
+        || patch_data.name.is_some()
+        || patch_data.info.is_some()
+    {
         let application_id = param.application_id.as_str();
         let uri = format!("{}/api/v1/application/{}", broker_base, application_id);
         let mut builder = client
             .request(reqwest::Method::PATCH, uri)
+            .headers(telemetry::http_headers())
             .header(reqwest::header::AUTHORIZATION, &token)
             .json(&request::PatchApplicationBody { data: patch_data });
         if let Some(content_type) = headers.get(header::CONTENT_TYPE) {
@@ -1203,6 +1214,7 @@ async fn check_application_code_inner(
     let uri = format!("{}/api/v1/application/count", broker_base);
     let req = match client
         .request(reqwest::Method::GET, uri)
+        .headers(telemetry::http_headers())
         .header(reqwest::header::AUTHORIZATION, token)
         .query(&[("unit", unit_id), ("code", code)])
         .build()

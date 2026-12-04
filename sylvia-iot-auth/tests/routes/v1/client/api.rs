@@ -5,11 +5,10 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::Document;
 use serde_json::{Map, Value};
-use sql_builder::SqlBuilder;
 use sqlx::{self, AssertSqlSafe};
 use tokio::runtime::Runtime;
 
@@ -17,7 +16,7 @@ use sylvia_iot_auth::{
     models::client::{Client, QueryCond},
     routes,
 };
-use sylvia_iot_corelib::{err, role::Role};
+use sylvia_iot_corelib::{err, role::Role, timestamp};
 
 use crate::routes::v1::libs::get_token_client_id;
 
@@ -40,7 +39,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) {
     let model = state.routes_state.as_ref().unwrap().model.as_ref();
 
     runtime.block_on(async {
-        let now = Utc::now();
+        let now = Timestamp::now();
 
         let mut roles = HashMap::<String, bool>::new();
         roles.insert(Role::ADMIN.to_string(), true);
@@ -92,7 +91,7 @@ pub fn after_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     if let Some(model) = state.sqlite.as_ref() {
         runtime.block_on(async {
             let conn = model.get_connection();
-            let sql = SqlBuilder::delete_from(USER_NAME).sql().unwrap();
+            let sql = format!("DELETE FROM {}", USER_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
         });
     }
@@ -130,7 +129,7 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     if let Some(model) = state.sqlite.as_ref() {
         runtime.block_on(async {
             let conn = model.get_connection();
-            let sql = SqlBuilder::delete_from(CLIENT_NAME).sql().unwrap();
+            let sql = format!("DELETE FROM {}", CLIENT_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
         });
     }
@@ -1395,7 +1394,7 @@ fn test_post(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let req = server
         .post("/auth/api/v1/client")
         .add_header(
@@ -1404,7 +1403,7 @@ fn test_post(
         )
         .json(param);
     let resp = runtime.block_on(async { req.await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let status = resp.status_code();
     if status != StatusCode::OK {
         let body: ApiError = resp.json();
@@ -1705,17 +1704,21 @@ fn test_get(
     let body: response::GetClient = resp.json();
     expect(body.data.client_id.as_str()).to_equal(client_info.client_id.as_str())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.created_at.as_str())
+        body.data
+            .created_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(client_info.created_at.timestamp_millis())?;
+    .to_equal(client_info.created_at.as_millisecond())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.modified_at.as_str())
+        body.data
+            .modified_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(client_info.modified_at.timestamp_millis())?;
+    .to_equal(client_info.modified_at.as_millisecond())?;
     match client_info.client_secret.as_ref() {
         None => expect(body.data.client_secret.is_none()).to_equal(true)?,
         Some(secret) => {
@@ -1772,7 +1775,7 @@ fn test_patch(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let mut redirect_uris = vec![
         "http://uri2".to_string(),
         "http://uri1".to_string(),
@@ -1805,7 +1808,7 @@ fn test_patch(
     let resp = runtime.block_on(async { req.await });
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
 
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let client_info = get_client_model(runtime, state, client_id)?;
     expect(client_info.modified_at.ge(&time_before)).to_equal(true)?;
     expect(client_info.modified_at.le(&time_after)).to_equal(true)?;
@@ -1954,11 +1957,13 @@ fn add_client_model(
 
 /// Returns (total_clients, user_client) tuple.
 fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(usize, usize), String> {
-    let now = Utc::now();
+    // The `public` client is created just before this, so make the times later than it in the
+    // milliseconds precision of databases to keep the sort order.
+    let now = timestamp::now_ms() + SignedDuration::from_millis(1);
 
     let mut client = create_client("client_admin1", "admin", None);
     client.created_at = now;
-    client.modified_at = now + TimeDelta::try_milliseconds(3).unwrap();
+    client.modified_at = now + SignedDuration::from_millis(3);
     runtime.block_on(async {
         if let Err(e) = state.model.client().add(&client).await {
             return Err(format!("add client {} error: {}", client.client_id, e));
@@ -1967,8 +1972,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(usize
     })?;
 
     client.client_id = "client_admin2".to_string();
-    client.created_at = now + TimeDelta::try_milliseconds(1).unwrap();
-    client.modified_at = now + TimeDelta::try_milliseconds(2).unwrap();
+    client.created_at = now + SignedDuration::from_millis(1);
+    client.modified_at = now + SignedDuration::from_millis(2);
     client.name = "client_admin2".to_string();
     runtime.block_on(async {
         if let Err(e) = state.model.client().add(&client).await {
@@ -1978,8 +1983,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(usize
     })?;
 
     client.client_id = "client_user1".to_string();
-    client.created_at = now + TimeDelta::try_milliseconds(2).unwrap();
-    client.modified_at = now + TimeDelta::try_milliseconds(1).unwrap();
+    client.created_at = now + SignedDuration::from_millis(2);
+    client.modified_at = now + SignedDuration::from_millis(1);
     client.user_id = "user".to_string();
     client.name = "client_user2".to_string();
     runtime.block_on(async {
@@ -1990,7 +1995,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(usize
     })?;
 
     client.client_id = "client_user2".to_string();
-    client.created_at = now + TimeDelta::try_milliseconds(3).unwrap();
+    client.created_at = now + SignedDuration::from_millis(3);
     client.modified_at = now;
     client.client_secret = Some("secret".to_string());
     client.name = "client_user1".to_string();

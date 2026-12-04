@@ -1,4 +1,3 @@
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use redis::{AsyncCommands, RedisResult};
 use serde::{Deserialize, Serialize};
@@ -10,6 +9,7 @@ use sylvia_iot_auth::models::{
 };
 
 use super::{STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 #[derive(Deserialize, Serialize)]
 struct AccessTokenSchema {
@@ -38,11 +38,11 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
     let pool = state.redis.as_mut().unwrap();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = AccessTokenSchema {
         access_token: "token_get".to_string(),
         refresh_token: None,
-        expires_at: now.timestamp_millis(),
+        expires_at: now.as_millisecond(),
         scope: Some("scope_get".to_string()),
         client_id: "client_id_get".to_string(),
         redirect_uri: "redirect_uri_get".to_string(),
@@ -89,7 +89,7 @@ pub fn add(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let token = AccessToken {
         access_token: "token_add".to_string(),
         refresh_token: Some("token_add".to_string()),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_add".to_string()),
         client_id: "client_id_add".to_string(),
         redirect_uri: "redirect_uri_add".to_string(),
@@ -107,7 +107,26 @@ pub fn add(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 Some(token) => token,
             },
         };
-    expect(get_token).to_equal(token)
+    expect(get_token).to_equal(token)?;
+
+    // Without the refresh token and the scope.
+    let token = AccessToken {
+        access_token: "token_add_none".to_string(),
+        refresh_token: None,
+        expires_at: timestamp::now_ms(),
+        scope: None,
+        client_id: "client_id_add".to_string(),
+        redirect_uri: "redirect_uri_add".to_string(),
+        user_id: "user_id_add".to_string(),
+    };
+    let get_token = runtime.block_on(async {
+        access_token::add(pool, &token).await?;
+        access_token::get(pool, &token.access_token).await
+    });
+    match get_token {
+        Err(e) => Err(format!("add/get none error: {}", e)),
+        Ok(get_token) => expect(get_token).to_equal(Some(token)),
+    }
 }
 
 /// Test del().
@@ -120,7 +139,7 @@ pub fn del(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let token = AccessToken {
         access_token: "token_del".to_string(),
         refresh_token: Some("token_del".to_string()),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_del".to_string()),
         client_id: "client_id_del".to_string(),
         redirect_uri: "redirect_uri_del".to_string(),
@@ -139,8 +158,15 @@ pub fn del(context: &mut SpecContext<TestState>) -> Result<(), String> {
     match runtime.block_on(async { access_token::get(pool, &token.access_token).await }) {
         Err(e) => return Err(e.to_string()),
         Ok(token) => match token {
-            None => return Ok(()),
+            None => (),
             Some(_) => return Err("delete token fail".to_string()),
         },
     };
+
+    // Do nothing without the access token.
+    let cond = QueryCond::default();
+    match runtime.block_on(async { access_token::del(pool, &cond).await }) {
+        Err(e) => Err(format!("del without token error: {}", e)),
+        Ok(()) => Ok(()),
+    }
 }

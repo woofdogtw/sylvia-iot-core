@@ -7,16 +7,20 @@ use std::{
 
 use axum::Router;
 use reqwest;
+use rustls::ClientConfig;
 use url::Url;
 
 use async_trait::async_trait;
-use log::{error, info, warn};
+use tracing::{error, info, warn};
 
 use general_mq::{
     Queue,
     queue::{EventHandler as QueueEventHandler, GmqQueue, Status},
 };
-use sylvia_iot_corelib::constants::{CacheEngine, DbEngine};
+use sylvia_iot_corelib::{
+    client_config,
+    constants::{CacheEngine, DbEngine},
+};
 
 use crate::{
     libs::{
@@ -56,6 +60,8 @@ pub struct State {
     pub mqtt_shared_prefix: String,
     /// The client for internal HTTP requests.
     pub client: reqwest::Client,
+    /// The TLS configuration of message queue connections.
+    pub tls_config: Option<Arc<ClientConfig>>,
     /// Queue connections. Key is uri.
     pub mq_conns: Arc<Mutex<HashMap<String, Connection>>>,
     /// Application managers. Key is `[unit-code].[application-code]`.
@@ -92,10 +98,12 @@ impl ErrReq {
     pub const APPLICATION_NOT_EXIST: (u16, &'static str) =
         (400, "err_broker_application_not_exist");
     pub const DEVICE_NOT_EXIST: (u16, &'static str) = (400, "err_broker_device_not_exist");
+    pub const INVITE_INVALID: (u16, &'static str) = (400, "err_broker_invite_invalid");
     pub const MEMBER_NOT_EXIST: (u16, &'static str) = (400, "err_broker_member_not_exist");
     pub const NETWORK_ADDR_EXIST: (u16, &'static str) = (400, "err_broker_network_addr_exist");
     pub const NETWORK_EXIST: (u16, &'static str) = (400, "err_broker_network_exist");
     pub const NETWORK_NOT_EXIST: (u16, &'static str) = (400, "err_broker_network_not_exist");
+    pub const NOT_UNIT_OWNER: (u16, &'static str) = (400, "err_broker_not_unit_owner");
     pub const OWNER_NOT_EXIST: (u16, &'static str) = (400, "err_broker_owner_not_exist");
     pub const ROUTE_EXIST: (u16, &'static str) = (400, "err_broker_route_exist");
     pub const UNIT_EXIST: (u16, &'static str) = (400, "err_broker_unit_exist");
@@ -125,8 +133,12 @@ impl QueueEventHandler for DataSenderHandler {
 pub async fn new_state(
     scope_path: &'static str,
     conf: &Config,
+    client_conf: &client_config::Config,
 ) -> Result<State, Box<dyn StdError>> {
     let conf = config::apply_default(conf);
+    let client_conf = client_config::apply_default(client_conf);
+    let tls_config = client_config::tls_config(&client_conf)?;
+    let client = client_config::http_client(&client_conf, tls_config.as_deref())?;
     let db_opts = match conf.db.as_ref().unwrap().engine.as_ref().unwrap().as_str() {
         DbEngine::MONGODB => {
             let conf = conf.db.as_ref().unwrap().mongodb.as_ref().unwrap();
@@ -174,12 +186,12 @@ pub async fn new_state(
     let auth_base = conf.auth.as_ref().unwrap().clone();
     let mq_conns = Arc::new(Mutex::new(HashMap::new()));
     let ch_conf = conf.mq_channels.as_ref().unwrap();
-    let ctrl_senders = new_ctrl_senders(&mq_conns, &ch_conf, cache.clone())?;
+    let ctrl_senders = new_ctrl_senders(&mq_conns, tls_config.clone(), &ch_conf, cache.clone())?;
     let data_sender = match ch_conf.data.as_ref() {
         None => None,
         Some(conf) => match conf.url.as_ref() {
             None => None,
-            Some(_) => Some(new_data_sender(&mq_conns, conf)?),
+            Some(_) => Some(new_data_sender(&mq_conns, tls_config.clone(), conf)?),
         },
     };
     let state = State {
@@ -194,7 +206,8 @@ pub async fn new_state(
         amqp_prefetch: mq_conf.prefetch.unwrap(),
         amqp_persistent: mq_conf.persistent.unwrap(),
         mqtt_shared_prefix: mq_conf.shared_prefix.as_ref().unwrap().to_string(),
-        client: reqwest::Client::new(),
+        client,
+        tls_config,
         mq_conns,
         application_mgrs: Arc::new(Mutex::new(HashMap::new())),
         network_mgrs: Arc::new(Mutex::new(HashMap::new())),
@@ -242,6 +255,7 @@ pub fn new_service(state: &State) -> Router {
 
 pub fn new_ctrl_senders(
     mq_conns: &Arc<Mutex<HashMap<String, Connection>>>,
+    tls_config: Option<Arc<ClientConfig>>,
     ch_conf: &config::MqChannels,
     cache: Option<Arc<dyn Cache>>,
 ) -> Result<CtrlSenders, Box<dyn StdError>> {
@@ -253,18 +267,39 @@ pub fn new_ctrl_senders(
     let netr_ctrl_cfg = ch_conf.network_route.as_ref().unwrap();
 
     Ok(CtrlSenders {
-        unit: v1::unit::new_ctrl_sender(mq_conns, unit_ctrl_cfg)?,
-        application: v1::application::new_ctrl_sender(mq_conns, app_ctrl_cfg)?,
-        network: v1::network::new_ctrl_sender(mq_conns, net_ctrl_cfg, cache.clone())?,
-        device: v1::device::new_ctrl_sender(mq_conns, dev_ctrl_cfg, cache.clone())?,
-        device_route: v1::device_route::new_ctrl_sender(mq_conns, devr_ctrl_cfg, cache.clone())?,
-        network_route: v1::network_route::new_ctrl_sender(mq_conns, netr_ctrl_cfg, cache.clone())?,
+        unit: v1::unit::new_ctrl_sender(mq_conns, tls_config.clone(), unit_ctrl_cfg)?,
+        application: v1::application::new_ctrl_sender(mq_conns, tls_config.clone(), app_ctrl_cfg)?,
+        network: v1::network::new_ctrl_sender(
+            mq_conns,
+            tls_config.clone(),
+            net_ctrl_cfg,
+            cache.clone(),
+        )?,
+        device: v1::device::new_ctrl_sender(
+            mq_conns,
+            tls_config.clone(),
+            dev_ctrl_cfg,
+            cache.clone(),
+        )?,
+        device_route: v1::device_route::new_ctrl_sender(
+            mq_conns,
+            tls_config.clone(),
+            devr_ctrl_cfg,
+            cache.clone(),
+        )?,
+        network_route: v1::network_route::new_ctrl_sender(
+            mq_conns,
+            tls_config.clone(),
+            netr_ctrl_cfg,
+            cache.clone(),
+        )?,
     })
 }
 
 /// Create data channel sender queue.
 pub fn new_data_sender(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
+    tls_config: Option<Arc<ClientConfig>>,
     config: &config::BrokerData,
 ) -> Result<Queue, Box<dyn StdError>> {
     let url = match config.url.as_ref() {
@@ -284,7 +319,13 @@ pub fn new_data_sender(
         Some(persistent) => persistent,
     };
 
-    match mq::data::new(conn_pool, &url, persistent, Arc::new(DataSenderHandler {})) {
+    match mq::data::new(
+        conn_pool,
+        &url,
+        tls_config,
+        persistent,
+        Arc::new(DataSenderHandler {}),
+    ) {
         Err(e) => Err(Box::new(IoError::new(ErrorKind::InvalidInput, e))),
         Ok(q) => Ok(q),
     }

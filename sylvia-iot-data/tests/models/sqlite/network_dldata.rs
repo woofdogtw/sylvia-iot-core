@@ -1,14 +1,13 @@
 use std::{collections::HashMap, error::Error as StdError};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use laboratory::{SpecContext, expect};
-use sql_builder::{SqlBuilder, quote};
-use sqlx::{AssertSqlSafe, SqlitePool};
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite, SqlitePool};
 
 use sylvia_iot_data::models::{Model, network_dldata::NetworkDlData};
 
 use super::{super::common::network_dldata as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 struct Db<'a> {
     conn: &'a SqlitePool,
@@ -58,7 +57,7 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let conn = state.sqlite.as_ref().unwrap().get_connection();
-    let sql = SqlBuilder::delete_from(TABLE_NAME).sql().unwrap();
+    let sql = format!("DELETE FROM {}", TABLE_NAME);
     let _ = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await });
 }
 
@@ -90,8 +89,9 @@ pub fn add_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = state.get(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let model = state.sqlite.as_ref().unwrap().network_dldata();
+    let conn = state.sqlite.as_ref().unwrap().get_connection();
 
-    common_test::add_dup(runtime, model)
+    common_test::add_dup(runtime, model, &Db { conn })
 }
 
 /// Test `del()` by specifying unit ID.
@@ -171,13 +171,14 @@ pub fn update_with_negative(context: &mut SpecContext<TestState>) -> Result<(), 
 }
 
 /// Test `update()` with a non-exist condition.
-pub fn update_not_exist(context: &mut SpecContext<TestState>) -> Result<(), String> {
+pub fn update_before_add(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
     let state = state.get(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let model = state.sqlite.as_ref().unwrap().network_dldata();
+    let conn = state.sqlite.as_ref().unwrap().get_connection();
 
-    common_test::update_not_exist(runtime, model)
+    common_test::update_before_add(runtime, model, &Db { conn })
 }
 
 /// Test `count()`.
@@ -233,14 +234,15 @@ pub fn list_cursor(context: &mut SpecContext<TestState>) -> Result<(), String> {
 #[async_trait]
 impl<'a> common_test::Db for Db<'a> {
     async fn get(&self, data_id: &str) -> Result<Option<NetworkDlData>, Box<dyn StdError>> {
-        let sql = SqlBuilder::select_from(TABLE_NAME)
-            .fields(FIELDS)
-            .and_where_eq("data_id", quote(data_id))
-            .sql()?;
+        let mut builder = QueryBuilder::<Sqlite>::new(format!(
+            "SELECT {} FROM {} WHERE data_id=",
+            FIELDS.join(","),
+            TABLE_NAME
+        ));
+        builder.push_bind(data_id);
 
-        let result: Result<Schema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
-            .fetch_one(self.conn)
-            .await;
+        let result: Result<Schema, sqlx::Error> =
+            builder.build_query_as().fetch_one(self.conn).await;
 
         let row = match result {
             Err(e) => match e {
@@ -252,11 +254,11 @@ impl<'a> common_test::Db for Db<'a> {
 
         Ok(Some(NetworkDlData {
             data_id: row.data_id,
-            proc: Utc.timestamp_nanos(row.proc * 1000000),
-            publish: Utc.timestamp_nanos(row.publish * 1000000),
+            proc: timestamp::from_millis(row.proc),
+            publish: timestamp::from_millis(row.publish),
             resp: match row.resp {
                 None => None,
-                Some(resp) => Some(Utc.timestamp_nanos(resp * 1000000)),
+                Some(resp) => Some(timestamp::from_millis(resp)),
             },
             status: row.status,
             unit_id: row.unit_id,

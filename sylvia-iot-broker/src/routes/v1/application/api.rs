@@ -14,15 +14,16 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::{DateTime, TimeZone, Utc};
-use log::{debug, error, info, warn};
+use jiff::{SignedDuration, Timestamp};
+use rustls::ClientConfig;
 use serde::{Deserialize, Serialize};
-use serde_json::{self, Map, Value};
+use serde_json::{self, Map};
 use tokio::time;
+use tracing::{debug, error, info, warn};
 use url::Url;
 
 use general_mq::{
-    Queue,
+    MsgProps, Queue,
     queue::{EventHandler as QueueEventHandler, GmqQueue, Message, MessageHandler, Status},
 };
 use sylvia_iot_corelib::{
@@ -49,6 +50,8 @@ use crate::{
         mq::{
             self, Connection, MgrStatus, Options as MgrOptions,
             application::{ApplicationMgr, DlData, DlDataResp, EventHandler},
+            control,
+            msg::{self, BrokerCtrlOp, Format, Message as _},
             network::{DlData as NetworkDlData, NetworkMgr},
         },
     },
@@ -78,78 +81,11 @@ enum RecvCtrlMsg {
     AddManager { new: CtrlAddManager },
     #[serde(rename = "del-manager")]
     DelManager { new: String },
-}
-
-/// Control channel.
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendCtrlMsg {
-    DelApplication {
-        operation: String,
-        new: CtrlDelApplication,
-    },
-    AddManager {
-        operation: String,
-        new: CtrlAddManager,
-    },
-    DelManager {
-        operation: String,
-        new: String,
-    },
-}
-
-/// Data channel.
-#[derive(Serialize)]
-struct SendDataMsg {
-    kind: String,
-    data: SendDataKind,
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendDataKind {
-    AppDlData {
-        #[serde(rename = "dataId")]
-        data_id: String,
-        proc: String,
-        status: i32,
-        #[serde(rename = "unitId")]
-        unit_id: String,
-        #[serde(rename = "deviceId", skip_serializing_if = "Option::is_none")]
-        device_id: Option<String>,
-        #[serde(rename = "networkCode", skip_serializing_if = "Option::is_none")]
-        network_code: Option<String>,
-        #[serde(rename = "networkAddr", skip_serializing_if = "Option::is_none")]
-        network_addr: Option<String>,
-        profile: String,
-        data: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        extension: Option<Map<String, Value>>,
-    },
-    NetDlData {
-        #[serde(rename = "dataId")]
-        data_id: String,
-        proc: String,
-        #[serde(rename = "pub")]
-        publish: String,
-        status: i32,
-        #[serde(rename = "unitId")]
-        unit_id: String,
-        #[serde(rename = "deviceId")]
-        device_id: String,
-        #[serde(rename = "networkCode")]
-        network_code: String,
-        #[serde(rename = "networkAddr")]
-        network_addr: String,
-        profile: String,
-        data: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        extension: Option<Map<String, Value>>,
-    },
+    #[serde(rename = "set-format")]
+    SetFormat { new: CtrlSetFormat },
 }
 
 struct CtrlMsgOp;
-struct DataMsgKind;
 
 #[derive(Deserialize, Serialize)]
 struct CtrlDelApplication {
@@ -171,6 +107,12 @@ struct CtrlAddManager {
     mgr_options: MgrOptions,
 }
 
+#[derive(Deserialize, Serialize)]
+struct CtrlSetFormat {
+    key: String,
+    format: Format,
+}
+
 struct CtrlSenderHandler;
 
 struct CtrlReceiverHandler {
@@ -180,17 +122,11 @@ struct CtrlReceiverHandler {
     application_mgrs: Arc<Mutex<HashMap<String, ApplicationMgr>>>,
     network_mgrs: Arc<Mutex<HashMap<String, NetworkMgr>>>,
     data_sender: Option<Queue>,
+    tls_config: Option<Arc<ClientConfig>>,
 }
 
 impl CtrlMsgOp {
     const DEL_APPLICATION: &'static str = "del-application";
-    const ADD_MANAGER: &'static str = "add-manager";
-    const DEL_MANAGER: &'static str = "del-manager";
-}
-
-impl DataMsgKind {
-    const APP_DLDATA: &'static str = "application-dldata";
-    const NET_DLDATA: &'static str = "network-dldata";
 }
 
 const LIST_LIMIT_DEFAULT: u64 = 100;
@@ -268,6 +204,8 @@ pub async fn init(state: &AppState, ctrl_conf: &CfgCtrl) -> Result<(), Box<dyn S
                 prefetch: Some(state.amqp_prefetch),
                 persistent: state.amqp_persistent,
                 shared_prefix: Some(state.mqtt_shared_prefix.clone()),
+                format: item.format,
+                tls_config: state.tls_config.clone(),
             };
             let handler = MgrHandler {
                 model: state.model.clone(),
@@ -302,6 +240,7 @@ pub async fn init(state: &AppState, ctrl_conf: &CfgCtrl) -> Result<(), Box<dyn S
 /// Create control channel sender queue.
 pub fn new_ctrl_sender(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
+    tls_config: Option<Arc<ClientConfig>>,
     config: &CfgCtrl,
 ) -> Result<Arc<Mutex<Queue>>, Box<dyn StdError>> {
     let url = match config.url.as_ref() {
@@ -320,6 +259,7 @@ pub fn new_ctrl_sender(
     match mq::control::new(
         conn_pool.clone(),
         &url,
+        tls_config,
         config.prefetch,
         CTRL_QUEUE_NAME,
         false,
@@ -352,10 +292,12 @@ pub fn new_ctrl_receiver(state: &AppState, config: &CfgCtrl) -> Result<Queue, Bo
         application_mgrs: state.application_mgrs.clone(),
         network_mgrs: state.network_mgrs.clone(),
         data_sender: state.data_sender.clone(),
+        tls_config: state.tls_config.clone(),
     });
     match mq::control::new(
         state.mq_conns.clone(),
         &url,
+        state.tls_config.clone(),
         config.prefetch,
         CTRL_QUEUE_NAME,
         true,
@@ -429,7 +371,18 @@ pub async fn post_application(
         ));
     }
 
-    let now = Utc::now();
+    let format = match body.data.format.as_ref() {
+        None => Format::Json,
+        Some(format) => match Format::from_name(format.as_str()) {
+            None => {
+                return Err(ErrResp::ErrParam(Some(
+                    "`format` must be json or protobuf".to_string(),
+                )));
+            }
+            Some(format) => format,
+        },
+    };
+    let now = Timestamp::now();
     let application = Application {
         application_id: strings::random_id(&now, ID_RAND_LEN),
         code,
@@ -438,6 +391,7 @@ pub async fn post_application(
         created_at: now,
         modified_at: now,
         host_uri: host_uri.to_string(),
+        format,
         name: match body.data.name.as_ref() {
             None => "".to_string(),
             Some(name) => name.clone(),
@@ -459,6 +413,7 @@ pub async fn post_application(
         unit_code.as_str(),
         application.application_id.as_str(),
         application.code.as_str(),
+        application.format,
     )
     .await?;
     Ok(Json(response::PostApplication {
@@ -730,15 +685,15 @@ pub async fn patch_application(
     // changed and has no credentials.
     restore_host_uri_credentials(&mut body.data.host_uri, application.host_uri.as_str());
     let updates = get_updates(&mut body.data).await?;
-    let mut should_add_mgr = false;
-
-    // Remove old manager.
-    if let Some(host_uri) = updates.host_uri {
-        let uri = Url::parse(host_uri).unwrap();
-        if !uri.as_str().eq(application.host_uri.as_str()) {
-            delete_manager(FN_NAME, &state, &application).await?;
-            should_add_mgr = true;
-        }
+    // Create a new manager when the host URI is changed, or change the format of the manager.
+    let should_add_mgr = updates.host_uri.is_some_and(|host_uri| {
+        Url::parse(host_uri).unwrap().as_str() != application.host_uri.as_str()
+    });
+    let new_format = updates
+        .format
+        .filter(|format| !should_add_mgr && *format != application.format);
+    if should_add_mgr {
+        delete_manager(FN_NAME, &state, &application).await?;
     }
 
     // Update database.
@@ -750,19 +705,20 @@ pub async fn patch_application(
 
     // Add new manager.
     if should_add_mgr {
-        if let Some(host_uri) = updates.host_uri {
-            let uri = Url::parse(host_uri).unwrap();
-            add_manager(
-                FN_NAME,
-                &state,
-                &uri,
-                application.unit_id.as_str(),
-                application.unit_code.as_str(),
-                application.application_id.as_str(),
-                application.code.as_str(),
-            )
-            .await?;
-        }
+        let uri = Url::parse(updates.host_uri.unwrap_or(application.host_uri.as_str())).unwrap();
+        add_manager(
+            FN_NAME,
+            &state,
+            &uri,
+            application.unit_id.as_str(),
+            application.unit_code.as_str(),
+            application.application_id.as_str(),
+            application.code.as_str(),
+            updates.format.unwrap_or(application.format),
+        )
+        .await?;
+    } else if let Some(format) = new_format {
+        set_manager_format(FN_NAME, &state, &application, format).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -784,7 +740,7 @@ pub async fn delete_application(
         match check_application(FN_NAME, application_id, user_id, true, roles, &state).await {
             Err(e) => return Err(e), // XXX: not use "?" to solve E0282 error.
             Ok(application) => match application {
-                None => return Ok(StatusCode::NO_CONTENT),
+                None => return Err(ErrResp::ErrNotFound(None)),
                 Some(application) => application,
             },
         };
@@ -806,27 +762,32 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
             let mut args = args.split(",");
             let mut sort_cond = vec![];
             while let Some(arg) = args.next() {
-                let mut cond = arg.split(":");
-                let key = match cond.next() {
-                    None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
-                    Some(field) => match field {
-                        "code" => SortKey::Code,
-                        "created" => SortKey::CreatedAt,
-                        "modified" => SortKey::ModifiedAt,
-                        "name" => SortKey::Name,
-                        _ => {
-                            return Err(ErrResp::ErrParam(Some(format!(
-                                "invalid sort key {}",
-                                field
-                            ))));
-                        }
-                    },
+                let (field, asc) = match arg.split_once(':') {
+                    None => (arg, None),
+                    Some((field, asc)) => (field, Some(asc)),
                 };
-                let asc = match cond.next() {
+                let key = match field {
+                    "code" => SortKey::Code,
+                    "created" => SortKey::CreatedAt,
+                    "modified" => SortKey::ModifiedAt,
+                    "name" => SortKey::Name,
+                    _ => {
+                        return Err(ErrResp::ErrParam(Some(format!(
+                            "invalid sort key {}",
+                            field
+                        ))));
+                    }
+                };
+                let asc = match asc {
                     None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
                     Some(asc) => match asc {
                         "asc" => true,
                         "desc" => false,
+                        _ if asc.contains(':') => {
+                            return Err(ErrResp::ErrParam(Some(
+                                "invalid sort condition".to_string(),
+                            )));
+                        }
                         _ => {
                             return Err(ErrResp::ErrParam(Some(format!(
                                 "invalid sort asc {}",
@@ -835,11 +796,6 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
                         }
                     },
                 };
-                if cond.next().is_some() {
-                    return Err(ErrResp::ErrParam(Some(
-                        "invalid sort condition".to_string(),
-                    )));
-                }
                 sort_cond.push(SortCond { key, asc });
             }
             Ok(sort_cond)
@@ -871,6 +827,17 @@ async fn get_updates<'a>(
         updates.host_uri = Some(host_uri.as_str());
         count += 1;
     }
+    if let Some(format) = body.format.as_ref() {
+        match Format::from_name(format.as_str()) {
+            None => {
+                return Err(ErrResp::ErrParam(Some(
+                    "`format` must be json or protobuf".to_string(),
+                )));
+            }
+            Some(format) => updates.format = Some(format),
+        }
+        count += 1;
+    }
     if let Some(name) = body.name.as_ref() {
         updates.name = Some(name.as_str());
         count += 1;
@@ -892,7 +859,7 @@ async fn get_updates<'a>(
             "at least one parameter".to_string(),
         )));
     }
-    updates.modified_at = Some(Utc::now());
+    updates.modified_at = Some(Timestamp::now());
     Ok(updates)
 }
 
@@ -978,6 +945,7 @@ fn application_transform(application: &Application) -> response::GetApplicationD
         created_at: time_str(&application.created_at),
         modified_at: time_str(&application.modified_at),
         host_uri: hide_host_uri_credentials(application.host_uri.as_str()),
+        format: application.format.as_str().to_string(),
         name: application.name.clone(),
         info: application.info.clone(),
     }
@@ -1034,32 +1002,18 @@ async fn send_del_ctrl_message(
     state: &AppState,
 ) -> Result<(), ErrResp> {
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelApplication {
-            operation: CtrlMsgOp::DEL_APPLICATION.to_string(),
-            new: CtrlDelApplication {
-                unit_id: application.unit_id,
-                unit_code: application.unit_code,
-                application_id: application.application_id,
-                application_code: application.code,
-            },
-        };
-        let payload = match serde_json::to_vec(&msg) {
-            Err(e) => {
-                error!(
-                    "[{}] marshal JSON for {} error: {}",
-                    fn_name,
-                    CtrlMsgOp::DEL_APPLICATION,
-                    e
-                );
-                return Err(ErrResp::ErrRsc(Some(format!(
-                    "marshal control message error: {}",
-                    e
-                ))));
-            }
-            Ok(payload) => payload,
-        };
+        let msg = BrokerCtrlOp::DelApplication(msg::CtrlDelApplication {
+            unit_id: application.unit_id,
+            unit_code: application.unit_code,
+            application_id: application.application_id,
+            application_code: application.code,
+        });
+        let payload = control::encode(msg);
         let ctrl_sender = { state.ctrl_senders.application.lock().unwrap().clone() };
-        if let Err(e) = ctrl_sender.send_msg(payload).await {
+        if let Err(e) = ctrl_sender
+            .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+            .await
+        {
             error!(
                 "[{}] send control message for {} error: {}",
                 fn_name,
@@ -1087,32 +1041,29 @@ async fn add_manager(
     unit_code: &str,
     id: &str,
     name: &str,
+    format: Format,
 ) -> Result<(), ErrResp> {
     let opts = MgrOptions {
         unit_id: unit_id.to_string(),
         unit_code: unit_code.to_string(),
         id: id.to_string(),
         name: name.to_string(),
+        format,
         prefetch: Some(state.amqp_prefetch),
         persistent: state.amqp_persistent,
         shared_prefix: Some(state.mqtt_shared_prefix.clone()),
+        tls_config: state.tls_config.clone(),
     };
-    let msg = SendCtrlMsg::AddManager {
-        operation: CtrlMsgOp::ADD_MANAGER.to_string(),
-        new: CtrlAddManager {
-            host_uri: host_uri.to_string(),
-            mgr_options: opts,
-        },
-    };
-    let payload = match serde_json::to_vec(&msg) {
-        Err(e) => {
-            error!("[{}] marshal JSON for {} error: {}", fn_name, name, e);
-            return Err(ErrResp::ErrRsc(Some(format!("new manager error:{}", e))));
-        }
-        Ok(payload) => payload,
-    };
+    let msg = BrokerCtrlOp::AddManager(msg::CtrlAddManager {
+        host_uri: host_uri.to_string(),
+        mgr_options: Some(opts.to_msg()),
+    });
+    let payload = control::encode(msg);
     let ctrl_sender = { state.ctrl_senders.application.lock().unwrap().clone() };
-    if let Err(e) = ctrl_sender.send_msg(payload).await {
+    if let Err(e) = ctrl_sender
+        .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+        .await
+    {
         error!(
             "[{}] send control message for {} error: {}",
             fn_name, name, e
@@ -1129,25 +1080,49 @@ async fn delete_manager(
     application: &Application,
 ) -> Result<(), ErrResp> {
     let key = gen_mgr_key(application.unit_code.as_str(), application.code.as_str());
-    let msg = SendCtrlMsg::DelManager {
-        operation: CtrlMsgOp::DEL_MANAGER.to_string(),
-        new: key.clone(),
-    };
-    let payload = match serde_json::to_vec(&msg) {
-        Err(e) => {
-            error!("[{}] marshal JSON for {} error: {}", fn_name, key, e);
-            return Err(ErrResp::ErrRsc(Some(format!("delete manager error:{}", e))));
-        }
-        Ok(payload) => payload,
-    };
+    let msg = BrokerCtrlOp::DelManager(key.clone());
+    let payload = control::encode(msg);
     let ctrl_sender = { state.ctrl_senders.application.lock().unwrap().clone() };
-    if let Err(e) = ctrl_sender.send_msg(payload).await {
+    if let Err(e) = ctrl_sender
+        .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+        .await
+    {
         error!(
             "[{}] send control message for {} error: {}",
             fn_name, key, e
         );
         return Err(ErrResp::ErrIntMsg(Some(format!(
             "delete manager error:{}",
+            e
+        ))));
+    }
+    Ok(())
+}
+
+/// To change the format of the application manager.
+async fn set_manager_format(
+    fn_name: &str,
+    state: &AppState,
+    application: &Application,
+    format: Format,
+) -> Result<(), ErrResp> {
+    let key = gen_mgr_key(application.unit_code.as_str(), application.code.as_str());
+    let msg = BrokerCtrlOp::SetFormat(msg::CtrlSetFormat {
+        key: key.clone(),
+        format: format.as_i32(),
+    });
+    let payload = control::encode(msg);
+    let ctrl_sender = { state.ctrl_senders.application.lock().unwrap().clone() };
+    if let Err(e) = ctrl_sender
+        .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+        .await
+    {
+        error!(
+            "[{}] send control message for {} error: {}",
+            fn_name, key, e
+        );
+        return Err(ErrResp::ErrIntMsg(Some(format!(
+            "set manager format error: {}",
             e
         ))));
     }
@@ -1299,7 +1274,7 @@ impl MgrHandler {
 
     async fn send_application_dldata_msg(
         &self,
-        proc: &DateTime<Utc>,
+        proc: &Timestamp,
         data_id: &str,
         unit_id: &str,
         profile: &str,
@@ -1308,29 +1283,27 @@ impl MgrHandler {
         const FN_NAME: &'static str = "send_application_dldata_msg";
 
         if let Some(sender) = self.data_sender.as_ref() {
-            let msg = SendDataMsg {
-                kind: DataMsgKind::APP_DLDATA.to_string(),
-                data: SendDataKind::AppDlData {
-                    data_id: data_id.to_string(),
-                    proc: time_str(proc),
-                    status: DEF_DLDATA_STATUS,
-                    unit_id: unit_id.to_string(),
-                    device_id: data.device_id.clone(),
-                    network_code: data.network_code.clone(),
-                    network_addr: data.network_addr.clone(),
-                    profile: profile.to_string(),
-                    data: data.data.clone(),
-                    extension: data.extension.clone(),
-                },
+            let msg = msg::DataMsg {
+                kind: Some(msg::DataKind::ApplicationDlData(
+                    msg::DataApplicationDlData {
+                        data_id: data_id.to_string(),
+                        proc: proc.as_millisecond(),
+                        status: DEF_DLDATA_STATUS,
+                        unit_id: unit_id.to_string(),
+                        device_id: data.device_id.clone(),
+                        network_code: data.network_code.clone(),
+                        network_addr: data.network_addr.clone(),
+                        profile: profile.to_string(),
+                        data: data.data.clone(),
+                        extension: data.extension.clone(),
+                    },
+                )),
             };
-            let payload = match serde_json::to_vec(&msg) {
-                Err(e) => {
-                    error!("[{}] marshal JSON error: {}", FN_NAME, e);
-                    return Err(());
-                }
-                Ok(payload) => payload,
-            };
-            if let Err(e) = sender.send_msg(payload).await {
+            let payload = msg.encode_to_vec();
+            if let Err(e) = sender
+                .send_msg(payload, mq::msg_props(Format::Protobuf))
+                .await
+            {
                 error!("[{}] send data to {} error: {}", FN_NAME, sender.name(), e);
                 return Err(());
             }
@@ -1340,7 +1313,7 @@ impl MgrHandler {
 
     async fn send_network_dldata_msg(
         &self,
-        proc: &DateTime<Utc>,
+        proc: &Timestamp,
         netmgr_code: &str,
         dldata_buff: &dldata_buffer::DlDataBuffer,
         profile: &str,
@@ -1349,12 +1322,11 @@ impl MgrHandler {
         const FN_NAME: &'static str = "send_network_dldata_msg";
 
         if let Some(sender) = self.data_sender.as_ref() {
-            let msg = SendDataMsg {
-                kind: DataMsgKind::NET_DLDATA.to_string(),
-                data: SendDataKind::NetDlData {
+            let msg = msg::DataMsg {
+                kind: Some(msg::DataKind::NetworkDlData(msg::DataNetworkDlData {
                     data_id: dldata_buff.data_id.clone(),
-                    proc: time_str(proc),
-                    publish: net_data.publish.clone(),
+                    proc: proc.as_millisecond(),
+                    publish: net_data.publish,
                     status: DEF_DLDATA_STATUS,
                     unit_id: dldata_buff.unit_id.clone(),
                     device_id: dldata_buff.device_id.clone(),
@@ -1363,16 +1335,13 @@ impl MgrHandler {
                     profile: profile.to_string(),
                     data: net_data.data.clone(),
                     extension: net_data.extension.clone(),
-                },
+                })),
             };
-            let payload = match serde_json::to_vec(&msg) {
-                Err(e) => {
-                    error!("[{}] marshal JSON error: {}", FN_NAME, e);
-                    return Err(());
-                }
-                Ok(payload) => payload,
-            };
-            if let Err(e) = sender.send_msg(payload).await {
+            let payload = msg.encode_to_vec();
+            if let Err(e) = sender
+                .send_msg(payload, mq::msg_props(Format::Protobuf))
+                .await
+            {
                 error!("[{}] send data to {} error: {}", FN_NAME, sender.name(), e);
                 return Err(());
             }
@@ -1447,7 +1416,7 @@ impl EventHandler for MgrHandler {
             Ok(route) => route,
         };
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let data_id = strings::random_id(&now, DATA_ID_RAND_LEN);
 
         self.send_application_dldata_msg(
@@ -1478,19 +1447,7 @@ impl EventHandler for MgrHandler {
             }
         };
 
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => {
-                error!("[{}] cannot generate valid nanoseconds", FN_NAME);
-                return Ok(Box::new(DlDataResp {
-                    correlation_id: data.correlation_id.clone(),
-                    error: Some(err::E_RSC.to_string()),
-                    message: Some(format!("cannot generate valid nanoseconds")),
-                    ..Default::default()
-                }));
-            }
-            Some(ts) => ts,
-        };
-        let expired_at = Utc.timestamp_nanos(ts_nanos + DATA_EXPIRES_IN * 1_000_000_000);
+        let expired_at = now + SignedDuration::from_secs(DATA_EXPIRES_IN);
         let dldata = dldata_buffer::DlDataBuffer {
             data_id: data_id.clone(),
             unit_id: mgr.unit_id().to_string(),
@@ -1518,7 +1475,7 @@ impl EventHandler for MgrHandler {
 
         let net_data = NetworkDlData {
             data_id,
-            publish: time_str(&now),
+            publish: now.as_millisecond(),
             expires_in: DATA_EXPIRES_IN,
             network_addr: dldata_route.network_addr,
             data: data.data,
@@ -1597,7 +1554,7 @@ impl MessageHandler for CtrlReceiverHandler {
         const FN_NAME: &'static str = "CtrlReceiverHandler::on_message";
         let queue_name = queue.name();
 
-        let ctrl_msg = match serde_json::from_slice::<RecvCtrlMsg>(msg.payload()) {
+        let ctrl_msg = match decode_ctrl(msg.as_ref()) {
             Err(e) => {
                 let src_str: String = String::from_utf8_lossy(msg.payload()).into();
                 warn!(
@@ -1612,8 +1569,8 @@ impl MessageHandler for CtrlReceiverHandler {
             Ok(msg) => msg,
         };
         match ctrl_msg {
-            RecvCtrlMsg::DelApplication { new: _new } => {}
-            RecvCtrlMsg::AddManager { new } => {
+            BrokerCtrlOp::DelApplication(_) => {}
+            BrokerCtrlOp::AddManager(new) => {
                 let host_uri = match Url::parse(new.host_uri.as_str()) {
                     Err(e) => {
                         warn!("[{}] {} hostUri error: {}", FN_NAME, queue_name, e);
@@ -1630,12 +1587,14 @@ impl MessageHandler for CtrlReceiverHandler {
                     network_mgrs: self.network_mgrs.clone(),
                     data_sender: self.data_sender.clone(),
                 };
-                let unit_code = new.mgr_options.unit_code.clone();
-                let name = new.mgr_options.name.clone();
+                let mut opts = MgrOptions::from_msg(new.mgr_options.unwrap_or_default());
+                opts.tls_config = self.tls_config.clone();
+                let unit_code = opts.unit_code.clone();
+                let name = opts.name.clone();
                 let mgr = match ApplicationMgr::new(
                     self.mq_conns.clone(),
                     &host_uri,
-                    new.mgr_options,
+                    opts,
                     Arc::new(handler),
                 ) {
                     Err(e) => {
@@ -1669,7 +1628,25 @@ impl MessageHandler for CtrlReceiverHandler {
                 }
                 info!("[{}] {} manager {} added", FN_NAME, queue_name, key);
             }
-            RecvCtrlMsg::DelManager { new } => {
+            BrokerCtrlOp::SetFormat(new) => {
+                let format = Format::from_i32(new.format);
+                match { self.application_mgrs.lock().unwrap().get(&new.key).cloned() } {
+                    None => {
+                        error!("[{}] {} get no manager {}", FN_NAME, queue_name, new.key);
+                    }
+                    Some(mgr) => {
+                        mgr.set_format(format);
+                        info!(
+                            "[{}] {} manager {} format {}",
+                            FN_NAME,
+                            queue_name,
+                            new.key,
+                            format.as_str()
+                        );
+                    }
+                }
+            }
+            BrokerCtrlOp::DelManager(new) => {
                 let old_mgr = { self.application_mgrs.lock().unwrap().remove(&new) };
                 match old_mgr {
                     None => {
@@ -1692,9 +1669,39 @@ impl MessageHandler for CtrlReceiverHandler {
                 }
                 info!("[{}] {} manager {} deleted", FN_NAME, queue_name, new);
             }
+            _ => {
+                warn!("[{}] {} unsupported operation", FN_NAME, queue_name);
+            }
         }
         if let Err(e) = msg.ack().await {
             error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
         }
     }
+}
+
+/// To decode the control message in Protobuf or JSON.
+fn decode_ctrl(msg: &dyn Message) -> Result<BrokerCtrlOp, String> {
+    if let Some(op) = control::decode(msg)? {
+        return Ok(op);
+    }
+    let ctrl = serde_json::from_slice::<RecvCtrlMsg>(msg.payload()).map_err(|e| e.to_string())?;
+    Ok(match ctrl {
+        RecvCtrlMsg::DelApplication { new } => {
+            BrokerCtrlOp::DelApplication(msg::CtrlDelApplication {
+                unit_id: new.unit_id,
+                unit_code: new.unit_code,
+                application_id: new.application_id,
+                application_code: new.application_code,
+            })
+        }
+        RecvCtrlMsg::AddManager { new } => BrokerCtrlOp::AddManager(msg::CtrlAddManager {
+            host_uri: new.host_uri,
+            mgr_options: Some(new.mgr_options.to_msg()),
+        }),
+        RecvCtrlMsg::DelManager { new } => BrokerCtrlOp::DelManager(new),
+        RecvCtrlMsg::SetFormat { new } => BrokerCtrlOp::SetFormat(msg::CtrlSetFormat {
+            key: new.key,
+            format: new.format.as_i32(),
+        }),
+    })
 }

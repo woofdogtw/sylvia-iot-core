@@ -1,13 +1,15 @@
 use std::error::Error as StdError;
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Arg, ArgMatches, Command};
 use reqwest::{ClientBuilder, Method, Response, StatusCode, header, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json;
 use serde_urlencoded;
+use sha2::{Digest, Sha256};
 use url::Url;
 
-use sylvia_iot_corelib::err::ErrResp;
+use sylvia_iot_corelib::{err::ErrResp, strings};
 
 use super::{AccessToken, Config, Storage, config};
 
@@ -33,6 +35,8 @@ struct PostAuthorizeRequest<'a> {
     response_type: &'a str,
     client_id: &'a str,
     redirect_uri: &'a str,
+    code_challenge: &'a str,
+    code_challenge_method: &'a str,
     session_id: &'a str,
     allow: &'a str,
 }
@@ -48,7 +52,11 @@ struct PostTokenRequest<'a> {
     code: &'a str,
     redirect_uri: &'a str,
     client_id: &'a str,
+    code_verifier: &'a str,
 }
+
+/// The length of the PKCE code verifier.
+const CODE_VERIFIER_LEN: usize = 43;
 
 pub fn reg_args(cmd: Command) -> Command {
     cmd.about("Log-in with account/password")
@@ -94,9 +102,12 @@ async fn login(account: &str, password: &str, config: &Config) -> Result<AccessT
         }
         Ok(client) => client,
     };
+    let code_verifier = strings::randomstring(CODE_VERIFIER_LEN);
+    let code_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
     let uri = format!(
-        "{}/oauth2/auth?response_type=code&redirect_uri={}&client_id={}",
-        config.auth, config.redirect_uri, config.client_id
+        "{}/oauth2/auth?response_type=code&redirect_uri={}&client_id={}\
+         &code_challenge={}&code_challenge_method=S256",
+        config.auth, config.redirect_uri, config.client_id, code_challenge
     );
     let req = match client.request(Method::GET, uri.as_str()).build() {
         Err(e) => {
@@ -205,6 +216,8 @@ async fn login(account: &str, password: &str, config: &Config) -> Result<AccessT
         response_type: "code",
         client_id: config.client_id.as_str(),
         redirect_uri: config.redirect_uri.as_str(),
+        code_challenge: code_challenge.as_str(),
+        code_challenge_method: "S256",
         session_id: session_id.as_str(),
         allow: "yes",
     };
@@ -267,6 +280,7 @@ async fn login(account: &str, password: &str, config: &Config) -> Result<AccessT
         code: code.as_str(),
         redirect_uri: config.redirect_uri.as_str(),
         client_id: config.client_id.as_str(),
+        code_verifier: code_verifier.as_str(),
     };
     let req = match client
         .request(Method::POST, uri.as_str())

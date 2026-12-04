@@ -7,10 +7,9 @@ use axum::{
     http::{HeaderValue, header},
     response::{IntoResponse, Response},
 };
-use chrono::{TimeZone, Utc};
 use csv::WriterBuilder;
-use log::error;
 use serde_json;
+use tracing::error;
 
 use sylvia_iot_corelib::{
     constants::ContentType,
@@ -28,6 +27,7 @@ use super::{
     request, response,
 };
 use crate::models::coremgr_opdata::{CoremgrOpData, ListOptions, ListQueryCond, SortCond, SortKey};
+use sylvia_iot_corelib::timestamp;
 
 const LIST_LIMIT_DEFAULT: u64 = 100;
 const LIST_CURSOR_MAX: u64 = 100;
@@ -208,8 +208,8 @@ async fn get_list_cond<'a>(
         match query.tfield.as_ref() {
             None => return Err(ErrResp::ErrParam(Some("missing `tfield`".to_string()))),
             Some(tfield) => match tfield.as_str() {
-                "req" => cond.req_gte = Some(Utc.timestamp_nanos(*start * 1000000)),
-                "res" => cond.res_gte = Some(Utc.timestamp_nanos(*start * 1000000)),
+                "req" => cond.req_gte = Some(timestamp::from_millis(*start)),
+                "res" => cond.res_gte = Some(timestamp::from_millis(*start)),
                 _ => return Err(ErrResp::ErrParam(Some("invalid `tfield`".to_string()))),
             },
         }
@@ -218,8 +218,8 @@ async fn get_list_cond<'a>(
         match query.tfield.as_ref() {
             None => return Err(ErrResp::ErrParam(Some("missing `tfield`".to_string()))),
             Some(tfield) => match tfield.as_str() {
-                "req" => cond.req_lte = Some(Utc.timestamp_nanos(*end * 1000000)),
-                "res" => cond.res_lte = Some(Utc.timestamp_nanos(*end * 1000000)),
+                "req" => cond.req_lte = Some(timestamp::from_millis(*end)),
+                "res" => cond.res_lte = Some(timestamp::from_millis(*end)),
                 _ => return Err(ErrResp::ErrParam(Some("invalid `tfield`".to_string()))),
             },
         }
@@ -288,26 +288,31 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
             let mut args = args.split(",");
             let mut sort_cond = vec![];
             while let Some(arg) = args.next() {
-                let mut cond = arg.split(":");
-                let key = match cond.next() {
-                    None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
-                    Some(field) => match field {
-                        "req" => SortKey::ReqTime,
-                        "res" => SortKey::ResTime,
-                        "latency" => SortKey::Latency,
-                        _ => {
-                            return Err(ErrResp::ErrParam(Some(format!(
-                                "invalid sort key {}",
-                                field
-                            ))));
-                        }
-                    },
+                let (field, asc) = match arg.split_once(':') {
+                    None => (arg, None),
+                    Some((field, asc)) => (field, Some(asc)),
                 };
-                let asc = match cond.next() {
+                let key = match field {
+                    "req" => SortKey::ReqTime,
+                    "res" => SortKey::ResTime,
+                    "latency" => SortKey::Latency,
+                    _ => {
+                        return Err(ErrResp::ErrParam(Some(format!(
+                            "invalid sort key {}",
+                            field
+                        ))));
+                    }
+                };
+                let asc = match asc {
                     None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
                     Some(asc) => match asc {
                         "asc" => true,
                         "desc" => false,
+                        _ if asc.contains(':') => {
+                            return Err(ErrResp::ErrParam(Some(
+                                "invalid sort condition".to_string(),
+                            )));
+                        }
                         _ => {
                             return Err(ErrResp::ErrParam(Some(format!(
                                 "invalid sort asc {}",
@@ -316,11 +321,6 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
                         }
                     },
                 };
-                if cond.next().is_some() {
-                    return Err(ErrResp::ErrParam(Some(
-                        "invalid sort condition".to_string(),
-                    )));
-                }
                 sort_cond.push(SortCond { key, asc });
             }
             Ok(sort_cond)

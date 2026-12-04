@@ -6,7 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, SubsecRound, Utc};
+use jiff::Timestamp;
 use laboratory::{SpecContext, expect};
 use serde::Deserialize;
 
@@ -24,6 +24,7 @@ use tokio::time;
 
 use super::{STATE, TOKEN_MANAGER, device, libs, network, unit};
 use crate::{TEST_AMQP_HOST_URI, TEST_MQTT_HOST_URI, TestState, WAIT_COUNT, WAIT_TICK};
+use sylvia_iot_corelib::timestamp;
 
 #[derive(Clone, Deserialize)]
 #[serde(tag = "operation")]
@@ -165,6 +166,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             host_uri: TEST_AMQP_HOST_URI.to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     let network_id = match libs::create_network(runtime, routes_state, TOKEN_MANAGER, &network) {
@@ -188,24 +190,20 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
 
     // Create connections and queues for receiving network control messages.
     let mut test_conns: Vec<Box<dyn GmqConnection>> = vec![];
-    let mut amqp_conn = match AmqpConnection::new(AmqpConnectionOptions {
-        uri: TEST_AMQP_HOST_URI.to_string(),
-        ..Default::default()
-    }) {
-        Err(e) => panic!("new AMQP connection error: {}", e),
-        Ok(conn) => conn,
-    };
+    let mut amqp_conn =
+        match AmqpConnection::new(AmqpConnectionOptions::new(TEST_AMQP_HOST_URI.to_string())) {
+            Err(e) => panic!("new AMQP connection error: {}", e),
+            Ok(conn) => conn,
+        };
     if let Err(e) = amqp_conn.connect() {
         panic!("connect AMQP connection error: {}", e);
     }
     test_conns.push(Box::new(amqp_conn.clone()));
-    let mut mqtt_conn = match MqttConnection::new(MqttConnectionOptions {
-        uri: TEST_MQTT_HOST_URI.to_string(),
-        ..Default::default()
-    }) {
-        Err(e) => panic!("new MQTT connection error: {}", e),
-        Ok(conn) => conn,
-    };
+    let mut mqtt_conn =
+        match MqttConnection::new(MqttConnectionOptions::new(TEST_MQTT_HOST_URI.to_string())) {
+            Err(e) => panic!("new MQTT connection error: {}", e),
+            Ok(conn) => conn,
+        };
     if let Err(e) = mqtt_conn.connect() {
         panic!("connect MQTT connection error: {}", e);
     }
@@ -213,13 +211,13 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     state.test_conns = Some(test_conns);
     let dummy_handler = Arc::new(NetCtrlHandler::new()); // only used for receive unexpected messages.
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: format!("broker.network.{}.{}.ctrl", UNIT_CODE, NET_CODE_PRV),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new(format!(
+            "broker.network.{}.{}.ctrl",
+            UNIT_CODE, NET_CODE_PRV
+        ))
+        .is_recv(true)
+        .reliable(true)
+        .broadcast(false),
         &amqp_conn,
     );
     let mut q = match Queue::new(opts) {
@@ -232,13 +230,10 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     }
     state.netctrl_queue_amqp = Some(q);
     let opts = QueueOptions::Mqtt(
-        MqttQueueOptions {
-            name: format!("broker.network.{}.{}.ctrl", "_", NET_CODE_PUB),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        },
+        MqttQueueOptions::new(format!("broker.network.{}.{}.ctrl", "_", NET_CODE_PUB))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false),
         &mqtt_conn,
     );
     let mut q = match Queue::new(opts) {
@@ -286,21 +281,25 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
 
     let q = state.netctrl_queue_amqp.as_mut().unwrap();
     runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if q.status() == Status::Connected {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
+        let _ = matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                q.status_watch().wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        );
     });
     let q = state.netctrl_queue_mqtt.as_mut().unwrap();
     runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if q.status() == Status::Connected {
-                break;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
-        }
+        let _ = matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                q.status_watch().wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        );
     });
 }
 
@@ -394,7 +393,7 @@ pub fn post_device(context: &mut SpecContext<TestState>) -> Result<(), String> {
     q.set_handler(Arc::new(recv_handler_mqtt.clone()));
     q.set_msg_handler(Arc::new(recv_handler_mqtt.clone()));
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let param = device::request::PostDevice {
         data: device::request::PostDeviceData {
             unit_id: test_values.get(UNIT_CODE).unwrap().clone(),
@@ -410,7 +409,7 @@ pub fn post_device(context: &mut SpecContext<TestState>) -> Result<(), String> {
 
     // Sleep for retrieving control messages.
     runtime.block_on(async { time::sleep(Duration::from_secs(1)).await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
 
     let (mut amqp_data, mqtt_data) = {
         (
@@ -423,7 +422,7 @@ pub fn post_device(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let data = amqp_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::AddDevice { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -452,7 +451,7 @@ pub fn post_device_bulk(context: &mut SpecContext<TestState>) -> Result<(), Stri
     q.set_handler(Arc::new(recv_handler_mqtt.clone()));
     q.set_msg_handler(Arc::new(recv_handler_mqtt.clone()));
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let param = device::request::PostDeviceBulk {
         data: device::request::PostDeviceBulkData {
             unit_id: test_values.get(UNIT_CODE).unwrap().clone(),
@@ -467,7 +466,7 @@ pub fn post_device_bulk(context: &mut SpecContext<TestState>) -> Result<(), Stri
 
     // Sleep for retrieving control messages.
     runtime.block_on(async { time::sleep(Duration::from_secs(1)).await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
 
     let (mut amqp_data, mqtt_data) = {
         (
@@ -480,7 +479,7 @@ pub fn post_device_bulk(context: &mut SpecContext<TestState>) -> Result<(), Stri
     let data = amqp_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::AddDeviceBulk { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -521,12 +520,12 @@ pub fn post_device_bulk_delete(context: &mut SpecContext<TestState>) -> Result<(
     let mut device_ids = libs::create_device_bulk(runtime, routes_state, TOKEN_MANAGER, &param)?;
     expect(device_ids.len()).to_equal(1)?;
     state.test_device_id = Some(device_ids.pop().unwrap());
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     libs::delete_device_bulk(runtime, routes_state, TOKEN_MANAGER, &param)?;
 
     // Sleep for retrieving control messages.
     runtime.block_on(async { time::sleep(Duration::from_secs(1)).await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
 
     let (mut amqp_data, mqtt_data) = {
         (
@@ -539,7 +538,7 @@ pub fn post_device_bulk_delete(context: &mut SpecContext<TestState>) -> Result<(
     let data = amqp_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::DelDeviceBulk { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -569,7 +568,7 @@ pub fn post_device_range(context: &mut SpecContext<TestState>) -> Result<(), Str
     q.set_handler(Arc::new(recv_handler_mqtt.clone()));
     q.set_msg_handler(Arc::new(recv_handler_mqtt.clone()));
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let param = device::request::PostDeviceRange {
         data: device::request::PostDeviceRangeData {
             unit_id: test_values.get(UNIT_CODE).unwrap().clone(),
@@ -585,7 +584,7 @@ pub fn post_device_range(context: &mut SpecContext<TestState>) -> Result<(), Str
 
     // Sleep for retrieving control messages.
     runtime.block_on(async { time::sleep(Duration::from_secs(1)).await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
 
     let (mut amqp_data, mqtt_data) = {
         (
@@ -598,7 +597,7 @@ pub fn post_device_range(context: &mut SpecContext<TestState>) -> Result<(), Str
     let data = amqp_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::AddDeviceRange { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -640,12 +639,12 @@ pub fn post_device_range_delete(context: &mut SpecContext<TestState>) -> Result<
     let mut device_ids = libs::create_device_range(runtime, routes_state, TOKEN_MANAGER, &param)?;
     expect(device_ids.len()).to_equal(1)?;
     state.test_device_id = Some(device_ids.pop().unwrap());
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     libs::delete_device_range(runtime, routes_state, TOKEN_MANAGER, &param)?;
 
     // Sleep for retrieving control messages.
     runtime.block_on(async { time::sleep(Duration::from_secs(1)).await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
 
     let (mut amqp_data, mqtt_data) = {
         (
@@ -658,7 +657,7 @@ pub fn post_device_range_delete(context: &mut SpecContext<TestState>) -> Result<
     let data = amqp_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::DelDeviceRange { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -701,7 +700,7 @@ pub fn patch_device_addr(context: &mut SpecContext<TestState>) -> Result<(), Str
     };
     let device_id = libs::create_device(runtime, routes_state, TOKEN_MANAGER, &param)?;
     state.test_device_id = Some(device_id.clone());
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let param = device::request::PatchDevice {
         data: device::request::PatchDeviceData {
             network_addr: Some(NET_ADDR_PUB.to_string()),
@@ -718,7 +717,7 @@ pub fn patch_device_addr(context: &mut SpecContext<TestState>) -> Result<(), Str
 
     // Sleep for retrieving control messages.
     runtime.block_on(async { time::sleep(Duration::from_secs(1)).await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
 
     let (mut amqp_data, mqtt_data) = {
         (
@@ -731,7 +730,7 @@ pub fn patch_device_addr(context: &mut SpecContext<TestState>) -> Result<(), Str
     let data = amqp_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::AddDevice { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -743,7 +742,7 @@ pub fn patch_device_addr(context: &mut SpecContext<TestState>) -> Result<(), Str
     let data = amqp_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::DelDevice { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -785,7 +784,7 @@ pub fn patch_device_network(context: &mut SpecContext<TestState>) -> Result<(), 
     };
     let device_id = libs::create_device(runtime, routes_state, TOKEN_MANAGER, &param)?;
     state.test_device_id = Some(device_id.clone());
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let param = device::request::PatchDevice {
         data: device::request::PatchDeviceData {
             network_id: Some(test_values.get(NET_CODE_PUB).unwrap().clone()),
@@ -802,7 +801,7 @@ pub fn patch_device_network(context: &mut SpecContext<TestState>) -> Result<(), 
 
     // Sleep for retrieving control messages.
     runtime.block_on(async { time::sleep(Duration::from_secs(1)).await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
 
     let (mut amqp_data, mut mqtt_data) = {
         (
@@ -815,7 +814,7 @@ pub fn patch_device_network(context: &mut SpecContext<TestState>) -> Result<(), 
     let data = mqtt_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::AddDevice { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -827,7 +826,7 @@ pub fn patch_device_network(context: &mut SpecContext<TestState>) -> Result<(), 
     let data = amqp_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::DelDevice { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -869,7 +868,7 @@ pub fn patch_device_network_addr(context: &mut SpecContext<TestState>) -> Result
     };
     let device_id = libs::create_device(runtime, routes_state, TOKEN_MANAGER, &param)?;
     state.test_device_id = Some(device_id.clone());
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let param = device::request::PatchDevice {
         data: device::request::PatchDeviceData {
             network_id: Some(test_values.get(NET_CODE_PUB).unwrap().clone()),
@@ -887,7 +886,7 @@ pub fn patch_device_network_addr(context: &mut SpecContext<TestState>) -> Result
 
     // Sleep for retrieving control messages.
     runtime.block_on(async { time::sleep(Duration::from_secs(1)).await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
 
     let (mut amqp_data, mut mqtt_data) = {
         (
@@ -900,7 +899,7 @@ pub fn patch_device_network_addr(context: &mut SpecContext<TestState>) -> Result
     let data = mqtt_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::AddDevice { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -912,7 +911,7 @@ pub fn patch_device_network_addr(context: &mut SpecContext<TestState>) -> Result
     let data = amqp_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::DelDevice { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;
@@ -1009,12 +1008,12 @@ pub fn delete_device(context: &mut SpecContext<TestState>) -> Result<(), String>
     };
     let device_id = libs::create_device(runtime, routes_state, TOKEN_MANAGER, &param)?;
     state.test_device_id = Some(device_id.clone());
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     libs::delete_device(runtime, routes_state, TOKEN_MANAGER, device_id.as_str())?;
 
     // Sleep for retrieving control messages.
     runtime.block_on(async { time::sleep(Duration::from_secs(1)).await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
 
     let (mut amqp_data, mqtt_data) = {
         (
@@ -1027,7 +1026,7 @@ pub fn delete_device(context: &mut SpecContext<TestState>) -> Result<(), String>
     let data = amqp_data.pop().unwrap();
     match data {
         NetworkCtrlMsg::DelDevice { time, new } => {
-            let time = DateTime::parse_from_rfc3339(time.as_str());
+            let time = time.parse::<Timestamp>();
             expect(time.is_ok()).to_equal(true)?;
             let time = time.unwrap();
             expect(time.ge(&time_before)).to_equal(true)?;

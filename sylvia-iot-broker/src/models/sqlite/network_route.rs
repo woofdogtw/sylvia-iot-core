@@ -1,14 +1,16 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
-use sql_builder::{SqlBuilder, quote};
-use sqlx::{AssertSqlSafe, SqlitePool};
+use sqlx::SqlitePool;
 
-use super::super::network_route::{
-    Cursor, ListOptions, ListQueryCond, NetworkRoute, NetworkRouteModel, QueryCond, SortKey,
+use super::{
+    super::network_route::{
+        Cursor, ListOptions, ListQueryCond, NetworkRoute, NetworkRouteModel, QueryCond, SortKey,
+    },
+    Sql,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -87,9 +89,12 @@ impl NetworkRouteModel for Model {
     }
 
     async fn count(&self, cond: &ListQueryCond) -> Result<u64, Box<dyn StdError>> {
-        let sql = build_list_where(SqlBuilder::select_from(TABLE_NAME).count("*"), &cond).sql()?;
+        let mut sql = Sql::count(TABLE_NAME);
+        build_list_where(&mut sql, cond);
 
-        let result: Result<CountSchema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<CountSchema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -125,12 +130,15 @@ impl NetworkRouteModel for Model {
                 opts.limit = Some(limit - cursor.offset());
             }
         }
-        let mut builder = SqlBuilder::select_from(TABLE_NAME);
-        build_limit_offset(&mut builder, &opts);
-        build_sort(&mut builder, &opts);
-        let sql = build_list_where(&mut builder, opts.cond).sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        build_list_where(&mut sql, opts.cond);
+        build_sort(&mut sql, &opts);
+        sql.limit_offset(opts.limit, opts.offset.unwrap_or(0));
 
-        let mut rows = sqlx::query_as::<_, Schema>(AssertSqlSafe(sql)).fetch(self.conn.as_ref());
+        let mut rows = sql
+            .builder
+            .build_query_as::<Schema>()
+            .fetch(self.conn.as_ref());
 
         let mut count: u64 = 0;
         let mut list = vec![];
@@ -144,7 +152,7 @@ impl NetworkRouteModel for Model {
                 application_code: row.application_code,
                 network_id: row.network_id,
                 network_code: row.network_code,
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
             });
             if let Some(limit) = opts_limit {
                 if limit > 0 && cursor.offset() >= limit {
@@ -167,12 +175,12 @@ impl NetworkRouteModel for Model {
     }
 
     async fn get(&self, route_id: &str) -> Result<Option<NetworkRoute>, Box<dyn StdError>> {
-        let sql = SqlBuilder::select_from(TABLE_NAME)
-            .fields(FIELDS)
-            .and_where_eq("route_id", quote(route_id))
-            .sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        sql.and_where().push("route_id=").push_bind(route_id);
 
-        let result: Result<Schema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<Schema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -192,36 +200,32 @@ impl NetworkRouteModel for Model {
             application_code: row.application_code,
             network_id: row.network_id,
             network_code: row.network_code,
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
         }))
     }
 
     async fn add(&self, route: &NetworkRoute) -> Result<(), Box<dyn StdError>> {
-        let values = vec![
-            quote(route.route_id.as_str()),
-            quote(route.unit_id.as_str()),
-            quote(route.unit_code.as_str()),
-            quote(route.application_id.as_str()),
-            quote(route.application_code.as_str()),
-            quote(route.network_id.as_str()),
-            quote(route.network_code.as_str()),
-            route.created_at.timestamp_millis().to_string(),
-        ];
-        let sql = SqlBuilder::insert_into(TABLE_NAME)
-            .fields(FIELDS)
-            .values(&values)
-            .sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::insert(TABLE_NAME, FIELDS);
+        sql.builder
+            .push("VALUES (")
+            .separated(",")
+            .push_bind(route.route_id.as_str())
+            .push_bind(route.unit_id.as_str())
+            .push_bind(route.unit_code.as_str())
+            .push_bind(route.application_id.as_str())
+            .push_bind(route.application_code.as_str())
+            .push_bind(route.network_id.as_str())
+            .push_bind(route.network_code.as_str())
+            .push_bind(route.created_at.as_millisecond())
+            .push_unseparated(")");
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
     async fn del(&self, cond: &QueryCond) -> Result<(), Box<dyn StdError>> {
-        let sql = build_where(&mut SqlBuilder::delete_from(TABLE_NAME), cond).sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::delete(TABLE_NAME);
+        build_where(&mut sql, cond);
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 }
@@ -246,70 +250,48 @@ impl Cursor for DbCursor {
 }
 
 /// Transforms query conditions to the SQL builder.
-fn build_where<'a>(builder: &'a mut SqlBuilder, cond: &QueryCond<'a>) -> &'a mut SqlBuilder {
+fn build_where(sql: &mut Sql, cond: &QueryCond) {
     if let Some(value) = cond.route_id {
-        builder.and_where_eq("route_id", quote(value));
+        sql.and_where().push("route_id=").push_bind(value);
     }
     if let Some(value) = cond.unit_id {
-        builder.and_where_eq("unit_id", quote(value));
+        sql.and_where().push("unit_id=").push_bind(value);
     }
     if let Some(value) = cond.application_id {
-        builder.and_where_eq("application_id", quote(value));
+        sql.and_where().push("application_id=").push_bind(value);
     }
     if let Some(value) = cond.network_id {
-        builder.and_where_eq("network_id", quote(value));
+        sql.and_where().push("network_id=").push_bind(value);
     }
-    builder
 }
 
 /// Transforms query conditions to the SQL builder.
-fn build_list_where<'a>(
-    builder: &'a mut SqlBuilder,
-    cond: &ListQueryCond<'a>,
-) -> &'a mut SqlBuilder {
+fn build_list_where(sql: &mut Sql, cond: &ListQueryCond) {
     if let Some(value) = cond.route_id {
-        builder.and_where_eq("route_id", quote(value));
+        sql.and_where().push("route_id=").push_bind(value);
     }
     if let Some(value) = cond.unit_id {
-        builder.and_where_eq("unit_id", quote(value));
+        sql.and_where().push("unit_id=").push_bind(value);
     }
     if let Some(value) = cond.unit_code {
-        builder.and_where_eq("unit_code", quote(value));
+        sql.and_where().push("unit_code=").push_bind(value);
     }
     if let Some(value) = cond.application_id {
-        builder.and_where_eq("application_id", quote(value));
+        sql.and_where().push("application_id=").push_bind(value);
     }
     if let Some(value) = cond.application_code {
-        builder.and_where_eq("application_code", quote(value));
+        sql.and_where().push("application_code=").push_bind(value);
     }
     if let Some(value) = cond.network_id {
-        builder.and_where_eq("network_id", quote(value));
+        sql.and_where().push("network_id=").push_bind(value);
     }
     if let Some(value) = cond.network_code {
-        builder.and_where_eq("network_code", quote(value));
+        sql.and_where().push("network_code=").push_bind(value);
     }
-    builder
 }
 
 /// Transforms model options to the SQL builder.
-fn build_limit_offset<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut SqlBuilder {
-    if let Some(value) = opts.limit {
-        if value > 0 {
-            builder.limit(value);
-        }
-    }
-    if let Some(value) = opts.offset {
-        match opts.limit {
-            None => builder.limit(-1).offset(value),
-            Some(0) => builder.limit(-1).offset(value),
-            _ => builder.offset(value),
-        };
-    }
-    builder
-}
-
-/// Transforms model options to the SQL builder.
-fn build_sort<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut SqlBuilder {
+fn build_sort(sql: &mut Sql, opts: &ListOptions) {
     if let Some(sort_cond) = opts.sort.as_ref() {
         for cond in sort_cond.iter() {
             let key = match cond.key {
@@ -317,8 +299,7 @@ fn build_sort<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut Sq
                 SortKey::ApplicationCode => "application_code",
                 SortKey::NetworkCode => "network_code",
             };
-            builder.order_by(key, !cond.asc);
+            sql.order_by(key, cond.asc);
         }
     }
-    builder
 }

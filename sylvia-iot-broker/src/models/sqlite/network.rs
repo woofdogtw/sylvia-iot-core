@@ -1,18 +1,17 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
-use sql_builder::{SqlBuilder, quote};
-use sqlx::{AssertSqlSafe, SqlitePool};
+use sqlx::SqlitePool;
 
 use super::{
     super::network::{
         Cursor, ListOptions, ListQueryCond, Network, NetworkModel, QueryCond, SortKey,
         UpdateQueryCond, Updates,
     },
-    build_where_like,
+    Sql,
 };
+use sylvia_iot_corelib::{msg::Format, timestamp};
 
 /// Model instance.
 pub struct Model {
@@ -41,6 +40,7 @@ struct Schema {
     /// i64 as time tick from Epoch in milliseconds.
     modified_at: i64,
     host_uri: String,
+    format: String,
     name: String,
     info: String,
 }
@@ -61,6 +61,7 @@ const FIELDS: &'static [&'static str] = &[
     "created_at",
     "modified_at",
     "host_uri",
+    "format",
     "name",
     "info",
 ];
@@ -73,6 +74,7 @@ const TABLE_INIT_SQL: &'static str = "\
     created_at INTEGER NOT NULL,\
     modified_at INTEGER NOT NULL,\
     host_uri TEXT NOT NULL,\
+    format TEXT NOT NULL DEFAULT 'json',\
     name TEXT NOT NULL,\
     info TEXT,\
     UNIQUE (unit_id,code),\
@@ -97,9 +99,12 @@ impl NetworkModel for Model {
     }
 
     async fn count(&self, cond: &ListQueryCond) -> Result<u64, Box<dyn StdError>> {
-        let sql = build_list_where(SqlBuilder::select_from(TABLE_NAME).count("*"), &cond).sql()?;
+        let mut sql = Sql::count(TABLE_NAME);
+        build_list_where(&mut sql, cond);
 
-        let result: Result<CountSchema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<CountSchema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -135,12 +140,15 @@ impl NetworkModel for Model {
                 opts.limit = Some(limit - cursor.offset());
             }
         }
-        let mut builder = SqlBuilder::select_from(TABLE_NAME);
-        build_limit_offset(&mut builder, &opts);
-        build_sort(&mut builder, &opts);
-        let sql = build_list_where(&mut builder, opts.cond).sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        build_list_where(&mut sql, opts.cond);
+        build_sort(&mut sql, &opts);
+        sql.limit_offset(opts.limit, opts.offset.unwrap_or(0));
 
-        let mut rows = sqlx::query_as::<_, Schema>(AssertSqlSafe(sql)).fetch(self.conn.as_ref());
+        let mut rows = sql
+            .builder
+            .build_query_as::<Schema>()
+            .fetch(self.conn.as_ref());
 
         let mut count: u64 = 0;
         let mut list = vec![];
@@ -157,9 +165,10 @@ impl NetworkModel for Model {
                     0 => None,
                     _ => Some(row.unit_code),
                 },
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-                modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
+                modified_at: timestamp::from_millis(row.modified_at),
                 host_uri: row.host_uri,
+                format: Format::from_name(row.format.as_str()).unwrap_or(Format::Json),
                 name: row.name,
                 info: serde_json::from_str(row.info.as_str())?,
             });
@@ -184,9 +193,12 @@ impl NetworkModel for Model {
     }
 
     async fn get(&self, cond: &QueryCond) -> Result<Option<Network>, Box<dyn StdError>> {
-        let sql = build_where(SqlBuilder::select_from(TABLE_NAME).fields(FIELDS), &cond).sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        build_where(&mut sql, cond);
 
-        let result: Result<Schema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<Schema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -209,53 +221,43 @@ impl NetworkModel for Model {
                 0 => None,
                 _ => Some(row.unit_code),
             },
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-            modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
+            modified_at: timestamp::from_millis(row.modified_at),
             host_uri: row.host_uri,
+            format: Format::from_name(row.format.as_str()).unwrap_or(Format::Json),
             name: row.name,
             info: serde_json::from_str(row.info.as_str())?,
         }))
     }
 
     async fn add(&self, network: &Network) -> Result<(), Box<dyn StdError>> {
-        let unit_id = match network.unit_id.as_deref() {
-            None => quote(""),
-            Some(value) => quote(value),
-        };
-        let unit_code = match network.unit_code.as_deref() {
-            None => quote(""),
-            Some(value) => quote(value),
-        };
         let info = match serde_json::to_string(&network.info) {
-            Err(_) => quote("{}"),
-            Ok(value) => quote(value.as_str()),
+            Err(_) => "{}".to_string(),
+            Ok(value) => value,
         };
-        let values = vec![
-            quote(network.network_id.as_str()),
-            quote(network.code.as_str()),
-            unit_id,
-            unit_code,
-            network.created_at.timestamp_millis().to_string(),
-            network.modified_at.timestamp_millis().to_string(),
-            quote(network.host_uri.as_str()),
-            quote(network.name.as_str()),
-            info,
-        ];
-        let sql = SqlBuilder::insert_into(TABLE_NAME)
-            .fields(FIELDS)
-            .values(&values)
-            .sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::insert(TABLE_NAME, FIELDS);
+        sql.builder
+            .push("VALUES (")
+            .separated(",")
+            .push_bind(network.network_id.as_str())
+            .push_bind(network.code.as_str())
+            .push_bind(network.unit_id.as_deref().unwrap_or(""))
+            .push_bind(network.unit_code.as_deref().unwrap_or(""))
+            .push_bind(network.created_at.as_millisecond())
+            .push_bind(network.modified_at.as_millisecond())
+            .push_bind(network.host_uri.as_str())
+            .push_bind(network.format.as_str())
+            .push_bind(network.name.as_str())
+            .push_bind(info)
+            .push_unseparated(")");
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
     async fn del(&self, cond: &QueryCond) -> Result<(), Box<dyn StdError>> {
-        let sql = build_where(&mut SqlBuilder::delete_from(TABLE_NAME), cond).sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::delete(TABLE_NAME);
+        build_where(&mut sql, cond);
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
@@ -264,14 +266,11 @@ impl NetworkModel for Model {
         cond: &UpdateQueryCond,
         updates: &Updates,
     ) -> Result<(), Box<dyn StdError>> {
-        let sql = match build_update_where(&mut SqlBuilder::update_table(TABLE_NAME), cond, updates)
-        {
-            None => return Ok(()),
-            Some(builder) => builder.sql()?,
-        };
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::update(TABLE_NAME);
+        if !build_update_where(&mut sql, cond, updates) {
+            return Ok(());
+        }
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 }
@@ -296,75 +295,43 @@ impl Cursor for DbCursor {
 }
 
 /// Transforms query conditions to the SQL builder.
-fn build_where<'a>(builder: &'a mut SqlBuilder, cond: &QueryCond<'a>) -> &'a mut SqlBuilder {
+fn build_where(sql: &mut Sql, cond: &QueryCond) {
     if let Some(value) = cond.unit_id {
-        match value {
-            None => {
-                builder.and_where_eq("unit_id", quote(""));
-            }
-            Some(value) => {
-                builder.and_where_eq("unit_id", quote(value));
-            }
-        }
+        sql.and_where()
+            .push("unit_id=")
+            .push_bind(value.unwrap_or(""));
     }
     if let Some(value) = cond.network_id {
-        builder.and_where_eq("network_id", quote(value));
+        sql.and_where().push("network_id=").push_bind(value);
     }
     if let Some(value) = cond.code {
-        builder.and_where_eq("code", quote(value));
+        sql.and_where().push("code=").push_bind(value);
     }
-    builder
 }
 
 /// Transforms query conditions to the SQL builder.
-fn build_list_where<'a>(
-    builder: &'a mut SqlBuilder,
-    cond: &ListQueryCond<'a>,
-) -> &'a mut SqlBuilder {
+fn build_list_where(sql: &mut Sql, cond: &ListQueryCond) {
     if let Some(value) = cond.unit_id {
-        match value {
-            None => {
-                builder.and_where_eq("unit_id", quote(""));
-            }
-            Some(value) => {
-                builder.and_where_eq("unit_id", quote(value));
-            }
-        }
+        sql.and_where()
+            .push("unit_id=")
+            .push_bind(value.unwrap_or(""));
     }
     if let Some(value) = cond.network_id {
-        builder.and_where_eq("network_id", quote(value));
+        sql.and_where().push("network_id=").push_bind(value);
     }
     if let Some(value) = cond.code {
-        builder.and_where_eq("code", quote(value));
+        sql.and_where().push("code=").push_bind(value);
     }
     if let Some(value) = cond.code_contains {
-        build_where_like(builder, "code", value.to_lowercase().as_str());
+        sql.and_where_like("code", value.to_lowercase().as_str());
     }
     if let Some(value) = cond.name_contains {
-        build_where_like(builder, "name", value.to_lowercase().as_str());
+        sql.and_where_like("name", value.to_lowercase().as_str());
     }
-    builder
 }
 
 /// Transforms model options to the SQL builder.
-fn build_limit_offset<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut SqlBuilder {
-    if let Some(value) = opts.limit {
-        if value > 0 {
-            builder.limit(value);
-        }
-    }
-    if let Some(value) = opts.offset {
-        match opts.limit {
-            None => builder.limit(-1).offset(value),
-            Some(0) => builder.limit(-1).offset(value),
-            _ => builder.offset(value),
-        };
-    }
-    builder
-}
-
-/// Transforms model options to the SQL builder.
-fn build_sort<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut SqlBuilder {
+fn build_sort(sql: &mut Sql, opts: &ListOptions) {
     if let Some(sort_cond) = opts.sort.as_ref() {
         for cond in sort_cond.iter() {
             let key = match cond.key {
@@ -373,46 +340,44 @@ fn build_sort<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut Sq
                 SortKey::Code => "code",
                 SortKey::Name => "name",
             };
-            builder.order_by(key, !cond.asc);
+            sql.order_by(key, cond.asc);
         }
     }
-    builder
 }
 
 /// Transforms query conditions and the model object to the SQL builder.
-fn build_update_where<'a>(
-    builder: &'a mut SqlBuilder,
-    cond: &UpdateQueryCond<'a>,
-    updates: &Updates,
-) -> Option<&'a mut SqlBuilder> {
+fn build_update_where(sql: &mut Sql, cond: &UpdateQueryCond, updates: &Updates) -> bool {
     let mut count = 0;
     if let Some(value) = updates.modified_at.as_ref() {
-        builder.set("modified_at", value.timestamp_millis());
+        sql.set("modified_at").push_bind(value.as_millisecond());
         count += 1;
     }
     if let Some(value) = updates.host_uri.as_ref() {
-        builder.set("host_uri", quote(value));
+        sql.set("host_uri").push_bind(*value);
+        count += 1;
+    }
+    if let Some(value) = updates.format.as_ref() {
+        sql.set("format").push_bind(value.as_str());
         count += 1;
     }
     if let Some(value) = updates.name.as_ref() {
-        builder.set("name", quote(value));
+        sql.set("name").push_bind(*value);
         count += 1;
     }
     if let Some(value) = updates.info {
-        match serde_json::to_string(value) {
-            Err(_) => {
-                builder.set("info", quote("{}"));
-            }
-            Ok(value) => {
-                builder.set("info", quote(value));
-            }
-        }
+        let value = match serde_json::to_string(value) {
+            Err(_) => "{}".to_string(),
+            Ok(value) => value,
+        };
+        sql.set("info").push_bind(value);
         count += 1;
     }
     if count == 0 {
-        return None;
+        return false;
     }
 
-    builder.and_where_eq("network_id", quote(cond.network_id));
-    Some(builder)
+    sql.and_where()
+        .push("network_id=")
+        .push_bind(cond.network_id);
+    true
 }

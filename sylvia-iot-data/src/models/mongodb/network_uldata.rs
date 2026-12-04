@@ -13,6 +13,7 @@ use super::super::network_uldata::{
     Cursor, EXPIRES, ListOptions, ListQueryCond, NetworkUlData, NetworkUlDataModel, QueryCond,
     SortKey,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -126,13 +127,13 @@ impl NetworkUlDataModel for Model {
     async fn add(&self, data: &NetworkUlData) -> Result<(), Box<dyn StdError>> {
         let item = Schema {
             data_id: data.data_id.clone(),
-            proc: data.proc.into(),
+            proc: to_bson_time(&data.proc),
             unit_code: data.unit_code.clone(),
             network_code: data.network_code.clone(),
             network_addr: data.network_addr.clone(),
             unit_id: data.unit_id.clone(),
             device_id: data.device_id.clone(),
-            time: data.time.into(),
+            time: to_bson_time(&data.time),
             profile: data.profile.clone(),
             data: data.data.clone(),
             extension: match data.extension.as_ref() {
@@ -171,13 +172,13 @@ impl Cursor for DbCursor {
             self.offset += 1;
             return Ok(Some(NetworkUlData {
                 data_id: item.data_id,
-                proc: item.proc.into(),
+                proc: from_bson_time(&item.proc),
                 unit_code: item.unit_code,
                 network_code: item.network_code,
                 network_addr: item.network_addr,
                 unit_id: item.unit_id,
                 device_id: item.device_id,
-                time: item.time.into(),
+                time: from_bson_time(&item.time),
                 profile: item.profile,
                 data: item.data,
                 extension: match item.extension {
@@ -205,10 +206,10 @@ fn get_query_filter(cond: &QueryCond) -> Document {
     }
     let mut time_doc = Document::new();
     if let Some(value) = cond.proc_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.proc_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("proc", time_doc);
@@ -236,20 +237,20 @@ fn get_list_query_filter(cond: &ListQueryCond) -> Document {
     }
     let mut time_doc = Document::new();
     if let Some(value) = cond.proc_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.proc_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("proc", time_doc);
     }
     time_doc = Document::new();
     if let Some(value) = cond.time_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.time_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("time", time_doc);

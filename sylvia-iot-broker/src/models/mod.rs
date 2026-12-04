@@ -15,6 +15,7 @@ pub mod dldata_buffer;
 pub mod network;
 pub mod network_route;
 pub mod unit;
+pub mod unit_invite;
 
 mod cache_memory;
 mod memory;
@@ -78,6 +79,8 @@ pub trait Model: Send + Sync {
 
     /// To get the downlink data buffer model.
     fn dldata_buffer(&self) -> &dyn dldata_buffer::DlDataBufferModel;
+
+    fn unit_invite(&self) -> &dyn unit_invite::UnitInviteModel;
 }
 
 /// The top level trait to get all caches.
@@ -109,6 +112,7 @@ pub async fn new(opts: &ConnOptions) -> Result<Arc<dyn Model>, Box<dyn StdError>
     model.device_route().init().await?;
     model.network_route().init().await?;
     model.dldata_buffer().init().await?;
+    model.unit_invite().init().await?;
     Ok(model)
 }
 

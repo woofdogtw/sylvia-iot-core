@@ -3,7 +3,7 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// The item content.
 #[derive(Debug, PartialEq)]
@@ -18,8 +18,8 @@ pub struct DeviceRoute {
     pub network_code: String,
     pub network_addr: String,
     pub profile: String,
-    pub created_at: DateTime<Utc>,
-    pub modified_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub modified_at: Timestamp,
 }
 
 // The device route cache item for uplink data.
@@ -151,7 +151,7 @@ pub struct UpdateQueryCond<'a> {
 /// The update fields by using [`Some`]s.
 #[derive(Default)]
 pub struct Updates<'a> {
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<Timestamp>,
     pub profile: Option<&'a str>,
 }
 

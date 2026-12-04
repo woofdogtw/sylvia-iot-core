@@ -29,21 +29,40 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 
 ## 共同設定
 
-| JSON5             | 命令列參數        | 環境變數              | 預設值    | 說明 |
-| -                 | -                 | -                     | -         | - |
-| log.level         | log.level         | LOG_LEVEL             | info      | Log 等級。參照範例 |
-| log.style         | log.style         | LOG_STYLE             | json      | Log 樣式。參照範例 |
-| server.httpPort   | log.httpport      | SERVER_HTTP_PORT      | 1080      | HTTP 監聽連接埠 |
-| server.httpsPort  | log.httpsport     | SERVER_HTTPS_PORT     | 1443      | HTTPS 監聽連接埠 |
-| server.cacertFile | log.cacertfile    | SERVER_CACERT_FILE    |           | HTTPS 根憑證擋位置 |
-| server.certFile   | log.certfile      | SERVER_CERT_FILE      |           | HTTPS 憑證擋位置 |
-| server.keyFile    | log.keyfile       | SERVER_KEY_FILE       |           | HTTPS 私鑰位置 |
-| server.staticPath | log.static        | SERVER_STATIC_PATH    |           | 靜態檔案目錄位置 |
+| JSON5                    | 命令列參數               | 環境變數                   | 預設值 | 說明 |
+| -                        | -                        | -                          | -      | - |
+| log.level                | log.level                | LOG_LEVEL                  | info   | Log 等級。參照範例 |
+| log.style                | log.style                | LOG_STYLE                  | json   | Log 樣式。參照範例 |
+| log.filter               | log.filter               | LOG_FILTER                 |        | Log 過濾規則，取代 `log.level` |
+| server.httpPort          | log.httpport             | SERVER_HTTP_PORT           | 1080   | HTTP 監聽連接埠 |
+| server.httpsPort         | log.httpsport            | SERVER_HTTPS_PORT          | 1443   | HTTPS 監聽連接埠 |
+| server.cacertFile        | log.cacertfile           | SERVER_CACERT_FILE         |        | HTTPS 根憑證擋位置 |
+| server.certFile          | log.certfile             | SERVER_CERT_FILE           |        | HTTPS 憑證擋位置 |
+| server.keyFile           | log.keyfile              | SERVER_KEY_FILE            |        | HTTPS 私鑰位置 |
+| server.staticPath        | log.static               | SERVER_STATIC_PATH         |        | 靜態檔案目錄位置 |
+| client.connectTimeout    | client.connecttimeout    | CLIENT_CONNECT_TIMEOUT     | 10000  | HTTP 和訊息佇列用戶端的連線逾時（毫秒） |
+| client.readTimeout       | client.readtimeout       | CLIENT_READ_TIMEOUT        | 30000  | HTTP 用戶端兩次讀取之間的閒置逾時（毫秒） |
+| client.cacertFile        | client.cacertfile        | CLIENT_CACERT_FILE         |        | HTTP 和訊息佇列用戶端信任的 CA 憑證檔位置 |
+| client.insecure          | client.insecure          | CLIENT_INSECURE            | false  | HTTP 和訊息佇列用戶端跳過伺服器憑證驗證 |
+| telemetry.endpoint       | telemetry.endpoint       | TELEMETRY_ENDPOINT         |        | 匯出 span 的 OTLP HTTP endpoint |
+| telemetry.apiSampleRatio | telemetry.apisampleratio | TELEMETRY_API_SAMPLE_RATIO | 1.0    | HTTP 請求 span 的取樣率 |
+| telemetry.mqSampleRatio  | telemetry.mqsampleratio  | TELEMETRY_MQ_SAMPLE_RATIO  | 0.01   | 訊息佇列 span 的取樣率 |
+| telemetry.mqPropagation  | telemetry.mqpropagation  | TELEMETRY_MQ_PROPAGATION   | true   | 透過訊息佇列的 header 傳遞 trace context |
 
 ### 詳細說明
 
 - 目前還未使用根憑證。
 - 必須同時使用憑證和私鑰才能啟用 HTTPS 服務。
+- `client` 套用在所有服務的 HTTP 用戶端（例如呼叫 auth、broker 的 API）和訊息佇列連線（`amqps`、`mqtts`）。
+    - `client.cacertFile` 是 PEM 檔，除了系統的 CA 憑證之外，也信任檔案裡的憑證。用於自簽憑證。
+    - `client.insecure` 會跳過所有伺服器憑證的驗證，**只用於開發和測試**。
+    - 沒有設定 `client.cacertFile` 和 `client.insecure` 時，用戶端使用預設的憑證驗證方式。
+- `log.filter` 使用 [`EnvFilter` 語法](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html)，例如 `info,sylvia_iot_broker::libs::mq=debug`。只有設定 `log.filter` 時才會印出第三方套件的 log。
+- 在 span 裡的 log 會帶 `traceId`、`spanId`（`json`）或 ` trace=...`（`log4j`），讓 Grafana 可以在 Loki 的 log 與 Tempo 的 trace 之間互相跳轉。
+- `telemetry` 以 OTLP over HTTP 匯出 span（例如 Grafana Alloy 或 Tempo 的 4318 port）。沒有設定 `telemetry.endpoint` 就不會匯出。
+    - HTTP 請求與訊息佇列的訊息使用不同的取樣率（0.0 到 1.0）。延續其他服務傳來的 trace 時，沿用原本的取樣決定。
+    - `telemetry.mqPropagation` 會在訊息加上 W3C `traceparent` header（AMQP headers 或 MQTT 5 user properties），讓 trace 跨服務延續。
+- 管理員可以用 `GET/PATCH /telemetry` 讀取與修改執行中行程的 `logFilter`、`apiSampleRatio`、`mqSampleRatio`、`mqPropagation`。每個行程一個，和 `/metrics` 一樣，合併版（`sylvia-iot-core`、router）的所有服務共用同一份設定。只影響收到請求的行程，重啟後恢復設定值。
 
 ## API Scopes
 
@@ -60,16 +79,21 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 
 ## 認證服務（auth）
 
-| JSON5                     | 命令列參數                | 環境變數                  | 預設值                    | 說明 |
-| -                         | -                         | -                         | -                         | - |
-| auth.db.engine            | auth.db.engine            | AUTH_DB_ENGINE            | sqlite                    | 使用的資料庫種類 |
-| auth.db.mongodb.url       | auth.db.mongodb.url       | AUTH_DB_MONGODB_URL       | mongodb://localhost:27017 | MongoDB 連線的 URL |
-| auth.db.mongodb.database  | auth.db.mongodb.database  | AUTH_DB_MONGODB_DATABASE  | auth                      | MongoDB 資料庫名稱 |
-| auth.db.mongodb.poolSize  | auth.db.mongodb.poolsize  | AUTH_DB_MONGODB_POOLSIZE  |                           | MongoDB 最大連線數量 |
-| auth.db.sqlite.path       | auth.db.sqlite.path       | AUTH_DB_SQLITE_PATH       | auth.db                   | SQLite 檔案位置 |
-| auth.db.templates.login   | auth.db.templates         | AUTH_TEMPLATES            |                           | 登入頁面樣板位址 |
-| auth.db.templates.grant   | auth.db.templates         | AUTH_TEMPLATES            |                           | 授權頁面樣板位址 |
-| auth.db.apiScopes         | auth.api-scopes           | AUTH_API_SCOPES           |                           | API 權限設定 |
+| JSON5                         | 命令列參數                      | 環境變數                        | 預設值                    | 說明 |
+| -                             | -                               | -                               | -                         | - |
+| auth.db.engine                | auth.db.engine                  | AUTH_DB_ENGINE                  | sqlite                    | 使用的資料庫種類 |
+| auth.db.mongodb.url           | auth.db.mongodb.url             | AUTH_DB_MONGODB_URL             | mongodb://localhost:27017 | MongoDB 連線的 URL |
+| auth.db.mongodb.database      | auth.db.mongodb.database        | AUTH_DB_MONGODB_DATABASE        | auth                      | MongoDB 資料庫名稱 |
+| auth.db.mongodb.poolSize      | auth.db.mongodb.poolsize        | AUTH_DB_MONGODB_POOLSIZE        |                           | MongoDB 最大連線數量 |
+| auth.db.sqlite.path           | auth.db.sqlite.path             | AUTH_DB_SQLITE_PATH             | auth.db                   | SQLite 檔案位置 |
+| auth.templates.login          | auth.templates                  | AUTH_TEMPLATES                  |                           | 登入頁面樣板位址 |
+| auth.templates.grant          | auth.templates                  | AUTH_TEMPLATES                  |                           | 授權頁面樣板位址 |
+| auth.apiScopes                | auth.api-scopes                 | AUTH_API_SCOPES                 |                           | API 權限設定 |
+| auth.unverifiedUser.retention | auth.unverified-user.retention  | AUTH_UNVERIFIED_USER_RETENTION  | 2592000                   | 過期的未驗證使用者保留多少秒後刪除 |
+| auth.unverifiedUser.interval  | auth.unverified-user.interval   | AUTH_UNVERIFIED_USER_INTERVAL   | 3600                      | 檢查過期未驗證使用者的間隔秒數 |
+| auth.login.trustedProxies     | auth.login.trusted-proxies      | AUTH_LOGIN_TRUSTED_PROXIES      |                           | 可信任的 reverse proxy |
+| auth.login.accountMaxFailures | auth.login.account-max-failures | AUTH_LOGIN_ACCOUNT_MAX_FAILURES | 5                         | 帳號連續失敗幾次後鎖定，0 表示關閉 |
+| auth.login.ipMaxAttempts      | auth.login.ip-max-attempts      | AUTH_LOGIN_IP_MAX_ATTEMPTS      | 20                        | 同一 IP 每分鐘最多嘗試次數，0 表示關閉 |
 
 ### 詳細說明
 
@@ -81,6 +105,22 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
         --auth.templates='{"login":"xxx"}'
         ```
     - 詳細說明請參考 [**OAuth2 認證**](../dev/oauth2.md)。
+- 未驗證的使用者
+    - 帶 `expiredAt` 建立的使用者在驗證之前都是未驗證的，不能登入。
+    - `expiredAt` 早於 `retention` 秒之前的未驗證使用者，會連同他的 client、令牌和登入 session 一起刪除。每 `interval` 秒檢查一次。
+- 登入次數限制
+    - 同一帳號連續失敗 `accountMaxFailures` 次（預設 5 次）會被鎖定。鎖定時間從 1 分鐘開始，之後每失敗一次加倍，最長 1 小時。登入成功後歸零。
+    - 同一個 IP 每分鐘最多嘗試 `ipMaxAttempts` 次（預設 20 次）。
+    - `accountMaxFailures` 或 `ipMaxAttempts` 設為 0 可以關閉該項限制。
+    - 超過限制時，不論帳號是否存在，登入頁都會顯示「嘗試次數太多」，並回應 **429 Too Many Requests**。自訂的登入樣板可以顯示 `error` 變數。
+    - 計數存放在各 instance 的記憶體。
+- 可信任的 proxy
+    - reverse proxy 的 IP 位址或 CIDR 網段，例如 `["10.0.0.0/8", "127.0.0.1"]`。
+    - 只有來自可信任 proxy 的請求，才會從 `X-Forwarded-For` 取得 client 的 IP，否則使用連線的來源位址。
+    - 命令列參數和環境變數都要用 JSON string，比如
+        ```
+        --auth.login.trusted-proxies='["10.0.0.0/8"]'
+        ```
 - API scopes
     - **auth** 模組提供了以下幾個 scope 可供設定給對應的 API，限制 client 可以存取的範圍：
         - `auth.tokeninfo.get`: 授權 client 讀取令牌的資料。
@@ -155,21 +195,21 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 | broker.cache.memory.device                | broker.cache.memory.device                | BROKER_CACHE_MEMORY_DEVICE                | 1,000,000                     | Memory 對裝置的快取數量 |
 | broker.cache.memory.deviceRoute           | broker.cache.memory.device-route          | BROKER_CACHE_MEMORY_DEVICE_ROUTE          | 1,000,000                     | Memory 對裝置路由的快取數量 |
 | broker.cache.memory.networkRoute          | broker.cache.memory.network-route         | BROKER_CACHE_MEMORY_NETWORK_ROUTE         | 1,000,000                     | Memory 對網路路由的快取數量 |
-| broker.mq.prefetch                        | broker.mq.prefetch                        | BROKER_MQ_PREFETCH                        | 100                           | AMQP 消費者最大同時消費的數量 |
+| broker.mq.prefetch                        | broker.mq.prefetch                        | BROKER_MQ_PREFETCH                        | 100                           | AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mq.persistent                      | broker.mq.persistent                      | BROKER_MQ_PERSISTENT                      | false                         | AMQP 產生者使用持久性傳送 |
 | broker.mq.sharedPrefix                    | broker.mq.sharedprefix                    | BROKER_MQ_SHAREDPREFIX                    | $share/sylvia-iot-broker/     | MQTT shared subscription 的前綴 |
 | broker.mqChannels.unit.url                | broker.mq-channels.unit.url               | BROKER_MQCHANNELS_UNIT_URL                | amqp://localhost              | 單位的控制訊息位址 |
-| broker.mqChannels.unit.prefetch           | broker.mq-channels.unit.prefetch          | BROKER_MQCHANNELS_UNIT_PREFETCH           | 100                           | 單位的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.unit.prefetch           | broker.mq-channels.unit.prefetch          | BROKER_MQCHANNELS_UNIT_PREFETCH           | 100                           | 單位的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.application.url         | broker.mq-channels.application.url        | BROKER_MQCHANNELS_APPLICATION_URL         | amqp://localhost              | 應用的控制訊息位址 |
-| broker.mqChannels.application.prefetch    | broker.mq-channels.application.prefetch   | BROKER_MQCHANNELS_APPLICATION_PREFETCH    | 100                           | 應用的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.application.prefetch    | broker.mq-channels.application.prefetch   | BROKER_MQCHANNELS_APPLICATION_PREFETCH    | 100                           | 應用的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.network.url             | broker.mq-channels.network.url            | BROKER_MQCHANNELS_NETWORK_URL             | amqp://localhost              | 單位的控制訊息位址 |
-| broker.mqChannels.network.prefetch        | broker.mq-channels.network.prefetch       | BROKER_MQCHANNELS_NETWORK_PREFETCH        | 100                           | 單位的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.network.prefetch        | broker.mq-channels.network.prefetch       | BROKER_MQCHANNELS_NETWORK_PREFETCH        | 100                           | 單位的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.device.url              | broker.mq-channels.device.url             | BROKER_MQCHANNELS_DEVICE_URL              | amqp://localhost              | 裝置的控制訊息位址 |
-| broker.mqChannels.device.prefetch         | broker.mq-channels.device.prefetch        | BROKER_MQCHANNELS_DEVICE_PREFETCH         | 100                           | 裝置的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.device.prefetch         | broker.mq-channels.device.prefetch        | BROKER_MQCHANNELS_DEVICE_PREFETCH         | 100                           | 裝置的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.deviceRoute.url         | broker.mq-channels.device-route.url       | BROKER_MQCHANNELS_DEVICE_ROUTE_URL        | amqp://localhost              | 裝置路由的控制訊息位址 |
-| broker.mqChannels.deviceRoute.prefetch    | broker.mq-channels.device-route.prefetch  | BROKER_MQCHANNELS_DEVICE_ROUTE_PREFETCH   | 100                           | 裝置路由的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.deviceRoute.prefetch    | broker.mq-channels.device-route.prefetch  | BROKER_MQCHANNELS_DEVICE_ROUTE_PREFETCH   | 100                           | 裝置路由的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.networkRoute.url        | broker.mq-channels.network-route.url      | BROKER_MQCHANNELS_NETWORK_ROUTE_URL       | amqp://localhost              | 網路路由的控制訊息位址 |
-| broker.mqChannels.networkRoute.prefetch   | broker.mq-channels.network-route.prefetch | BROKER_MQCHANNELS_NETWORK_ROUTE_PREFETCH  | 100                           | 網路路由的控制訊息 AMQP 消費者最大同時消費的數量 |
+| broker.mqChannels.networkRoute.prefetch   | broker.mq-channels.network-route.prefetch | BROKER_MQCHANNELS_NETWORK_ROUTE_PREFETCH  | 100                           | 網路路由的控制訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | broker.mqChannels.data.url                | broker.mq-channels.data.url               | BROKER_MQCHANNELS_DATA_URL                |                               | 資料訊息位址 |
 | broker.mqChannels.data.persistent         | broker.mq-channels.data.persistent        | BROKER_MQCHANNELS_DATA_PERSISTENT         | false                         | 資料訊息使用持久性傳送 |
 | broker.db.apiScopes                       | broker.api-scopes                         | BROKER_API_SCOPES                         |                               | API 權限設定 |
@@ -184,6 +224,7 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
     - **data** 是 **資料訊息（data channel message）**，將所有資料記錄到 **sylvia-iot-data** 模組中。
         - 不指定參數（或是 JSON5 設定 **null**）就會不儲存任何資料。
         - 相關訊息請見 [**資料流**](../arch/flow.md) 章節。
+    - **prefetch** 是 AMQP 的 prefetch，也是 MQTT 的 receive maximum，代表尚未確認（ack）的訊息數量上限。MQTT 的 receive maximum 是連線的設定，因此相同位址且相同 prefetch 的 channel 會共用同一條連線與額度，prefetch 不同則會使用不同的連線。實際的值也可能受到訊息佇列伺服器的限制，例如 EMQX 的 `max_inflight`。
 
 - API scopes: 請參考**認證服務**的說明。
 
@@ -200,9 +241,13 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 | coremgr.mq.rabbitmq.ttl               | coremgr.mq.rabbitmq.ttl               | COREMGR_MQ_RABBITMQ_TTL               |                               | RabbitMQ 預設佇列訊息存活長度（秒） |
 | coremgr.mq.rabbitmq.length            | coremgr.mq.rabbitmq.length            | COREMGR_MQ_RABBITMQ_LENGTH            |                               | RabbitMQ 預設佇列訊息最多個數 |
 | coremgr.mq.rabbitmq.hosts             | coremgr.mq.rabbitmq.hosts             | COREMGR_MQ_RABBITMQ_HOSTS             |                               | unit 可使用的 RabbitMQ 主機 |
+| coremgr.mq.rabbitmq.apiScheme         | coremgr.mq.rabbitmq.apischeme         | COREMGR_MQ_RABBITMQ_APISCHEME         | http                          | RabbitMQ 管理 API 的 scheme（`http` 或 `https`） |
+| coremgr.mq.rabbitmq.apiPort           | coremgr.mq.rabbitmq.apiport           | COREMGR_MQ_RABBITMQ_APIPORT           | 15672                         | RabbitMQ 管理 API 連接埠 |
 | coremgr.mq.emqx.apiKey                | coremgr.mq.emqx.apikey                | COREMGR_MQ_EMQX_APIKEY                |                               | EMQX 管理 API key |
 | coremgr.mq.emqx.apiSecret             | coremgr.mq.emqx.apisecret             | COREMGR_MQ_EMQX_APISECRET             |                               | EMQX 管理 API secret |
 | coremgr.mq.emqx.hosts                 | coremgr.mq.emqx.hosts                 | COREMGR_MQ_EMQX_HOSTS                 |                               | unit 可使用的 EMQX 主機 |
+| coremgr.mq.emqx.apiScheme             | coremgr.mq.emqx.apischeme             | COREMGR_MQ_EMQX_APISCHEME             | http                          | EMQX 管理 API 的 scheme（`http` 或 `https`） |
+| coremgr.mq.emqx.apiPort               | coremgr.mq.emqx.apiport               | COREMGR_MQ_EMQX_APIPORT               | 18083                         | EMQX 管理 API 連接埠 |
 | coremgr.mq.rumqttd.mqttPort           | coremgr.mq.rumqttd.mqtt-port          | COREMGR_MQ_RUMQTTD_MQTT_PORT          | 1883                          | rumqttd MQTT 連接埠 |
 | coremgr.mq.rumqttd.mqttsPort          | coremgr.mq.rumqttd.mqtts-port         | COREMGR_MQ_RUMQTTD_MQTTS_PORT         | 8883                          | rumqttd MQTTS 連接埠 |
 | coremgr.mq.rumqttd.consolePort        | coremgr.mq.rumqttd.console-port       | COREMGR_MQ_RUMQTTD_CONSOLE_PORT       | 18083                         | rumqttd 管理 API 連接埠 |
@@ -258,8 +303,13 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 | data.db.mongodb.poolSize              | data.db.mongodb.poolsize              | DATA_DB_MONGODB_POOLSIZE              |                               | MongoDB 最大連線數量 |
 | data.db.sqlite.path                   | data.db.sqlite.path                   | DATA_DB_SQLITE_PATH                   | data.db                       | SQLite 檔案位置 |
 | data.mqChannels.broker.url            | data.mq-channels.broker.url           | DATA_MQCHANNELS_BROKER_URL            | amqp://localhost              | 資料訊息位址 |
-| data.mqChannels.broker.prefetch       | data.mq-channels.broker.prefetch      | DATA_MQCHANNELS_BROKER_PREFETCH       | 100                           | 資料訊息 AMQP 消費者最大同時消費的數量 |
+| data.mqChannels.broker.prefetch       | data.mq-channels.broker.prefetch      | DATA_MQCHANNELS_BROKER_PREFETCH       | 100                           | 資料訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | data.mqChannels.broker.sharedPrefix   | data.mq-channels.broker.sharedprefix  | DATA_MQCHANNELS_BROKER_SHAREDPREFIX   | $share/sylvia-iot-data/       | MQTT shared subscription 的前綴 |
 | data.mqChannels.coremgr.url           | data.mq-channels.coremgr.url          | DATA_MQCHANNELS_COREMGR_URL           | amqp://localhost              | 資料訊息位址 |
-| data.mqChannels.coremgr.prefetch      | data.mq-channels.coremgr.prefetch     | DATA_MQCHANNELS_COREMGR_PREFETCH      | 100                           | 資料訊息 AMQP 消費者最大同時消費的數量 |
+| data.mqChannels.coremgr.prefetch      | data.mq-channels.coremgr.prefetch     | DATA_MQCHANNELS_COREMGR_PREFETCH      | 100                           | 資料訊息 AMQP/MQTT 消費者最大同時消費的數量 |
 | data.mqChannels.coremgr.sharedPrefix  | data.mq-channels.coremgr.sharedprefix | DATA_MQCHANNELS_COREMGR_SHAREDPREFIX  | $share/sylvia-iot-data/       | MQTT shared subscription 的前綴 |
+
+### 詳細說明
+
+- MQ channels:
+    - **prefetch**：請參考**消息代理服務**的說明。

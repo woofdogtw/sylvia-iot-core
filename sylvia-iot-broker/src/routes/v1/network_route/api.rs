@@ -15,15 +15,16 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::Utc;
-use log::{debug, error, info, warn};
+use jiff::Timestamp;
+use rustls::ClientConfig;
 use serde::{Deserialize, Serialize};
 use serde_json;
 use tokio::time;
+use tracing::{debug, error, info, warn};
 use url::Url;
 
 use general_mq::{
-    Queue,
+    MsgProps, Queue,
     queue::{EventHandler as QueueEventHandler, GmqQueue, Message, MessageHandler, Status},
 };
 use sylvia_iot_corelib::{
@@ -44,7 +45,10 @@ use super::{
 use crate::{
     libs::{
         config::BrokerCtrl as CfgCtrl,
-        mq::{self, Connection},
+        mq::{
+            self, Connection, control,
+            msg::{self, BrokerCtrlOp},
+        },
     },
     models::{
         Cache,
@@ -57,15 +61,6 @@ use crate::{
 enum RecvCtrlMsg {
     #[serde(rename = "del-network-route")]
     DelNetworkRoute { new: CtrlDelNetworkRoute },
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendCtrlMsg {
-    DelNetworkRoute {
-        operation: String,
-        new: CtrlDelNetworkRoute,
-    },
 }
 
 struct CtrlMsgOp;
@@ -147,6 +142,7 @@ pub async fn init(state: &AppState, ctrl_conf: &CfgCtrl) -> Result<(), Box<dyn S
 /// Create control channel sender queue.
 pub fn new_ctrl_sender(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
+    tls_config: Option<Arc<ClientConfig>>,
     config: &CfgCtrl,
     cache: Option<Arc<dyn Cache>>,
 ) -> Result<Arc<Mutex<Queue>>, Box<dyn StdError>> {
@@ -166,6 +162,7 @@ pub fn new_ctrl_sender(
     match mq::control::new(
         conn_pool.clone(),
         &url,
+        tls_config,
         config.prefetch,
         CTRL_QUEUE_NAME,
         false,
@@ -199,6 +196,7 @@ pub fn new_ctrl_receiver(state: &AppState, config: &CfgCtrl) -> Result<Queue, Bo
     match mq::control::new(
         state.mq_conns.clone(),
         &url,
+        state.tls_config.clone(),
         config.prefetch,
         CTRL_QUEUE_NAME,
         true,
@@ -291,7 +289,7 @@ pub async fn post_network_route(
         },
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let route_id = strings::random_id(&now, ID_RAND_LEN);
     let route = NetworkRoute {
         route_id: route_id.clone(),
@@ -551,7 +549,7 @@ pub async fn delete_network_route(
     let route = match check_route(FN_NAME, route_id, user_id, true, roles, &state).await {
         Err(e) => return Err(e), // XXX: not use "?" to solve E0282 error.
         Ok(route) => match route {
-            None => return Ok(StatusCode::NO_CONTENT),
+            None => return Err(ErrResp::ErrNotFound(None)),
             Some(route) => route,
         },
     };
@@ -585,26 +583,31 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
             let mut args = args.split(",");
             let mut sort_cond = vec![];
             while let Some(arg) = args.next() {
-                let mut cond = arg.split(":");
-                let key = match cond.next() {
-                    None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
-                    Some(field) => match field {
-                        "application" => SortKey::ApplicationCode,
-                        "network" => SortKey::NetworkCode,
-                        "created" => SortKey::CreatedAt,
-                        _ => {
-                            return Err(ErrResp::ErrParam(Some(format!(
-                                "invalid sort key {}",
-                                field
-                            ))));
-                        }
-                    },
+                let (field, asc) = match arg.split_once(':') {
+                    None => (arg, None),
+                    Some((field, asc)) => (field, Some(asc)),
                 };
-                let asc = match cond.next() {
+                let key = match field {
+                    "application" => SortKey::ApplicationCode,
+                    "network" => SortKey::NetworkCode,
+                    "created" => SortKey::CreatedAt,
+                    _ => {
+                        return Err(ErrResp::ErrParam(Some(format!(
+                            "invalid sort key {}",
+                            field
+                        ))));
+                    }
+                };
+                let asc = match asc {
                     None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
                     Some(asc) => match asc {
                         "asc" => true,
                         "desc" => false,
+                        _ if asc.contains(':') => {
+                            return Err(ErrResp::ErrParam(Some(
+                                "invalid sort condition".to_string(),
+                            )));
+                        }
                         _ => {
                             return Err(ErrResp::ErrParam(Some(format!(
                                 "invalid sort asc {}",
@@ -613,11 +616,6 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
                         }
                     },
                 };
-                if cond.next().is_some() {
-                    return Err(ErrResp::ErrParam(Some(
-                        "invalid sort condition".to_string(),
-                    )));
-                }
                 sort_cond.push(SortCond { key, asc });
             }
             Ok(sort_cond)
@@ -720,32 +718,18 @@ async fn send_del_ctrl_message(
     state: &AppState,
 ) -> Result<(), ErrResp> {
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelNetworkRoute {
-            operation: CtrlMsgOp::DEL_NETWORK_ROUTE.to_string(),
-            new: CtrlDelNetworkRoute {
-                unit_id: route.unit_id,
-                unit_code: Some(route.unit_code),
-                network_id: route.network_id,
-                network_code: route.network_code,
-            },
-        };
-        let payload = match serde_json::to_vec(&msg) {
-            Err(e) => {
-                error!(
-                    "[{}] marshal JSON for {} error: {}",
-                    fn_name,
-                    CtrlMsgOp::DEL_NETWORK_ROUTE,
-                    e
-                );
-                return Err(ErrResp::ErrRsc(Some(format!(
-                    "marshal control message error: {}",
-                    e
-                ))));
-            }
-            Ok(payload) => payload,
-        };
+        let msg = BrokerCtrlOp::DelNetworkRoute(msg::CtrlDelNetworkRoute {
+            unit_id: route.unit_id,
+            unit_code: Some(route.unit_code),
+            network_id: route.network_id,
+            network_code: route.network_code,
+        });
+        let payload = control::encode(msg);
         let ctrl_sender = { state.ctrl_senders.network_route.lock().unwrap().clone() };
-        if let Err(e) = ctrl_sender.send_msg(payload).await {
+        if let Err(e) = ctrl_sender
+            .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+            .await
+        {
             error!(
                 "[{}] send control message for {} error: {}",
                 fn_name,
@@ -843,7 +827,7 @@ impl MessageHandler for CtrlReceiverHandler {
         const FN_NAME: &'static str = "CtrlReceiverHandler::on_message";
         let queue_name = queue.name();
 
-        let ctrl_msg = match serde_json::from_slice::<RecvCtrlMsg>(msg.payload()) {
+        let ctrl_msg = match decode_ctrl(msg.as_ref()) {
             Err(e) => {
                 let src_str: String = String::from_utf8_lossy(msg.payload()).into();
                 warn!(
@@ -858,7 +842,7 @@ impl MessageHandler for CtrlReceiverHandler {
             Ok(msg) => msg,
         };
         match ctrl_msg {
-            RecvCtrlMsg::DelNetworkRoute { new } => {
+            BrokerCtrlOp::DelNetworkRoute(new) => {
                 if let Some(cache) = self.cache.as_ref() {
                     if let Err(e) = cache
                         .network_route()
@@ -880,6 +864,30 @@ impl MessageHandler for CtrlReceiverHandler {
                     error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
                 }
             }
+            _ => {
+                warn!("[{}] {} unsupported operation", FN_NAME, queue_name);
+                if let Err(e) = msg.ack().await {
+                    error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
+                }
+            }
         }
     }
+}
+
+/// To decode the control message in Protobuf or JSON.
+fn decode_ctrl(msg: &dyn Message) -> Result<BrokerCtrlOp, String> {
+    if let Some(op) = control::decode(msg)? {
+        return Ok(op);
+    }
+    let ctrl = serde_json::from_slice::<RecvCtrlMsg>(msg.payload()).map_err(|e| e.to_string())?;
+    Ok(match ctrl {
+        RecvCtrlMsg::DelNetworkRoute { new } => {
+            BrokerCtrlOp::DelNetworkRoute(msg::CtrlDelNetworkRoute {
+                unit_id: new.unit_id,
+                unit_code: new.unit_code,
+                network_id: new.network_id,
+                network_code: new.network_code,
+            })
+        }
+    })
 }

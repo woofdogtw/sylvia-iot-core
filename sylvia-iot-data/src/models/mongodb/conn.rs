@@ -1,11 +1,11 @@
 use std::{error::Error as StdError, sync::Arc};
 
-use log::{error, info};
 use mongodb::{
     Client, Database,
     event::{EventHandler, cmap::CmapEvent},
     options::ClientOptions,
 };
+use tracing::{error, info};
 
 /// MongoDB connection options.
 pub struct Options {

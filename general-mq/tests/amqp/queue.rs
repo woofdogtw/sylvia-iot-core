@@ -7,15 +7,23 @@ use std::{
 
 use async_trait::async_trait;
 use laboratory::{SpecContext, expect};
+use reqwest::{Method, StatusCode, header};
+use serde::Deserialize;
 use tokio::{task, time};
 
 use general_mq::{
-    AmqpConnection, AmqpConnectionOptions, AmqpQueue, AmqpQueueOptions, Queue, QueueOptions,
-    connection::GmqConnection,
+    AmqpConnection, AmqpConnectionOptions, AmqpQueue, AmqpQueueOptions, Error, MsgProps, Queue,
+    QueueOptions,
+    connection::{GmqConnection, Status as ConnStatus},
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
 };
 
 use super::{STATE, TestState};
+
+#[derive(Deserialize)]
+struct ConnectionInfo {
+    name: String,
+}
 
 #[derive(Default)]
 struct Resources {
@@ -45,6 +53,10 @@ struct TestReconnectHandler {
     pub recv_connecting: Arc<Mutex<bool>>,
 }
 
+struct TestErrorHandler {
+    pub errors: Arc<Mutex<Vec<String>>>,
+}
+
 #[derive(Clone)]
 struct TestRecvMsgHandler {
     pub recv_messages: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -52,6 +64,8 @@ struct TestRecvMsgHandler {
     pub use_nack: Arc<Mutex<bool>>,
     pub nack_messages: Arc<Mutex<Vec<Vec<u8>>>>,
     pub nack_errors: Arc<Mutex<Vec<String>>>,
+    pub recv_content_types: Arc<Mutex<Vec<Option<String>>>>,
+    pub recv_headers: Arc<Mutex<Vec<Vec<(String, String)>>>>,
 }
 
 /// Queues check the connection status every `reconnect_millis` (default 1 second), so wait longer
@@ -73,6 +87,16 @@ impl EventHandler for TestConnectHandler {
             *self.recv_queue_name.lock().unwrap() = queue.name().to_string();
         }
     }
+}
+
+#[async_trait]
+impl EventHandler for TestErrorHandler {
+    async fn on_error(&self, queue: Arc<dyn GmqQueue>, err: Box<dyn StdError + Send + Sync>) {
+        let msg = format!("{}: {}", queue.name(), err);
+        self.errors.lock().unwrap().push(msg);
+    }
+
+    async fn on_status(&self, _queue: Arc<dyn GmqQueue>, _status: Status) {}
 }
 
 #[async_trait]
@@ -131,6 +155,15 @@ impl MessageHandler for TestRecvMsgHandler {
             if let Err(e) = msg.ack().await {
                 self.ack_errors.lock().unwrap().push(e.to_string());
             } else {
+                let content_type = msg.content_type().map(|v| v.to_string());
+                self.recv_content_types.lock().unwrap().push(content_type);
+                let mut headers: Vec<(String, String)> = msg
+                    .headers()
+                    .into_iter()
+                    .map(|(name, value)| (name.to_string(), value.to_string()))
+                    .collect();
+                headers.sort();
+                self.recv_headers.lock().unwrap().push(headers);
                 let data = msg.payload().to_vec();
                 self.recv_messages.lock().unwrap().push(data);
             }
@@ -145,11 +178,9 @@ pub fn new_default(_context: &mut SpecContext<TestState>) -> Result<(), String> 
         Ok(conn) => conn,
     };
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reconnect_millis: 0,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string())
+        .reconnect_millis(0)
+        .confirm_timeout_millis(0);
     let queue = AmqpQueue::new(opts, &conn);
     expect(queue.is_ok()).to_equal(true)
 }
@@ -161,26 +192,17 @@ pub fn new_wrong_opts(_context: &mut SpecContext<TestState>) -> Result<(), Strin
         Ok(conn) => conn,
     };
 
-    let opts = AmqpQueueOptions {
-        name: "".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("".to_string());
     let queue = AmqpQueue::new(opts, &conn);
     expect(queue.is_err()).to_equal(true)?;
 
-    let opts = AmqpQueueOptions {
-        name: "A@".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("A@".to_string());
     let queue = AmqpQueue::new(opts, &conn);
     expect(queue.is_err()).to_equal(true)?;
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        prefetch: 0,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string())
+        .is_recv(true)
+        .prefetch(0);
     let queue = AmqpQueue::new(opts, &conn);
     expect(queue.is_err()).to_equal(true)
 }
@@ -192,10 +214,7 @@ pub fn properties(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         Ok(conn) => conn,
     };
 
-    let opts = AmqpQueueOptions {
-        name: "name-send".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name-send".to_string());
     let queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -208,11 +227,7 @@ pub fn properties(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         return Err("send queue status not Closed".to_string());
     }
 
-    let opts = AmqpQueueOptions {
-        name: "name-recv".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name-recv".to_string()).is_recv(true);
     let queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -238,11 +253,7 @@ pub fn connect_no_handler(context: &mut SpecContext<TestState>) -> Result<(), St
         Ok(conn) => conn,
     };
     state.conn = vec![Box::new(conn.clone())];
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -306,11 +317,7 @@ pub fn connect_after_connect(context: &mut SpecContext<TestState>) -> Result<(),
         Ok(conn) => conn,
     };
     state.conn = vec![Box::new(conn.clone())];
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -325,8 +332,8 @@ pub fn connect_after_connect(context: &mut SpecContext<TestState>) -> Result<(),
     expect(queue.connect().is_ok()).to_equal(true)
 }
 
-/// Test `connect()` before the connection is connected, to check that `reconnect_millis` takes
-/// effect.
+/// Test `connect()` before the connection is connected, to check that the queue connects by the
+/// connection status instead of checking every `reconnect_millis`.
 pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
@@ -336,11 +343,7 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
         Ok(conn) => conn,
     };
     state.conn = vec![Box::new(conn.clone())];
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reconnect_millis: 3000,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).reconnect_millis(3000);
     let mut queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -349,7 +352,7 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
     let conn: &mut dyn GmqConnection = &mut conn;
     let queue: &mut dyn GmqQueue = &mut queue;
 
-    // The queue finds the connection not connected and waits `reconnect_millis` to check again.
+    // The queue finds the connection not connected and waits for the connection status.
     let start = Instant::now();
     if let Err(e) = queue.connect() {
         return Err(format!("GmqQueue::connect() error: {}", e));
@@ -362,9 +365,9 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
     }
     state.runtime.block_on(wait_connected(queue, 450))?;
     let elapsed = start.elapsed().as_millis();
-    if elapsed < 2950 {
+    if elapsed >= 2950 {
         return Err(format!(
-            "connected after {} ms, expect about 3000 ms",
+            "connected after {} ms, expect before `reconnect_millis` (3000 ms)",
             elapsed
         ));
     }
@@ -506,11 +509,7 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
         Ok(conn) => conn,
     };
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() recv error: {}", e)),
         Ok(q) => q,
@@ -522,30 +521,107 @@ pub fn send_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
 
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![]).await })
+        .block_on(async { queue.send_msg(vec![], MsgProps::new()).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to recv queue should error".to_string()),
     }
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: false,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).is_recv(false);
     let queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() send error: {}", e)),
         Ok(q) => q,
     };
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![]).await })
+        .block_on(async { queue.send_msg(vec![], MsgProps::new()).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to not-connected queue should error".to_string()),
     }
 
     Ok(())
+}
+
+/// Test declaring an exchange and a queue that conflict with existing ones.
+pub fn declare_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    const EXCHANGE: &'static str = "conflict.exchange";
+    const QUEUE: &'static str = "conflict.queue";
+    state.runtime.block_on(async {
+        put_rabbitmq_rsc(
+            "exchanges",
+            EXCHANGE,
+            r#"{"type":"direct","durable":false}"#,
+        )
+        .await?;
+        put_rabbitmq_rsc(
+            "queues",
+            QUEUE,
+            r#"{"durable":true,"arguments":{"x-max-length":10}}"#,
+        )
+        .await
+    })?;
+
+    let mut conn = match AmqpConnection::new(AmqpConnectionOptions::default()) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let handler = Arc::new(TestErrorHandler {
+        errors: Arc::new(Mutex::new(vec![])),
+    });
+    // The fanout exchange conflicts with the direct one, and the queue without arguments conflicts
+    // with the one with `x-max-length`.
+    let opts = [
+        AmqpQueueOptions::new(EXCHANGE)
+            .is_recv(true)
+            .broadcast(true),
+        AmqpQueueOptions::new(QUEUE).is_recv(false),
+    ];
+    for opts in opts {
+        let mut queue = match AmqpQueue::new(opts, &conn) {
+            Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
+            Ok(q) => q,
+        };
+        queue.set_handler(handler.clone());
+        queue.set_msg_handler(Arc::new(TestDummyMsgHandler {}));
+        if let Err(e) = queue.connect() {
+            return Err(format!("GmqQueue::connect() error: {}", e));
+        }
+        state.queues.push(Box::new(queue));
+    }
+    if let Err(e) = conn.connect() {
+        return Err(format!("GmqConnection::connect() error: {}", e));
+    }
+
+    let result = state.runtime.block_on(async {
+        for _ in 0..RETRY_10MS {
+            time::sleep(Duration::from_millis(10)).await;
+            let errors = handler.errors.lock().unwrap().clone();
+            let exchange = errors.iter().any(|e| e.starts_with(EXCHANGE));
+            let queue = errors.iter().any(|e| e.starts_with(QUEUE));
+            if exchange && queue {
+                return Ok(());
+            }
+        }
+        Err(format!(
+            "declare errors not received: {:?}",
+            handler.errors.lock().unwrap()
+        ))
+    });
+    for queue in state.queues.iter() {
+        if queue.status() == Status::Connected {
+            return Err(format!("queue {} should not be connected", queue.name()));
+        }
+    }
+    let _ = state.runtime.block_on(async {
+        delete_rabbitmq_rsc("exchanges", EXCHANGE).await?;
+        delete_rabbitmq_rsc("queues", QUEUE).await
+    });
+    result
 }
 
 /// Test default options.
@@ -556,11 +632,7 @@ pub fn mq_new_default(_context: &mut SpecContext<TestState>) -> Result<(), Strin
     };
 
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            reconnect_millis: 0,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).reconnect_millis(0),
         &conn,
     );
     let queue = Queue::new(opts);
@@ -574,33 +646,18 @@ pub fn mq_new_wrong_opts(_context: &mut SpecContext<TestState>) -> Result<(), St
         Ok(conn) => conn,
     };
 
-    let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "".to_string(),
-            ..Default::default()
-        },
-        &conn,
-    );
+    let opts = QueueOptions::Amqp(AmqpQueueOptions::new("".to_string()), &conn);
+    let queue = Queue::new(opts);
+    expect(queue.is_err()).to_equal(true)?;
+
+    let opts = QueueOptions::Amqp(AmqpQueueOptions::new("A@".to_string()), &conn);
     let queue = Queue::new(opts);
     expect(queue.is_err()).to_equal(true)?;
 
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "A@".to_string(),
-            ..Default::default()
-        },
-        &conn,
-    );
-    let queue = Queue::new(opts);
-    expect(queue.is_err()).to_equal(true)?;
-
-    let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            prefetch: 0,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string())
+            .is_recv(true)
+            .prefetch(0),
         &conn,
     );
     let queue = Queue::new(opts);
@@ -614,13 +671,7 @@ pub fn mq_properties(_context: &mut SpecContext<TestState>) -> Result<(), String
         Ok(conn) => conn,
     };
 
-    let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name-send".to_string(),
-            ..Default::default()
-        },
-        &conn,
-    );
+    let opts = QueueOptions::Amqp(AmqpQueueOptions::new("name-send".to_string()), &conn);
     let queue = match Queue::new(opts) {
         Err(e) => return Err(format!("Queue::new() error: {}", e)),
         Ok(q) => q,
@@ -634,11 +685,7 @@ pub fn mq_properties(_context: &mut SpecContext<TestState>) -> Result<(), String
     }
 
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name-recv".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name-recv".to_string()).is_recv(true),
         &conn,
     );
     let queue = match Queue::new(opts) {
@@ -667,11 +714,7 @@ pub fn mq_connect_no_handler(context: &mut SpecContext<TestState>) -> Result<(),
     };
     state.conn = vec![Box::new(conn.clone())];
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -738,11 +781,7 @@ pub fn mq_connect_after_connect(context: &mut SpecContext<TestState>) -> Result<
     };
     state.conn = vec![Box::new(conn.clone())];
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -895,11 +934,7 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
     };
 
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -913,18 +948,14 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
 
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![]).await })
+        .block_on(async { queue.send_msg(vec![], MsgProps::new()).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to recv queue should error".to_string()),
     }
 
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: false,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).is_recv(false),
         &conn,
     );
     let queue = match Queue::new(opts) {
@@ -933,11 +964,12 @@ pub fn mq_send_error(context: &mut SpecContext<TestState>) -> Result<(), String>
     };
     match state
         .runtime
-        .block_on(async { queue.send_msg(vec![]).await })
+        .block_on(async { queue.send_msg(vec![], MsgProps::new()).await })
     {
         Err(_) => (),
         Ok(()) => return Err("send to not-connected queue should error".to_string()),
     }
+    expect(queue.check_msg_size(0, &MsgProps::new()).is_ok()).to_equal(true)?;
 
     Ok(())
 }
@@ -1004,10 +1036,7 @@ pub fn data_unicast_1to1(context: &mut SpecContext<TestState>) -> Result<(), Str
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string());
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1029,7 +1058,9 @@ pub fn data_unicast_1to1(context: &mut SpecContext<TestState>) -> Result<(), Str
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec()).await;
+            let _ = queue_clone
+                .send_msg(data.as_bytes().to_vec(), MsgProps::new())
+                .await;
         });
     }
 
@@ -1064,16 +1095,102 @@ pub fn data_unicast_1to1(context: &mut SpecContext<TestState>) -> Result<(), Str
     })
 }
 
+/// Send data with and without the content type and headers. Non-string headers from other
+/// publishers are ignored.
+pub fn data_content_type(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let mut resources = Resources::default();
+
+    let opts = AmqpQueueOptions::new("name".to_string()).reliable(true);
+    let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
+
+    for queue in resources.queues.iter() {
+        state
+            .runtime
+            .block_on(wait_connected(queue.as_ref(), RETRY_10MS))?;
+    }
+
+    let send_queue = match resources.queues.get(0) {
+        None => return Err(format!("should have send queue")),
+        Some(q) => q.clone(),
+    };
+    let handler = match handlers.get(0) {
+        None => return Err(format!("should have a handler")),
+        Some(handler) => handler.clone(),
+    };
+
+    state.runtime.block_on(async move {
+        let dataset = [
+            (
+                "1",
+                MsgProps::new()
+                    .content_type(Some("application/x-protobuf"))
+                    .header("k2", "v2")
+                    .header("k1", "v1"),
+            ),
+            ("2", MsgProps::new()),
+            (
+                "3",
+                MsgProps::new().headers(vec![("k".to_string(), "v".to_string())]),
+            ),
+        ];
+        for (data, props) in dataset {
+            if let Err(e) = send_queue.send_msg(data.as_bytes().to_vec(), props).await {
+                return Err(format!("send {} error: {}", data, e));
+            }
+        }
+        // A message with a non-string header from another publisher.
+        let body = concat!(
+            r#"{"properties":{"headers":{"n":1,"s":"v"}},"#,
+            r#""routing_key":"name","payload":"4","payload_encoding":"string"}"#
+        );
+        publish_rabbitmq_msg(body).await?;
+        let mut retry = 150;
+        while retry > 0 {
+            time::sleep(Duration::from_millis(10)).await;
+            if handler.recv_messages.lock().unwrap().len() == 4 {
+                break;
+            }
+            retry = retry - 1;
+        }
+        if retry == 0 {
+            return Err(format!(
+                "received {}/4 messages",
+                handler.recv_messages.lock().unwrap().len()
+            ));
+        }
+        let messages = handler.recv_messages.lock().unwrap().clone();
+        let content_types = handler.recv_content_types.lock().unwrap().clone();
+        let headers = handler.recv_headers.lock().unwrap().clone();
+        let mut received: Vec<(Vec<u8>, Option<String>, Vec<(String, String)>)> = messages
+            .into_iter()
+            .zip(content_types.into_iter())
+            .zip(headers.into_iter())
+            .map(|((data, content_type), headers)| (data, content_type, headers))
+            .collect();
+        received.sort();
+        let header = |name: &str, value: &str| (name.to_string(), value.to_string());
+        expect(received).to_equal(vec![
+            (
+                b"1".to_vec(),
+                Some("application/x-protobuf".to_string()),
+                vec![header("k1", "v1"), header("k2", "v2")],
+            ),
+            (b"2".to_vec(), None, vec![]),
+            (b"3".to_vec(), None, vec![header("k", "v")]),
+            (b"4".to_vec(), None, vec![header("s", "v")]),
+        ])
+    })
+}
+
 /// Send unicast data to 3 receivers.
 pub fn data_unicast_1to3(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut state = context.state.borrow_mut();
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string());
     let handlers = create_msg_rsc(state, &mut resources, &opts, 3)?;
 
     for queue in resources.queues.iter() {
@@ -1103,7 +1220,9 @@ pub fn data_unicast_1to3(context: &mut SpecContext<TestState>) -> Result<(), Str
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec()).await;
+            let _ = queue_clone
+                .send_msg(data.as_bytes().to_vec(), MsgProps::new())
+                .await;
         });
     }
 
@@ -1168,11 +1287,7 @@ pub fn data_broadcast_1to1(context: &mut SpecContext<TestState>) -> Result<(), S
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        broadcast: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).broadcast(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1194,7 +1309,9 @@ pub fn data_broadcast_1to1(context: &mut SpecContext<TestState>) -> Result<(), S
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec()).await;
+            let _ = queue_clone
+                .send_msg(data.as_bytes().to_vec(), MsgProps::new())
+                .await;
         });
     }
 
@@ -1235,11 +1352,7 @@ pub fn data_broadcast_1to3(context: &mut SpecContext<TestState>) -> Result<(), S
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        broadcast: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).broadcast(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 3)?;
 
     for queue in resources.queues.iter() {
@@ -1269,7 +1382,9 @@ pub fn data_broadcast_1to3(context: &mut SpecContext<TestState>) -> Result<(), S
     for data in dataset {
         let queue_clone = send_queue.clone();
         task::spawn(async move {
-            let _ = queue_clone.send_msg(data.as_bytes().to_vec()).await;
+            let _ = queue_clone
+                .send_msg(data.as_bytes().to_vec(), MsgProps::new())
+                .await;
         });
     }
 
@@ -1334,11 +1449,7 @@ pub fn data_reliable(context: &mut SpecContext<TestState>) -> Result<(), String>
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reliable: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).reliable(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1357,7 +1468,7 @@ pub fn data_reliable(context: &mut SpecContext<TestState>) -> Result<(), String>
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), MsgProps::new()).await {
             return Err(format!("send 1 error: {}", e));
         }
         let mut retry = 150;
@@ -1394,7 +1505,7 @@ pub fn data_reliable(context: &mut SpecContext<TestState>) -> Result<(), String>
             None => return Err(format!("should have send queue - 2")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"2".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"2".to_vec(), MsgProps::new()).await {
             return Err(format!("send 2 error: {}", e));
         }
         let queue = match resources.queues.get_mut(1) {
@@ -1437,11 +1548,7 @@ pub fn data_best_effort(context: &mut SpecContext<TestState>) -> Result<(), Stri
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reliable: false,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).reliable(false);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1460,7 +1567,7 @@ pub fn data_best_effort(context: &mut SpecContext<TestState>) -> Result<(), Stri
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), MsgProps::new()).await {
             return Err(format!("send 1 error: {}", e));
         }
         let mut retry = 150;
@@ -1497,7 +1604,7 @@ pub fn data_best_effort(context: &mut SpecContext<TestState>) -> Result<(), Stri
             None => return Err(format!("should have send queue - 2")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"2".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"2".to_vec(), MsgProps::new()).await {
             return Err(format!("send 2 error: {}", e));
         }
         let queue = match resources.queues.get_mut(1) {
@@ -1539,12 +1646,9 @@ pub fn data_persistent(context: &mut SpecContext<TestState>) -> Result<(), Strin
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reliable: true,
-        persistent: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string())
+        .reliable(true)
+        .persistent(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1563,7 +1667,7 @@ pub fn data_persistent(context: &mut SpecContext<TestState>) -> Result<(), Strin
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), MsgProps::new()).await {
             return Err(format!("send 1 error: {}", e));
         }
         let mut retry = 150;
@@ -1600,7 +1704,7 @@ pub fn data_persistent(context: &mut SpecContext<TestState>) -> Result<(), Strin
             None => return Err(format!("should have send queue - 2")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"2".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"2".to_vec(), MsgProps::new()).await {
             return Err(format!("send 2 error: {}", e));
         }
         let queue = match resources.queues.get_mut(1) {
@@ -1642,11 +1746,7 @@ pub fn data_nack(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = state.get_mut(STATE).unwrap();
     let mut resources = Resources::default();
 
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        reliable: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).reliable(true);
     let handlers = create_msg_rsc(state, &mut resources, &opts, 1)?;
 
     for queue in resources.queues.iter() {
@@ -1668,7 +1768,7 @@ pub fn data_nack(context: &mut SpecContext<TestState>) -> Result<(), String> {
             None => return Err(format!("should have send queue")),
             Some(q) => q,
         };
-        if let Err(e) = queue.send_msg(b"1".to_vec()).await {
+        if let Err(e) = queue.send_msg(b"1".to_vec(), MsgProps::new()).await {
             return Err(format!("send 1 error: {}", e));
         }
         let mut retry = 150;
@@ -1715,6 +1815,243 @@ pub fn data_nack(context: &mut SpecContext<TestState>) -> Result<(), String> {
     })
 }
 
+/// Test publisher confirms of a reliable unicast sender.
+pub fn data_confirm(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    const QUEUE: &'static str = "confirm.queue";
+    let opts = AmqpQueueOptions::new(QUEUE).reliable(true);
+    let queue = create_sender_rsc(state, opts)?;
+
+    let result = state.runtime.block_on(async {
+        if let Err(e) = queue.send_msg(b"ack".to_vec(), MsgProps::new()).await {
+            return Err(format!("send ack error: {}", e));
+        }
+
+        // Cancelling a sending should not break the order of delivery tags.
+        let _ = time::timeout(
+            Duration::ZERO,
+            queue.send_msg(b"cancel".to_vec(), MsgProps::new()),
+        )
+        .await;
+
+        let mut tasks = vec![];
+        for i in 0..50 {
+            let queue = queue.clone();
+            tasks.push(task::spawn(async move {
+                queue
+                    .send_msg(i.to_string().into_bytes(), MsgProps::new())
+                    .await
+            }));
+        }
+        for task in tasks {
+            match task.await {
+                Err(e) => return Err(format!("join error: {}", e)),
+                Ok(Err(e)) => return Err(format!("send concurrently error: {}", e)),
+                Ok(Ok(())) => (),
+            }
+        }
+
+        delete_rabbitmq_rsc("queues", QUEUE).await?;
+        let result = queue
+            .send_msg(b"unroutable".to_vec(), MsgProps::new())
+            .await;
+        expect_error(result, Error::Unroutable)?;
+
+        put_rabbitmq_rsc(
+            "queues",
+            QUEUE,
+            r#"{"durable":true,"arguments":{"x-max-length":0,"x-overflow":"reject-publish"}}"#,
+        )
+        .await?;
+        let result = queue.send_msg(b"nack".to_vec(), MsgProps::new()).await;
+        expect_error(result, Error::Nacked)
+    });
+    let _ = state.runtime.block_on(delete_rabbitmq_rsc("queues", QUEUE));
+    result
+}
+
+/// Test publisher confirms of a reliable broadcast sender and closing the channel.
+pub fn data_confirm_closed(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    const EXCHANGE: &'static str = "confirm.exchange";
+    let opts = AmqpQueueOptions::new(EXCHANGE)
+        .reliable(true)
+        .broadcast(true);
+    let queue = create_sender_rsc(state, opts)?;
+
+    let result = state.runtime.block_on(async {
+        // Broadcast messages without receivers are not errors.
+        if let Err(e) = queue
+            .send_msg(b"no-receiver".to_vec(), MsgProps::new())
+            .await
+        {
+            return Err(format!("send without receivers error: {}", e));
+        }
+
+        // The broker closes the channel when publishing to a deleted exchange.
+        delete_rabbitmq_rsc("exchanges", EXCHANGE).await?;
+        let result = queue.send_msg(b"closed".to_vec(), MsgProps::new()).await;
+        expect_error(result, Error::ConnectionLost)?;
+        let result = queue
+            .send_msg(b"after-closed".to_vec(), MsgProps::new())
+            .await;
+        expect_error(result, Error::NotConnected)?;
+
+        // The queue reconnects with a new channel and declares the exchange again.
+        let mut retry = RETRY_10MS;
+        while retry > 0 && queue.status() == Status::Connected {
+            time::sleep(Duration::from_millis(10)).await;
+            retry = retry - 1;
+        }
+        wait_connected(&queue, RETRY_10MS).await?;
+        if let Err(e) = queue
+            .send_msg(b"reconnected".to_vec(), MsgProps::new())
+            .await
+        {
+            return Err(format!("send after reconnecting error: {}", e));
+        }
+        Ok(())
+    });
+    let _ = state
+        .runtime
+        .block_on(delete_rabbitmq_rsc("exchanges", EXCHANGE));
+    result
+}
+
+/// Test `connect_async()` with success and declare errors.
+pub fn connect_async(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    const QUEUE: &'static str = "async.queue";
+    let mut conn = match AmqpConnection::new(AmqpConnectionOptions::default()) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let opts = AmqpQueueOptions::new(QUEUE).reliable(true);
+    let mut queue = match AmqpQueue::new(opts, &conn) {
+        Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(queue.clone()));
+    let opts = AmqpQueueOptions::new(format!("{}.conflict", QUEUE));
+    let mut conflict = match AmqpQueue::new(opts, &conn) {
+        Err(e) => return Err(format!("AmqpQueue::new() conflict error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(conflict.clone()));
+
+    let result = state.runtime.block_on(async {
+        put_rabbitmq_rsc(
+            "queues",
+            "async.queue.conflict",
+            r#"{"durable":true,"arguments":{"x-max-length":10}}"#,
+        )
+        .await?;
+        if let Err(e) = conn.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqConnection::connect_async() error: {}", e));
+        }
+        if let Err(e) = queue.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqQueue::connect_async() error: {}", e));
+        }
+        expect(queue.status()).to_equal(Status::Connected)?;
+
+        // The conflict declaration returns the first error instead of the timeout.
+        match conflict.connect_async(Duration::from_secs(10)).await {
+            Ok(()) => Err("connect to a conflict queue should error".to_string()),
+            Err(e) => match e.downcast_ref::<Error>() {
+                Some(Error::ConnectTimeout) => Err("should not time out".to_string()),
+                _ => Ok(()),
+            },
+        }
+    });
+    let _ = state
+        .runtime
+        .block_on(delete_rabbitmq_rsc("queues", "async.queue.conflict"));
+    result
+}
+
+/// Test `connect_async()` of the general queue.
+pub fn mq_connect_async(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let mut conn = match AmqpConnection::new(AmqpConnectionOptions::default()) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let opts = QueueOptions::Amqp(AmqpQueueOptions::new("async.mq"), &conn);
+    let mut queue = match Queue::new(opts) {
+        Err(e) => return Err(format!("Queue::new() error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(queue.clone()));
+
+    state.runtime.block_on(async {
+        if let Err(e) = conn.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqConnection::connect_async() error: {}", e));
+        }
+        if let Err(e) = queue.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqQueue::connect_async() error: {}", e));
+        }
+        expect(queue.status()).to_equal(Status::Connected)
+    })
+}
+
+/// Test that the connection and the queue detect the closing from the broker by events instead of
+/// checking every `reconnect_millis`.
+pub fn status_watch(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let opts = AmqpConnectionOptions::default().reconnect_millis(10000);
+    let mut conn = match AmqpConnection::new(opts) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let opts = AmqpQueueOptions::new("watch.queue").reconnect_millis(10000);
+    let mut queue = match AmqpQueue::new(opts, &conn) {
+        Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(queue.clone()));
+
+    state.runtime.block_on(async {
+        if let Err(e) = conn.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqConnection::connect_async() error: {}", e));
+        }
+        if let Err(e) = queue.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("GmqQueue::connect_async() error: {}", e));
+        }
+        let mut conn_status = conn.status_watch();
+        let mut queue_status = queue.status_watch();
+
+        close_rabbitmq_connections().await?;
+        let timeout = Duration::from_secs(3);
+        let result = time::timeout(
+            timeout,
+            conn_status.wait_for(|s| *s != ConnStatus::Connected),
+        )
+        .await;
+        if !matches!(result, Ok(Ok(_))) {
+            return Err("connection not disconnected by events".to_string());
+        }
+        let result =
+            time::timeout(timeout, queue_status.wait_for(|s| *s != Status::Connected)).await;
+        if !matches!(result, Ok(Ok(_))) {
+            return Err("queue not disconnected by events".to_string());
+        }
+        Ok(())
+    })
+}
+
 /// Create connected (optional) connections/queues for testing connections.
 fn create_conn_rsc(
     state: &mut TestState,
@@ -1728,11 +2065,7 @@ fn create_conn_rsc(
     };
     state.conn = vec![Box::new(conn.clone())];
     resources.conn = vec![Box::new(conn.clone())];
-    let opts = AmqpQueueOptions {
-        name: "name".to_string(),
-        is_recv: true,
-        ..Default::default()
-    };
+    let opts = AmqpQueueOptions::new("name".to_string()).is_recv(true);
     let mut queue = match AmqpQueue::new(opts, &conn) {
         Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
         Ok(q) => q,
@@ -1772,11 +2105,7 @@ fn mq_create_conn_rsc(
     state.conn = vec![Box::new(conn.clone())];
     resources.conn = vec![Box::new(conn.clone())];
     let opts = QueueOptions::Amqp(
-        AmqpQueueOptions {
-            name: "name".to_string(),
-            is_recv: true,
-            ..Default::default()
-        },
+        AmqpQueueOptions::new("name".to_string()).is_recv(true),
         &conn,
     );
     let mut queue = match Queue::new(opts) {
@@ -1843,6 +2172,8 @@ fn create_msg_rsc(
             use_nack: Arc::new(Mutex::new(false)),
             nack_messages: Arc::new(Mutex::new(vec![])),
             nack_errors: Arc::new(Mutex::new(vec![])),
+            recv_content_types: Arc::new(Mutex::new(vec![])),
+            recv_headers: Arc::new(Mutex::new(vec![])),
         };
         queue.set_msg_handler(Arc::new(handler.clone()));
         ret_handlers.push(handler);
@@ -1861,15 +2192,50 @@ fn create_msg_rsc(
     Ok(ret_handlers)
 }
 
-async fn wait_connected(queue: &dyn GmqQueue, mut retry: usize) -> Result<(), String> {
-    while retry > 0 {
-        time::sleep(Duration::from_millis(10)).await;
-        if queue.status() == Status::Connected {
-            return Ok(());
-        }
-        retry = retry - 1;
+/// Create a connected sender for testing publisher confirms.
+fn create_sender_rsc(state: &mut TestState, opts: AmqpQueueOptions) -> Result<AmqpQueue, String> {
+    let mut conn = match AmqpConnection::new(AmqpConnectionOptions::default()) {
+        Err(e) => return Err(format!("AmqpConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+    let mut queue = match AmqpQueue::new(opts, &conn) {
+        Err(e) => return Err(format!("AmqpQueue::new() error: {}", e)),
+        Ok(q) => q,
+    };
+    state.queues.push(Box::new(queue.clone()));
+
+    if let Err(e) = conn.connect() {
+        return Err(format!("GmqConnection::connect() error: {}", e));
     }
-    Err("not connected".to_string())
+    if let Err(e) = queue.connect() {
+        return Err(format!("GmqQueue::connect() error: {}", e));
+    }
+    state.runtime.block_on(wait_connected(&queue, RETRY_10MS))?;
+    Ok(queue)
+}
+
+async fn wait_connected(queue: &dyn GmqQueue, retry: usize) -> Result<(), String> {
+    let mut status = queue.status_watch();
+    let timeout = Duration::from_millis(10 * retry as u64);
+    match time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await {
+        Ok(Ok(_)) => Ok(()),
+        _ => Err("not connected".to_string()),
+    }
+}
+
+/// To check the error of `send_msg()`.
+fn expect_error(
+    result: Result<(), Box<dyn StdError + Send + Sync>>,
+    expected: Error,
+) -> Result<(), String> {
+    match result {
+        Ok(()) => Err(format!("should be {}", expected)),
+        Err(e) => match e.downcast_ref::<Error>() {
+            Some(e) if e.to_string() == expected.to_string() => Ok(()),
+            _ => Err(format!("should be {}, not {}", expected, e)),
+        },
+    }
 }
 
 fn get_message(messages: &[Vec<u8>], index: usize) -> Result<String, String> {
@@ -1880,4 +2246,85 @@ fn get_message(messages: &[Vec<u8>], index: usize) -> Result<String, String> {
             Ok(msg) => Ok(msg.to_string()),
         },
     }
+}
+
+/// To create a RabbitMQ resource with the management API.
+async fn put_rabbitmq_rsc(kind: &str, name: &str, body: &'static str) -> Result<(), String> {
+    let uri = format!("http://localhost:15672/api/{}/%2f/{}", kind, name);
+    let resp = reqwest::Client::new()
+        .request(Method::PUT, uri)
+        .basic_auth("guest", Some("guest"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("put {} {} error: {}", kind, name, e))?;
+    match resp.status() {
+        StatusCode::CREATED | StatusCode::NO_CONTENT => Ok(()),
+        status => Err(format!("put {} {} with status: {}", kind, name, status)),
+    }
+}
+
+/// To publish a message to the default exchange with the management API.
+async fn publish_rabbitmq_msg(body: &'static str) -> Result<(), String> {
+    let uri = "http://localhost:15672/api/exchanges/%2f/amq.default/publish";
+    let resp = reqwest::Client::new()
+        .request(Method::POST, uri)
+        .basic_auth("guest", Some("guest"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(body)
+        .send()
+        .await
+        .map_err(|e| format!("publish error: {}", e))?;
+    match resp.status() {
+        StatusCode::OK => Ok(()),
+        status => Err(format!("publish with status: {}", status)),
+    }
+}
+
+/// To close all RabbitMQ connections with the management API. The management API may take seconds to
+/// list new connections.
+async fn close_rabbitmq_connections() -> Result<(), String> {
+    let client = reqwest::Client::new();
+    for _ in 0..100 {
+        let conns = client
+            .request(Method::GET, "http://localhost:15672/api/connections")
+            .basic_auth("guest", Some("guest"))
+            .send()
+            .await
+            .map_err(|e| format!("list connections error: {}", e))?
+            .json::<Vec<ConnectionInfo>>()
+            .await
+            .map_err(|e| format!("list connections response error: {}", e))?;
+        if conns.len() == 0 {
+            time::sleep(Duration::from_millis(100)).await;
+            continue;
+        }
+        for conn in conns {
+            let uri = format!(
+                "http://localhost:15672/api/connections/{}",
+                urlencoding::encode(conn.name.as_str())
+            );
+            client
+                .request(Method::DELETE, uri)
+                .basic_auth("guest", Some("guest"))
+                .send()
+                .await
+                .map_err(|e| format!("close connection {} error: {}", conn.name, e))?;
+        }
+        return Ok(());
+    }
+    Err("no connections to close".to_string())
+}
+
+/// To delete a RabbitMQ resource with the management API.
+async fn delete_rabbitmq_rsc(kind: &str, name: &str) -> Result<(), String> {
+    let uri = format!("http://localhost:15672/api/{}/%2f/{}", kind, name);
+    reqwest::Client::new()
+        .request(Method::DELETE, uri)
+        .basic_auth("guest", Some("guest"))
+        .send()
+        .await
+        .map_err(|e| format!("delete {} {} error: {}", kind, name, e))?;
+    Ok(())
 }

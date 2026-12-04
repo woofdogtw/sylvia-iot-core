@@ -43,12 +43,17 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(rabbitmq.ttl.is_none()).to_equal(true)?;
     expect(rabbitmq.length.is_none()).to_equal(true)?;
     expect(rabbitmq.hosts.is_none()).to_equal(true)?;
+    expect(rabbitmq.api_scheme.as_ref().unwrap().as_str())
+        .to_equal(config::DEF_RABBITMQ_API_SCHEME)?;
+    expect(rabbitmq.api_port).to_equal(Some(config::DEF_RABBITMQ_API_PORT))?;
     let emqx = conf.mq.as_ref().unwrap().emqx.as_ref().unwrap();
     expect(emqx.api_key.is_some()).to_equal(true)?;
     expect(emqx.api_key.as_ref().unwrap().as_str()).to_equal(config::DEF_EMQX_API_KEY)?;
     expect(emqx.api_secret.is_some()).to_equal(true)?;
     expect(emqx.api_secret.as_ref().unwrap().as_str()).to_equal(config::DEF_EMQX_API_SECRET)?;
     expect(emqx.hosts.is_none()).to_equal(true)?;
+    expect(emqx.api_scheme.as_ref().unwrap().as_str()).to_equal(config::DEF_EMQX_API_SCHEME)?;
+    expect(emqx.api_port).to_equal(Some(config::DEF_EMQX_API_PORT))?;
     let rumqttd = conf.mq.as_ref().unwrap().rumqttd.as_ref().unwrap();
     expect(rumqttd.mqtt_port).to_equal(Some(config::DEF_RUMQTTD_MQTT_PORT))?;
     expect(rumqttd.mqtts_port).to_equal(Some(config::DEF_RUMQTTD_MQTTS_PORT))?;
@@ -81,12 +86,20 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         "12",
         "--coremgr.mq.rabbitmq.hosts",
         "[{\"name\":\"name11\",\"host\":\"host11\",\"external\":\"external11\",\"active\":true}]",
+        "--coremgr.mq.rabbitmq.apischeme",
+        "https",
+        "--coremgr.mq.rabbitmq.apiport",
+        "15671",
         "--coremgr.mq.emqx.apikey",
         "emqxkey1",
         "--coremgr.mq.emqx.apisecret",
         "emqxsecret1",
         "--coremgr.mq.emqx.hosts",
         "[{\"name\":\"name12\",\"host\":\"host12\",\"external\":\"external12\",\"active\":false}]",
+        "--coremgr.mq.emqx.apischeme",
+        "https",
+        "--coremgr.mq.emqx.apiport",
+        "18084",
         "--coremgr.mq.rumqttd.mqtt-port",
         "111",
         "--coremgr.mq.rumqttd.mqtts-port",
@@ -119,6 +132,8 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(rabbitmq.password.as_ref().unwrap().as_str()).to_equal("rabbitpass1")?;
     expect(rabbitmq.ttl).to_equal(Some(11))?;
     expect(rabbitmq.length).to_equal(Some(12))?;
+    expect(rabbitmq.api_scheme.as_ref().unwrap().as_str()).to_equal("https")?;
+    expect(rabbitmq.api_port).to_equal(Some(15671))?;
     expect(rabbitmq.hosts.is_some()).to_equal(true)?;
     let hosts = rabbitmq.hosts.as_ref().unwrap();
     expect(hosts.len()).to_equal(1)?;
@@ -131,6 +146,8 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(emqx.api_key.as_ref().unwrap().as_str()).to_equal("emqxkey1")?;
     expect(emqx.api_secret.is_some()).to_equal(true)?;
     expect(emqx.api_secret.as_ref().unwrap().as_str()).to_equal("emqxsecret1")?;
+    expect(emqx.api_scheme.as_ref().unwrap().as_str()).to_equal("https")?;
+    expect(emqx.api_port).to_equal(Some(18084))?;
     expect(emqx.hosts.is_some()).to_equal(true)?;
     let hosts = emqx.hosts.as_ref().unwrap();
     expect(hosts.len()).to_equal(1)?;
@@ -199,12 +216,16 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     set_env_var("COREMGR_MQ_RABBITMQ_PASSWORD", "rabbitpass2");
     set_env_var("COREMGR_MQ_RABBITMQ_TTL", "21");
     set_env_var("COREMGR_MQ_RABBITMQ_LENGTH", "22");
+    set_env_var("COREMGR_MQ_RABBITMQ_APISCHEME", "https");
+    set_env_var("COREMGR_MQ_RABBITMQ_APIPORT", "15673");
     set_env_var(
         "COREMGR_MQ_RABBITMQ_HOSTS",
         "[{\"name\":\"name21\",\"host\":\"host21\",\"external\":\"external21\",\"active\":false}]",
     );
     set_env_var("COREMGR_MQ_EMQX_APIKEY", "emqxkey2");
     set_env_var("COREMGR_MQ_EMQX_APISECRET", "emqxsecret2");
+    set_env_var("COREMGR_MQ_EMQX_APISCHEME", "https");
+    set_env_var("COREMGR_MQ_EMQX_APIPORT", "18085");
     set_env_var(
         "COREMGR_MQ_EMQX_HOSTS",
         "[{\"name\":\"name22\",\"host\":\"host22\",\"external\":\"external22\",\"active\":true}]",
@@ -236,6 +257,8 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(rabbitmq.ttl.unwrap()).to_equal(21)?;
     expect(rabbitmq.length.is_some()).to_equal(true)?;
     expect(rabbitmq.length.unwrap()).to_equal(22)?;
+    expect(rabbitmq.api_scheme.as_ref().unwrap().as_str()).to_equal("https")?;
+    expect(rabbitmq.api_port).to_equal(Some(15673))?;
     expect(rabbitmq.hosts.is_some()).to_equal(true)?;
     let hosts = rabbitmq.hosts.as_ref().unwrap();
     expect(hosts.len()).to_equal(1)?;
@@ -248,6 +271,24 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(emqx.api_key.as_ref().unwrap().as_str()).to_equal("emqxkey2")?;
     expect(emqx.api_secret.is_some()).to_equal(true)?;
     expect(emqx.api_secret.as_ref().unwrap().as_str()).to_equal("emqxsecret2")?;
+    expect(emqx.api_scheme.as_ref().unwrap().as_str()).to_equal("https")?;
+    expect(emqx.api_port).to_equal(Some(18085))?;
+    set_env_var("COREMGR_MQ_RABBITMQ_APIPORT", "a");
+    set_env_var("COREMGR_MQ_EMQX_APIPORT", "b");
+    let conf = config::read_args(&args);
+    let mq = conf.mq.as_ref().unwrap();
+    expect(mq.rabbitmq.as_ref().unwrap().api_port).to_equal(Some(config::DEF_RABBITMQ_API_PORT))?;
+    expect(mq.emqx.as_ref().unwrap().api_port).to_equal(Some(config::DEF_EMQX_API_PORT))?;
+    for key in [
+        "COREMGR_MQ_RABBITMQ_APISCHEME",
+        "COREMGR_MQ_RABBITMQ_APIPORT",
+        "COREMGR_MQ_EMQX_APISCHEME",
+        "COREMGR_MQ_EMQX_APIPORT",
+    ] {
+        unsafe {
+            std::env::remove_var(key);
+        }
+    }
     expect(emqx.hosts.is_some()).to_equal(true)?;
     let hosts = emqx.hosts.as_ref().unwrap();
     expect(hosts.len()).to_equal(1)?;
@@ -618,6 +659,8 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
                         active: false,
                     },
                 ]),
+                api_scheme: Some("https".to_string()),
+                api_port: Some(15671),
             }),
             emqx: Some(config::Emqx {
                 api_key: Some("emqxkey2".to_string()),
@@ -636,6 +679,8 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
                         active: true,
                     },
                 ]),
+                api_scheme: Some("ftp".to_string()),
+                api_port: Some(0),
             }),
             rumqttd: Some(config::Rumqttd {
                 mqtt_port: Some(1884),
@@ -672,6 +717,8 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
     expect(rabbitmq.ttl.unwrap()).to_equal(100)?;
     expect(rabbitmq.length.is_some()).to_equal(true)?;
     expect(rabbitmq.length.unwrap()).to_equal(1000)?;
+    expect(rabbitmq.api_scheme.as_ref().unwrap().as_str()).to_equal("https")?;
+    expect(rabbitmq.api_port).to_equal(Some(15671))?;
     expect(rabbitmq.hosts.is_some()).to_equal(true)?;
     let hosts = rabbitmq.hosts.as_ref().unwrap();
     expect(hosts.len()).to_equal(2)?;
@@ -688,6 +735,8 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
     expect(emqx.api_key.as_ref().unwrap().as_str()).to_equal("emqxkey2")?;
     expect(emqx.api_secret.is_some()).to_equal(true)?;
     expect(emqx.api_secret.as_ref().unwrap().as_str()).to_equal("emqxsecret2")?;
+    expect(emqx.api_scheme.as_ref().unwrap().as_str()).to_equal(config::DEF_EMQX_API_SCHEME)?;
+    expect(emqx.api_port).to_equal(Some(config::DEF_EMQX_API_PORT))?;
     expect(emqx.hosts.is_some()).to_equal(true)?;
     let hosts = emqx.hosts.as_ref().unwrap();
     expect(hosts.len()).to_equal(2)?;

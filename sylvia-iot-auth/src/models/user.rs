@@ -3,7 +3,7 @@
 use std::{collections::HashMap, error::Error as StdError};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 /// The item content.
@@ -11,11 +11,11 @@ use serde_json::{Map, Value};
 pub struct User {
     pub user_id: String,
     pub account: String,
-    pub created_at: DateTime<Utc>,
-    pub modified_at: DateTime<Utc>,
-    pub verified_at: Option<DateTime<Utc>>,
-    pub expired_at: Option<DateTime<Utc>>,
-    pub disabled_at: Option<DateTime<Utc>>,
+    pub created_at: Timestamp,
+    pub modified_at: Timestamp,
+    pub verified_at: Option<Timestamp>,
+    pub expired_at: Option<Timestamp>,
+    pub disabled_at: Option<Timestamp>,
     pub roles: HashMap<String, bool>,
     pub password: String,
     pub salt: String,
@@ -83,15 +83,26 @@ pub struct ListQueryCond<'a> {
 /// The update fields by using [`Some`]s.
 #[derive(Default)]
 pub struct Updates<'a> {
-    pub modified_at: Option<DateTime<Utc>>,
-    pub verified_at: Option<DateTime<Utc>>,
-    pub expired_at: Option<Option<DateTime<Utc>>>,
-    pub disabled_at: Option<Option<DateTime<Utc>>>,
+    pub modified_at: Option<Timestamp>,
+    pub verified_at: Option<Timestamp>,
+    pub expired_at: Option<Option<Timestamp>>,
+    pub disabled_at: Option<Option<Timestamp>>,
     pub roles: Option<&'a HashMap<String, bool>>,
     pub password: Option<String>,
     pub salt: Option<String>,
     pub name: Option<&'a str>,
     pub info: Option<&'a Map<String, Value>>,
+}
+
+impl User {
+    /// Returns whether the user can log in and use tokens: verified, not expired and not disabled.
+    pub fn is_active(&self) -> bool {
+        self.disabled_at.is_none()
+            && self.verified_at.is_some()
+            && !self
+                .expired_at
+                .is_some_and(|expired_at| Timestamp::now() >= expired_at)
+    }
 }
 
 /// Model operations.

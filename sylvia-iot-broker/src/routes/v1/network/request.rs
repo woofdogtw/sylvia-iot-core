@@ -18,6 +18,7 @@ pub struct PostNetworkData {
     pub unit_id: Option<String>,
     #[serde(rename = "hostUri")]
     pub host_uri: String,
+    pub format: Option<String>,
     pub name: Option<String>,
     pub info: Option<Map<String, Value>>,
 }
@@ -49,6 +50,7 @@ pub struct PatchNetworkBody {
 pub struct PatchNetworkData {
     #[serde(rename = "hostUri")]
     pub host_uri: Option<String>,
+    pub format: Option<String>,
     pub name: Option<String>,
     pub info: Option<Map<String, Value>>,
 }

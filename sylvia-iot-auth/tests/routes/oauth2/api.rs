@@ -1,17 +1,23 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, net::SocketAddr, time::Duration};
 
 use axum::{
     Router,
+    body::{Body, Bytes},
+    extract::{ConnectInfo, Request},
     http::{HeaderValue, Method, StatusCode, header},
     response::IntoResponse,
     routing,
 };
 use axum_test::TestServer;
-use chrono::{TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use tokio::runtime::Runtime;
+use tower::ServiceExt;
 
 use sylvia_iot_auth::{
+    libs::config::{
+        Config, Db as DbConfig, Login, MongoDb as MongoDbConfig, Sqlite as SqliteConfig,
+    },
     models::{
         access_token::AccessToken,
         login_session::LoginSession,
@@ -23,7 +29,7 @@ use sylvia_iot_auth::{
         oauth2::middleware::{AuthService, RoleScopeType},
     },
 };
-use sylvia_iot_corelib::strings;
+use sylvia_iot_corelib::{constants::DbEngine, strings};
 
 use super::{
     super::{libs::create_user, read_location},
@@ -40,6 +46,7 @@ const INVALID_SCOPE: &'static str = "invalid_scope";
 const UNSUPPORTED_GRANT_TYPE: &'static str = "unsupported_grant_type";
 const UNSUPPORTED_RESPONSE_TYPE: &'static str = "unsupported_response_type";
 const ALLOW_VALUE: &'static str = "yes";
+const TOO_MANY_ATTEMPTS: &'static str = "Too many attempts";
 
 pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
@@ -61,6 +68,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -76,6 +85,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -91,6 +102,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "id".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -106,6 +119,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -121,6 +136,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: Some("scope3".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -136,6 +153,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: Some("\\".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(
         runtime,
@@ -145,12 +164,38 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         INVALID_SCOPE,
     )?;
 
+    // PKCE with the S256 method is required.
+    for (challenge, method) in [
+        (None, Some("S256")),
+        (Some(crate::TEST_CODE_CHALLENGE), None),
+        (Some(crate::TEST_CODE_CHALLENGE), Some("plain")),
+    ] {
+        let params = request::GetAuthRequest {
+            response_type: "code".to_string(),
+            redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+            client_id: "public".to_string(),
+            scope: None,
+            state: None,
+            code_challenge: challenge.map(|v| v.to_string()),
+            code_challenge_method: method.map(|v| v.to_string()),
+        };
+        test_get_auth(
+            runtime,
+            routes_state,
+            Some(&params),
+            StatusCode::FOUND,
+            INVALID_REQUEST,
+        )?;
+    }
+
     let params = request::GetAuthRequest {
         response_type: "code".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(runtime, routes_state, Some(&params), StatusCode::FOUND, "")?;
 
@@ -160,6 +205,8 @@ pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: Some("scope1".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_auth(runtime, routes_state, Some(&params), StatusCode::FOUND, "")
 }
@@ -203,6 +250,8 @@ pub fn get_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_login(
         runtime,
@@ -219,6 +268,8 @@ pub fn get_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_login(
         runtime,
@@ -235,6 +286,8 @@ pub fn get_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_login(
         runtime,
@@ -251,6 +304,8 @@ pub fn get_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: Some("scope1".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_login(
         runtime,
@@ -266,8 +321,10 @@ pub fn get_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let app = Router::new().merge(routes::new_service(routes_state));
     let server = TestServer::new(app);
     let raw_state = format!(
-        "response_type=code&client_id=public&{}&state=\"><script>alert(1)</script>&allow=yes",
-        serde_urlencoded::to_string([("redirect_uri", crate::TEST_REDIRECT_URI)]).unwrap()
+        "response_type=code&client_id=public&{}&code_challenge={}&code_challenge_method=S256\
+         &state=\"><script>alert(1)</script>&allow=yes",
+        serde_urlencoded::to_string([("redirect_uri", crate::TEST_REDIRECT_URI)]).unwrap(),
+        crate::TEST_CODE_CHALLENGE
     );
     let req = server
         .get("/auth/oauth2/login")
@@ -321,6 +378,8 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_login(
         runtime,
@@ -338,6 +397,8 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_login(
         runtime,
@@ -355,6 +416,8 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_login(
         runtime,
@@ -381,6 +444,8 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_login(
         runtime,
@@ -398,6 +463,8 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "private".to_string(),
         scope: Some("scope1".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_login(
         runtime,
@@ -413,8 +480,10 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let app = Router::new().merge(routes::new_service(routes_state));
     let server = TestServer::new(app);
     let raw_state = format!(
-        "response_type=code&client_id=public&{}&allow=yes",
-        serde_urlencoded::to_string([("redirect_uri", crate::TEST_REDIRECT_URI)]).unwrap()
+        "response_type=code&client_id=public&{}&code_challenge={}&code_challenge_method=S256\
+         &allow=yes",
+        serde_urlencoded::to_string([("redirect_uri", crate::TEST_REDIRECT_URI)]).unwrap(),
+        crate::TEST_CODE_CHALLENGE
     );
     let req = server
         .post("/auth/oauth2/login")
@@ -427,6 +496,7 @@ pub fn post_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(resp.status_code()).to_equal(StatusCode::FOUND)?;
     let location = read_location(&resp)?;
     expect(location.as_str().contains("allow=")).to_equal(false)?;
+    expect(location.as_str().contains(crate::TEST_CODE_CHALLENGE)).to_equal(true)?;
     expect(location.as_str().contains("session_id=")).to_equal(true)
 }
 
@@ -442,6 +512,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -464,6 +536,25 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         INVALID_REQUEST,
     )?;
 
+    // PKCE is required.
+    let params = request::GetAuthorizeRequest {
+        response_type: "code".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        client_id: "public".to_string(),
+        scope: None,
+        state: None,
+        session_id: session_id.clone(),
+        code_challenge: None,
+        code_challenge_method: None,
+    };
+    test_get_authorize(
+        runtime,
+        routes_state,
+        Some(&params),
+        StatusCode::FOUND,
+        INVALID_REQUEST,
+    )?;
+
     let params = request::GetAuthorizeRequest {
         response_type: "type".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
@@ -471,6 +562,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(
         runtime,
@@ -487,6 +580,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(
         runtime,
@@ -503,6 +598,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(
         runtime,
@@ -519,6 +616,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(
         runtime,
@@ -535,6 +634,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: Some("scope3".to_string()),
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(
         runtime,
@@ -551,6 +652,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(runtime, routes_state, Some(&params), StatusCode::OK, "")?;
 
@@ -561,6 +664,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: Some("scope1".to_string()),
         state: Some("public-state".to_string()),
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(runtime, routes_state, Some(&params), StatusCode::OK, "")?;
 
@@ -571,6 +676,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: Some("scope1".to_string()),
         state: None,
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_get_authorize(runtime, routes_state, Some(&params), StatusCode::OK, "")?;
 
@@ -582,6 +689,8 @@ pub fn get_authorize(context: &mut SpecContext<TestState>) -> Result<(), String>
         scope: None,
         state: Some("\"><script>alert(1)</script>".to_string()),
         session_id: session_id.clone(),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let app = Router::new().merge(routes::new_service(routes_state));
     let server = TestServer::new(app);
@@ -608,6 +717,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -638,6 +749,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -655,6 +768,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -672,6 +787,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -689,6 +806,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(runtime, routes_state, Some(&params), StatusCode::OK, "")?;
 
@@ -698,6 +817,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -720,6 +841,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -737,6 +860,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -754,6 +879,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(runtime, routes_state, Some(&params), StatusCode::OK, "")?;
 
@@ -763,6 +890,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -785,6 +914,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: Some("no".to_string()),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -802,6 +933,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: Some("no".to_string()),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -819,6 +952,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: Some("public-state".to_string()),
         session_id: session_id.clone(),
         allow: Some(ALLOW_VALUE.to_string()),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     // The session is removed after denying.
     test_post_authorize(
@@ -835,6 +970,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -858,6 +995,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         state: None,
         session_id: session_id.clone(),
         allow: Some(ALLOW_VALUE.to_string()),
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     test_post_authorize(
         runtime,
@@ -874,6 +1013,8 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
         client_id: "private".to_string(),
         scope: Some("scope1".to_string()),
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     let session_id = match test_post_login(
         runtime,
@@ -903,7 +1044,7 @@ pub fn post_authorize(context: &mut SpecContext<TestState>) -> Result<(), String
     // Expired sessions cannot be used.
     let session = LoginSession {
         session_id: "session_id_expired".to_string(),
-        expires_at: Utc::now() - TimeDelta::try_minutes(1).unwrap(),
+        expires_at: Timestamp::now() - SignedDuration::from_mins(1),
         user_id: "user".to_string(),
         client_id: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
@@ -936,7 +1077,7 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = routes_state.model.clone();
 
     // A user with the legacy password hash (10000 rounds) of `legacy`.
-    let mut user = create_user("legacy", Utc::now(), HashMap::new());
+    let mut user = create_user("legacy", Timestamp::now(), HashMap::new());
     user.password = "83aa57aeac5fbf0d4e25fb944629c7bb915bd874c112e95bd3abe7b2075086d0".to_string();
     if let Err(e) = runtime.block_on(async { model.user().add(&user).await }) {
         return Err(format!("add user error: {}", e));
@@ -949,6 +1090,8 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
         client_id: "public".to_string(),
         scope: None,
         state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
     };
     // The first login upgrades the hash with a new salt, and the second login keeps them.
     let mut upgraded: Option<(String, String)> = None;
@@ -988,12 +1131,46 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
     }
 
+    // Disabled or expired users cannot log in with the correct password.
+    let dataset = [
+        UserUpdates {
+            disabled_at: Some(Some(Timestamp::now())),
+            ..Default::default()
+        },
+        UserUpdates {
+            disabled_at: Some(None),
+            expired_at: Some(Some(Timestamp::now())),
+            ..Default::default()
+        },
+    ];
+    for updates in dataset.iter() {
+        if let Err(e) = runtime.block_on(async { model.user().update("legacy", updates).await }) {
+            return Err(format!("update user error: {}", e));
+        }
+        test_post_login(
+            runtime,
+            routes_state,
+            Some(&params),
+            None,
+            ("legacy", "legacy"),
+            StatusCode::BAD_REQUEST,
+            INVALID_AUTH,
+        )?;
+    }
+    let updates = UserUpdates {
+        expired_at: Some(None),
+        ..Default::default()
+    };
+    if let Err(e) = runtime.block_on(async { model.user().update("legacy", &updates).await }) {
+        return Err(format!("update user error: {}", e));
+    }
+
     // Tokens of disabled or expired users are invalid.
-    let now = Utc::now();
+    let now = Timestamp::now();
     let access = AccessToken {
         access_token: "access_token_status".to_string(),
         refresh_token: Some("refresh_token_status".to_string()),
-        expires_at: now + TimeDelta::try_hours(1).unwrap(),
+        expires_at: now + SignedDuration::from_hours(1),
         scope: None,
         client_id: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
@@ -1001,7 +1178,7 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
     };
     let refresh = RefreshToken {
         refresh_token: "refresh_token_status".to_string(),
-        expires_at: now + TimeDelta::try_hours(1).unwrap(),
+        expires_at: now + SignedDuration::from_hours(1),
         scope: None,
         client_id: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
@@ -1038,7 +1215,7 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
         },
         UserUpdates {
             disabled_at: Some(None),
-            expired_at: Some(Some(now - TimeDelta::try_minutes(1).unwrap())),
+            expired_at: Some(Some(now - SignedDuration::from_mins(1))),
             ..Default::default()
         },
     ];
@@ -1074,6 +1251,328 @@ pub fn user_status(context: &mut SpecContext<TestState>) -> Result<(), String> {
         StatusCode::OK,
         "",
     )?;
+
+    // Unverified users cannot log in, use tokens or refresh tokens.
+    let mut user = create_user("unverified", now, HashMap::new());
+    user.verified_at = None;
+    let access = AccessToken {
+        access_token: "access_token_unverified".to_string(),
+        refresh_token: Some("refresh_token_unverified".to_string()),
+        user_id: "unverified".to_string(),
+        ..access
+    };
+    let refresh = RefreshToken {
+        refresh_token: "refresh_token_unverified".to_string(),
+        user_id: "unverified".to_string(),
+        ..refresh
+    };
+    if let Err(e) = runtime.block_on(async {
+        model.user().add(&user).await?;
+        model.access_token().add(&access).await?;
+        model.refresh_token().add(&refresh).await
+    }) {
+        return Err(format!("add unverified user error: {}", e));
+    }
+    test_post_login(
+        runtime,
+        routes_state,
+        Some(&params),
+        None,
+        ("unverified", "unverified"),
+        StatusCode::BAD_REQUEST,
+        INVALID_AUTH,
+    )?;
+    let req = server.get("/auth/api/v1/auth/tokeninfo").add_header(
+        header::AUTHORIZATION,
+        HeaderValue::from_str("Bearer access_token_unverified").unwrap(),
+    );
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::UNAUTHORIZED)?;
+    let mut refresh_params = request::PostRefreshRequest {
+        grant_type: "refresh_token".to_string(),
+        refresh_token: "refresh_token_unverified".to_string(),
+        scope: None,
+        client_id: None,
+    };
+    test_post_refresh(
+        runtime,
+        routes_state,
+        Some(&mut refresh_params),
+        None,
+        StatusCode::BAD_REQUEST,
+        INVALID_GRANT,
+    )?;
+    Ok(())
+}
+
+pub fn post_login_limit(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+    let model = routes_state.model.clone();
+
+    let user = create_user("limit", Timestamp::now(), HashMap::new());
+    if let Err(e) = runtime.block_on(async { model.user().add(&user).await }) {
+        return Err(format!("add user error: {}", e));
+    }
+    let params = request::GetAuthRequest {
+        response_type: "code".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        client_id: "public".to_string(),
+        scope: None,
+        state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
+    };
+    let login = |auth: (&str, &str), status: StatusCode, error: &str| {
+        test_post_login(
+            runtime,
+            routes_state,
+            Some(&params),
+            None,
+            auth,
+            status,
+            error,
+        )
+    };
+
+    // Failures less than the threshold do not lock the account, and a success clears failures.
+    for _ in 0..4 {
+        login(("limit", "wrong"), StatusCode::BAD_REQUEST, INVALID_AUTH)?;
+    }
+    login(("limit", "limit"), StatusCode::FOUND, "")?;
+    // Five consecutive failures lock the account (case insensitive) even with the correct password.
+    for _ in 0..5 {
+        login(("LIMIT", "wrong"), StatusCode::BAD_REQUEST, INVALID_AUTH)?;
+    }
+    login(
+        ("limit", "limit"),
+        StatusCode::TOO_MANY_REQUESTS,
+        TOO_MANY_ATTEMPTS,
+    )?;
+    // Nonexistent accounts get the same response.
+    for _ in 0..5 {
+        login(("nobody", "wrong"), StatusCode::BAD_REQUEST, INVALID_AUTH)?;
+    }
+    login(
+        ("nobody", "wrong"),
+        StatusCode::TOO_MANY_REQUESTS,
+        TOO_MANY_ATTEMPTS,
+    )?;
+
+    // One IP address can try 20 times per minute. Attempts of locked accounts are counted without
+    // verifying passwords. `X-Forwarded-For` of untrusted peers is ignored.
+    let login_from = |auth: (&str, &str), peer: &str, forwarded_for: Option<&str>| {
+        test_post_login_from(runtime, routes_state, &params, auth, peer, forwarded_for)
+    };
+    for _ in 0..20 {
+        let status = login_from(("nobody", "wrong"), "192.0.2.1:1234", Some("192.0.2.2"))?;
+        expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    }
+    let status = login_from(("other", "wrong"), "192.0.2.1:1235", Some("192.0.2.3"))?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    let status = login_from(("other", "wrong"), "192.0.2.2:1234", None)?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    // IPv4-mapped IPv6 addresses are the same as IPv4 addresses.
+    let status = login_from(("other", "wrong"), "[::ffff:192.0.2.1]:1234", None)?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+
+    // `X-Forwarded-For` of trusted proxies is used. Trusted addresses in the list are skipped.
+    let login = Login {
+        trusted_proxies: Some(vec![
+            "10.0.0.0/8".to_string(),
+            "2001:db8::/32".to_string(),
+            "198.51.100.1".to_string(),
+        ]),
+        ..Default::default()
+    };
+    let trusted = new_routes_state(runtime, state, login)?;
+    let login_from = |auth: (&str, &str), peer: &str, forwarded_for: Option<&str>| {
+        test_post_login_from(runtime, &trusted, &params, auth, peer, forwarded_for)
+    };
+    for _ in 0..5 {
+        let status = login_from(("nobody", "wrong"), "10.0.0.1:1234", None)?;
+        expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    }
+    for _ in 0..19 {
+        let forwarded_for = Some("203.0.113.1, 10.1.1.1, 198.51.100.1");
+        let status = login_from(("nobody", "wrong"), "[2001:db8::1]:1234", forwarded_for)?;
+        expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    }
+    let status = login_from(
+        ("other", "wrong"),
+        "10.2.2.2:1234",
+        Some("203.0.113.1, 10.1.1.1"),
+    )?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    let status = login_from(("other", "wrong"), "10.2.2.2:1234", Some("203.0.113.1"))?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    // Invalid `X-Forwarded-For` values stop at the last valid address.
+    let status = login_from(("other", "wrong"), "10.2.2.2:1234", Some("bad, 10.3.3.3"))?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    // Untrusted peers.
+    let status = login_from(("other", "wrong"), "203.0.113.2:1234", Some("203.0.113.1"))?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+
+    // Invalid trusted proxies.
+    for proxy in ["bad", "10.0.0.0/33", "2001:db8::/129", "10.0.0.0/x"] {
+        let login = Login {
+            trusted_proxies: Some(vec![proxy.to_string()]),
+            ..Default::default()
+        };
+        if new_routes_state(runtime, state, login).is_ok() {
+            return Err(format!("trusted proxy {} should be invalid", proxy));
+        }
+    }
+
+    // Configured limits.
+    let login = Login {
+        account_max_failures: Some(2),
+        ip_max_attempts: Some(3),
+        ..Default::default()
+    };
+    let custom = new_routes_state(runtime, state, login)?;
+    let login = |auth: (&str, &str), status: StatusCode, error: &str| {
+        test_post_login(runtime, &custom, Some(&params), None, auth, status, error)
+    };
+    for _ in 0..2 {
+        login(("custom", "wrong"), StatusCode::BAD_REQUEST, INVALID_AUTH)?;
+    }
+    login(
+        ("custom", "wrong"),
+        StatusCode::TOO_MANY_REQUESTS,
+        TOO_MANY_ATTEMPTS,
+    )?;
+    let login_from = |auth: (&str, &str), peer: &str| {
+        test_post_login_from(runtime, &custom, &params, auth, peer, None)
+    };
+    for _ in 0..3 {
+        let status = login_from(("custom", "wrong"), "192.0.2.1:1234")?;
+        expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    }
+    let status = login_from(("other", "wrong"), "192.0.2.1:1234")?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+
+    // 0 disables the account limit.
+    let login = Login {
+        account_max_failures: Some(0),
+        ..Default::default()
+    };
+    let no_account = new_routes_state(runtime, state, login)?;
+    for _ in 0..6 {
+        let auth = ("custom", "wrong");
+        let status = StatusCode::BAD_REQUEST;
+        test_post_login(
+            runtime,
+            &no_account,
+            Some(&params),
+            None,
+            auth,
+            status,
+            INVALID_AUTH,
+        )?;
+    }
+
+    // 0 disables the IP limit. Attempts of locked accounts do not verify passwords.
+    let login = Login {
+        account_max_failures: Some(1),
+        ip_max_attempts: Some(0),
+        ..Default::default()
+    };
+    let no_ip = new_routes_state(runtime, state, login)?;
+    let login_from = |auth: (&str, &str), peer: &str| {
+        test_post_login_from(runtime, &no_ip, &params, auth, peer, None)
+    };
+    let status = login_from(("custom", "wrong"), "192.0.2.1:1234")?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    for _ in 0..25 {
+        let status = login_from(("custom", "wrong"), "192.0.2.1:1234")?;
+        expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    }
+    let status = login_from(("other", "wrong"), "192.0.2.1:1234")?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)
+}
+
+pub fn unverified_cleanup(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+    let model = routes_state.model.clone();
+
+    // Only unverified users expired longer than the retention (30 days by default) are deleted.
+    let now = Timestamp::now();
+    let old = now - SignedDuration::from_hours(31 * 24);
+    let dataset = [
+        ("cleanup-old", None, Some(old), false),
+        (
+            "cleanup-recent",
+            None,
+            Some(now - SignedDuration::from_hours(24)),
+            true,
+        ),
+        ("cleanup-verified", Some(now), Some(old), true),
+    ];
+    for (user_id, verified_at, expired_at, _) in dataset.iter() {
+        let mut user = create_user(user_id, now, HashMap::new());
+        user.verified_at = *verified_at;
+        user.expired_at = *expired_at;
+        if let Err(e) = runtime.block_on(async { model.user().add(&user).await }) {
+            return Err(format!("add user error: {}", e));
+        }
+    }
+    let access = AccessToken {
+        access_token: "access_token_cleanup".to_string(),
+        refresh_token: None,
+        expires_at: now + SignedDuration::from_hours(1),
+        scope: None,
+        client_id: "public".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        user_id: "cleanup-old".to_string(),
+    };
+    if let Err(e) = runtime.block_on(async { model.access_token().add(&access).await }) {
+        return Err(format!("add token error: {}", e));
+    }
+
+    // A new state starts the cleanup immediately.
+    let _new_state = new_routes_state(runtime, state, Login::default())?;
+    let mut deleted = false;
+    for _ in 0..50 {
+        let cond = UserQueryCond {
+            user_id: Some("cleanup-old"),
+            account: None,
+        };
+        match runtime.block_on(async { model.user().get(&cond).await }) {
+            Err(e) => return Err(format!("get user error: {}", e)),
+            Ok(None) => {
+                deleted = true;
+                break;
+            }
+            Ok(Some(_)) => {
+                runtime.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await })
+            }
+        }
+    }
+    expect(deleted).to_equal(true)?;
+    match runtime.block_on(async { model.access_token().get("access_token_cleanup").await }) {
+        Err(e) => return Err(format!("get token error: {}", e)),
+        Ok(token) => expect(token.is_none()).to_equal(true)?,
+    }
+    for (user_id, _, _, exist) in dataset.iter() {
+        let cond = UserQueryCond {
+            user_id: Some(user_id),
+            account: None,
+        };
+        match runtime.block_on(async { model.user().get(&cond).await }) {
+            Err(e) => return Err(format!("get user error: {}", e)),
+            Ok(user) => {
+                if user.is_some() != *exist {
+                    return Err(format!("user {} exist: {}", user_id, user.is_some()));
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -1097,6 +1596,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1112,6 +1612,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "code".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1127,6 +1628,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: "uri".to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1142,6 +1644,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1157,6 +1660,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("id".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1172,6 +1676,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("private".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1187,6 +1692,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1197,11 +1703,48 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         "",
     )?;
 
+    // The code verifier is required and must match the code challenge.
+    let wrong_verifier = format!("{}x", &crate::TEST_CODE_VERIFIER[1..]);
+    for verifier in [None, Some(wrong_verifier.as_str())] {
+        let mut params = request::PostTokenRequest {
+            grant_type: "authorization_code".to_string(),
+            code: "public".to_string(),
+            redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+            client_id: Some("public".to_string()),
+            code_verifier: verifier.map(|v| v.to_string()),
+        };
+        test_post_token(
+            runtime,
+            routes_state,
+            Some(&mut params),
+            None,
+            StatusCode::BAD_REQUEST,
+            INVALID_REQUEST,
+        )?;
+    }
+    // Confidential clients also need PKCE.
+    let mut params = request::PostTokenRequest {
+        grant_type: "authorization_code".to_string(),
+        code: "private".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        client_id: None,
+        code_verifier: None,
+    };
+    test_post_token(
+        runtime,
+        routes_state,
+        Some(&mut params),
+        Some("Basic cHJpdmF0ZTpwcml2YXRl"),
+        StatusCode::BAD_REQUEST,
+        INVALID_REQUEST,
+    )?;
+
     let mut params = request::PostTokenRequest {
         grant_type: "type".to_string(),
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1217,6 +1760,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "code".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1232,6 +1776,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: "uri".to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1247,6 +1792,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1262,6 +1808,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("id".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1277,6 +1824,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1292,6 +1840,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("private".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1307,6 +1856,7 @@ pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
         code: "private".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: None,
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     test_post_token(
         runtime,
@@ -1686,6 +2236,7 @@ pub fn middleware_api_scope(context: &mut SpecContext<TestState>) -> Result<(), 
         code: "public".to_string(),
         redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
         client_id: Some("public".to_string()),
+        code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
     };
     let public_token = test_post_token(
         runtime,
@@ -1992,7 +2543,47 @@ fn test_post_login(
             }
             return Ok(None);
         }
+        StatusCode::TOO_MANY_REQUESTS => {
+            if !resp.text().contains(expect_error) {
+                return Err(format!("unexpected 429 page: {}", resp.text()));
+            }
+            return Ok(None);
+        }
         _ => return Err(format!("unexpect status code: {}", status)),
+    }
+}
+
+/// To post login with the peer address and `X-Forwarded-For`, and returns the status code.
+fn test_post_login_from(
+    runtime: &Runtime,
+    state: &routes::State,
+    params: &request::GetAuthRequest,
+    auth: (&str, &str),
+    peer: &str,
+    forwarded_for: Option<&str>,
+) -> Result<StatusCode, String> {
+    let app = Router::new().merge(routes::new_service(&state));
+    let body = serde_urlencoded::to_string(&request::PostLoginRequest {
+        account: auth.0.to_string(),
+        password: auth.1.to_string(),
+        state: serde_urlencoded::to_string(params).unwrap(),
+    })
+    .unwrap();
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri("/auth/oauth2/login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+    if let Some(value) = forwarded_for {
+        builder = builder.header("x-forwarded-for", value);
+    }
+    let req = match builder.body(Body::from(body)) {
+        Err(e) => return Err(format!("build request error: {}", e)),
+        Ok(req) => req,
+    };
+    match runtime.block_on(async { app.oneshot(req).await }) {
+        Err(e) => Err(format!("post login error: {}", e)),
+        Ok(resp) => Ok(resp.status()),
     }
 }
 
@@ -2136,6 +2727,8 @@ fn test_post_token(
                     client_id: "public".to_string(),
                     scope: None,
                     state: None,
+                    code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+                    code_challenge_method: Some("S256".to_string()),
                 };
                 if params.code.as_str() == "private" {
                     auth_params.client_id = "private".to_string();
@@ -2162,6 +2755,8 @@ fn test_post_token(
                     state: None,
                     session_id: session_id.to_string(),
                     allow: Some(ALLOW_VALUE.to_string()),
+                    code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+                    code_challenge_method: Some("S256".to_string()),
                 };
                 if params.code.as_str() == "private" {
                     body.client_id = "private".to_string();
@@ -2230,7 +2825,7 @@ fn test_post_token_client(
     auth_header: Option<&str>,
     expect_status: StatusCode,
     expect_error: &str,
-) -> Result<Option<response::AccessToken>, String> {
+) -> Result<Option<response::ClientAccessToken>, String> {
     let app = Router::new().merge(routes::new_service(&state));
     let server = TestServer::new(app);
 
@@ -2261,11 +2856,12 @@ fn test_post_token_client(
     }
     match status {
         StatusCode::OK => {
-            let body: response::AccessToken = resp.json();
+            let body: response::ClientAccessToken = resp.json();
             if body.access_token.len() == 0 {
                 return Err("access token empty".to_string());
-            } else if body.refresh_token.len() == 0 {
-                return Err("refresh token empty".to_string());
+            } else if body.refresh_token.is_some() {
+                // RFC 6749 section 4.4.3.
+                return Err("should not have refresh token".to_string());
             } else if body.token_type.to_lowercase().as_str() != "bearer" {
                 return Err(format!("wrong token type: {}", body.token_type.as_str()));
             } else if body.expires_in == 0 {
@@ -2313,6 +2909,7 @@ fn test_post_refresh(
                     code: params.refresh_token.clone(),
                     redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
                     client_id: None,
+                    code_verifier: Some(crate::TEST_CODE_VERIFIER.to_string()),
                 };
                 if params.refresh_token.as_str() == "public" {
                     body.code = "public".to_string();
@@ -2387,6 +2984,239 @@ fn test_post_refresh(
     }
 }
 
+/// To create another route state with the same database and the specified login configuration.
+fn new_routes_state(
+    runtime: &Runtime,
+    state: &TestState,
+    login: Login,
+) -> Result<routes::State, String> {
+    let mut sqlite_path = std::env::temp_dir();
+    sqlite_path.push(crate::TEST_SQLITE_PATH);
+    let conf = Config {
+        db: Some(DbConfig {
+            engine: Some(match state.mongodb.is_some() {
+                false => DbEngine::SQLITE.to_string(),
+                true => DbEngine::MONGODB.to_string(),
+            }),
+            mongodb: Some(MongoDbConfig {
+                url: Some(crate::TEST_MONGODB_URL.to_string()),
+                database: Some(crate::TEST_MONGODB_DB.to_string()),
+                pool_size: None,
+            }),
+            sqlite: Some(SqliteConfig {
+                path: Some(sqlite_path.to_str().unwrap().to_string()),
+            }),
+        }),
+        login: Some(login),
+        ..Default::default()
+    };
+    match runtime.block_on(async { routes::new_state("/auth", &conf).await }) {
+        Err(e) => Err(format!("create route state error: {}", e)),
+        Ok(state) => Ok(state),
+    }
+}
+
 async fn dummy_handler() -> impl IntoResponse {
     StatusCode::NO_CONTENT
+}
+
+/// Test `POST /oauth2/token` with invalid Basic Authorization headers.
+pub fn post_token_basic_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+
+    let app = Router::new().merge(routes::new_service(&routes_state));
+    let server = TestServer::new(app);
+    let params = request::PostTokenClientRequest {
+        grant_type: "client_credentials".to_string(),
+        scope: None,
+    };
+    let basic = HeaderValue::from_static("Basic cHJpdmF0ZTpwcml2YXRl");
+    let dataset: Vec<(Vec<HeaderValue>, StatusCode)> = vec![
+        // Not visible ASCII characters.
+        (
+            vec![HeaderValue::from_bytes(b"Basic \xff").unwrap()],
+            StatusCode::BAD_REQUEST,
+        ),
+        // Multiple headers.
+        (vec![basic.clone(), basic.clone()], StatusCode::BAD_REQUEST),
+        (
+            vec![HeaderValue::from_static("Bearer token")],
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            vec![HeaderValue::from_static("Basic")],
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            vec![HeaderValue::from_static("Basic !!!!")],
+            StatusCode::BAD_REQUEST,
+        ),
+        // `test` without the password.
+        (
+            vec![HeaderValue::from_static("Basic dGVzdA==")],
+            StatusCode::BAD_REQUEST,
+        ),
+        // The user is not UTF-8 (`\xff:a`).
+        (
+            vec![HeaderValue::from_static("Basic /zph")],
+            StatusCode::BAD_REQUEST,
+        ),
+        // `test:` without padding is decoded, but the client is invalid.
+        (
+            vec![HeaderValue::from_static("Basic dGVzdDo")],
+            StatusCode::UNAUTHORIZED,
+        ),
+        // `nonexist:pass` with a nonexistent client.
+        (
+            vec![HeaderValue::from_static("Basic bm9uZXhpc3Q6cGFzcw==")],
+            StatusCode::UNAUTHORIZED,
+        ),
+        // `bad-scope:bad-scope` with an invalid scope of the client.
+        (
+            vec![HeaderValue::from_static(
+                "Basic YmFkLXNjb3BlOmJhZC1zY29wZQ==",
+            )],
+            StatusCode::UNAUTHORIZED,
+        ),
+        // `a\0:b` with a NUL character in the user.
+        (
+            vec![HeaderValue::from_static("Basic YQA6Yg==")],
+            StatusCode::BAD_REQUEST,
+        ),
+    ];
+    // The built-in redirect path.
+    let resp = runtime.block_on(async { server.get("/auth/oauth2/redirect").await });
+    expect(resp.status_code()).to_equal(StatusCode::OK)?;
+
+    for (headers, expect_status) in dataset {
+        let mut req = server.post("/auth/oauth2/token");
+        for header in headers.iter() {
+            req = req.add_header(header::AUTHORIZATION, header.clone());
+        }
+        let resp = runtime.block_on(async { req.form(&params).await });
+        if resp.status_code() != expect_status {
+            return Err(format!(
+                "header {:?} response {} not {}",
+                headers,
+                resp.status_code(),
+                expect_status
+            ));
+        }
+    }
+
+    // NUL characters in the query or the form body.
+    let uris = [
+        "/auth/oauth2/auth?state=a%00b",
+        "/auth/oauth2/login?state=a%00b",
+        "/auth/oauth2/authorize?state=a%00b",
+    ];
+    for uri in uris {
+        let resp = runtime.block_on(async { server.get(uri).await });
+        if resp.status_code() != StatusCode::BAD_REQUEST {
+            return Err(format!("GET {} response {}", uri, resp.status_code()));
+        }
+    }
+    let params = request::PostTokenClientRequest {
+        grant_type: "client_credentials".to_string(),
+        scope: Some("a\0b".to_string()),
+    };
+    let req = server
+        .post("/auth/oauth2/token")
+        .add_header(header::AUTHORIZATION, basic.clone());
+    let resp = runtime.block_on(async { req.form(&params).await });
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    let req = server
+        .post("/auth/oauth2/login")
+        .content_type("application/x-www-form-urlencoded")
+        .bytes(Bytes::from_static(b"account=a\0b&password=pass"));
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    let req = server
+        .post("/auth/oauth2/refresh")
+        .add_header(header::AUTHORIZATION, basic.clone())
+        .content_type("application/x-www-form-urlencoded")
+        .bytes(Bytes::from_static(
+            b"grant_type=refresh_token&refresh_token=a%00b",
+        ));
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    let req = server
+        .post("/auth/oauth2/authorize")
+        .content_type("application/x-www-form-urlencoded")
+        .bytes(Bytes::from_static(b"state=a%00b"));
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+
+    // The body exceeds the default limit (2 MiB).
+    let req = server
+        .post("/auth/oauth2/login")
+        .content_type("application/x-www-form-urlencoded")
+        .bytes(Bytes::from(vec![b'a'; 3 * 1024 * 1024]));
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)
+}
+
+/// Test the middleware with tokens of nonexistent users or clients, and invalid headers.
+pub fn middleware_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let model = state.routes_state.as_ref().unwrap().model.clone();
+    let runtime = state.runtime.as_ref().unwrap();
+
+    let now = Timestamp::now();
+    let tokens = [
+        ("token_no_user", "no-user", "public"),
+        ("token_no_client", "dev", "no-client"),
+    ];
+    for (token, user_id, client_id) in tokens {
+        let access = AccessToken {
+            access_token: token.to_string(),
+            refresh_token: None,
+            expires_at: now + SignedDuration::from_hours(1),
+            scope: None,
+            client_id: client_id.to_string(),
+            redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+            user_id: user_id.to_string(),
+        };
+        if let Err(e) = runtime.block_on(async { model.access_token().add(&access).await }) {
+            return Err(format!("add access token {} error: {}", token, e));
+        }
+    }
+
+    let app = Router::new()
+        .route("/", routing::get(dummy_handler))
+        .layer(AuthService::new(&model, HashMap::new()));
+    let server = TestServer::new(app);
+    let dataset = [
+        (
+            HeaderValue::from_static("Bearer token_no_user"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            HeaderValue::from_static("Bearer token_no_client"),
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            HeaderValue::from_bytes(b"Bearer \xff").unwrap(),
+            StatusCode::BAD_REQUEST,
+        ),
+    ];
+    for (header, expect_status) in dataset {
+        let req = server
+            .get("/")
+            .add_header(header::AUTHORIZATION, header.clone());
+        let resp = runtime.block_on(async { req.await });
+        if resp.status_code() != expect_status {
+            return Err(format!(
+                "header {:?} status {} not {}",
+                header,
+                resp.status_code(),
+                expect_status
+            ));
+        }
+    }
+    Ok(())
 }

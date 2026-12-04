@@ -131,7 +131,7 @@ pub fn reg_args(cmd: Command) -> Command {
     .arg(
         Arg::new("data.mq-channels.broker.prefetch")
             .long("data.mq-channels.broker.prefetch")
-            .help("AMQP prefetch for `broker.data` channel")
+            .help("AMQP prefetch and MQTT receive maximum for `broker.data` channel")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(1..=u16::MAX as u64)),
     )
@@ -150,7 +150,7 @@ pub fn reg_args(cmd: Command) -> Command {
     .arg(
         Arg::new("data.mq-channels.coremgr.prefetch")
             .long("data.mq-channels.coremgr.prefetch")
-            .help("AMQP prefetch for `coremgr.data` channel")
+            .help("AMQP prefetch and MQTT receive maximum for `coremgr.data` channel")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(1..=u16::MAX as u64)),
     )

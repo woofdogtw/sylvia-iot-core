@@ -25,6 +25,10 @@ pub const TEST_MONGODB_URL: &'static str = "mongodb://localhost:27017";
 pub const TEST_MONGODB_DB: &'static str = "test";
 pub const TEST_SQLITE_PATH: &'static str = "test.db";
 pub const TEST_REDIRECT_URI: &'static str = "http://localhost:1080/auth/oauth2/redirect";
+/// The PKCE code verifier of the example in RFC 7636 appendix B.
+pub const TEST_CODE_VERIFIER: &'static str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+/// The PKCE code challenge (S256) of [`TEST_CODE_VERIFIER`].
+pub const TEST_CODE_CHALLENGE: &'static str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
 #[tokio::test]
 async fn integration_test() -> LabResult {

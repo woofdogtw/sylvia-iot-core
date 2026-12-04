@@ -6,14 +6,14 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, SecondsFormat, Utc};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::time;
 
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueueOptions, MqttConnection, MqttConnectionOptions,
-    MqttQueueOptions, Queue, QueueOptions,
+    MqttQueueOptions, MsgProps, Queue, QueueOptions,
     connection::GmqConnection,
     queue::{GmqQueue, Message, MessageHandler, Status as QueueStatus},
 };
@@ -60,7 +60,7 @@ struct UlDataHandler {
 #[async_trait]
 impl MessageHandler for UlDataHandler {
     async fn on_message(&self, _queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let _ = msg.ack().await;
         let received;
         {
@@ -74,12 +74,12 @@ impl MessageHandler for UlDataHandler {
                 println!("not AppUlData: {}", e);
                 0
             }
-            Ok(data) => match DateTime::parse_from_rfc3339(data.time.as_str()) {
+            Ok(data) => match data.time.parse::<Timestamp>() {
                 Err(_) => {
                     println!("`time` error: {}", data.time.as_str());
                     0
                 }
-                Ok(time) => now.timestamp_millis() - time.timestamp_millis(),
+                Ok(time) => now.as_millisecond() - time.as_millisecond(),
             },
         };
 
@@ -95,7 +95,7 @@ impl MessageHandler for UlDataHandler {
             mutex.push(latency as u32);
         }
 
-        let elapse_sec = (now.timestamp_micros() - self.start_us) / 1000000;
+        let elapse_sec = (now.as_microsecond() - self.start_us) / 1000000;
         let mut should_print = false;
         {
             let mut mutex = self.last_print_sec.lock().unwrap();
@@ -176,10 +176,7 @@ fn init_config() -> Result<Config> {
 
 async fn create_net_queue(config: &Config) -> Result<Queue> {
     let mut queue = if config.net_host.starts_with("amqp") {
-        let opts = AmqpConnectionOptions {
-            uri: config.net_host.clone(),
-            ..Default::default()
-        };
+        let opts = AmqpConnectionOptions::new(config.net_host.clone());
         let mut conn = match AmqpConnection::new(opts) {
             Err(e) => return Err(IoError::new(ErrorKind::ConnectionRefused, e)),
             Ok(conn) => conn,
@@ -188,13 +185,10 @@ async fn create_net_queue(config: &Config) -> Result<Queue> {
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let opts = QueueOptions::Amqp(
-            AmqpQueueOptions {
-                name: config.net_queue.clone(),
-                is_recv: false,
-                reliable: true,
-                broadcast: false,
-                ..Default::default()
-            },
+            AmqpQueueOptions::new(config.net_queue.clone())
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
             &conn,
         );
         match Queue::new(opts) {
@@ -202,10 +196,7 @@ async fn create_net_queue(config: &Config) -> Result<Queue> {
             Ok(queue) => queue,
         }
     } else if config.net_host.starts_with("mqtt") {
-        let opts = MqttConnectionOptions {
-            uri: config.net_host.clone(),
-            ..Default::default()
-        };
+        let opts = MqttConnectionOptions::new(config.net_host.clone());
         let mut conn = match MqttConnection::new(opts) {
             Err(e) => return Err(IoError::new(ErrorKind::ConnectionRefused, e)),
             Ok(conn) => conn,
@@ -214,13 +205,10 @@ async fn create_net_queue(config: &Config) -> Result<Queue> {
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let opts = QueueOptions::Mqtt(
-            MqttQueueOptions {
-                name: config.net_queue.clone(),
-                is_recv: false,
-                reliable: true,
-                broadcast: false,
-                ..Default::default()
-            },
+            MqttQueueOptions::new(config.net_queue.clone())
+                .is_recv(false)
+                .reliable(true)
+                .broadcast(false),
             &conn,
         );
         match Queue::new(opts) {
@@ -249,10 +237,7 @@ async fn create_net_queue(config: &Config) -> Result<Queue> {
 
 async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)> {
     let mut queue = if config.app_host.starts_with("amqp") {
-        let opts = AmqpConnectionOptions {
-            uri: config.app_host.clone(),
-            ..Default::default()
-        };
+        let opts = AmqpConnectionOptions::new(config.app_host.clone());
         let mut conn = match AmqpConnection::new(opts) {
             Err(e) => return Err(IoError::new(ErrorKind::ConnectionRefused, e)),
             Ok(conn) => conn,
@@ -261,14 +246,11 @@ async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let opts = QueueOptions::Amqp(
-            AmqpQueueOptions {
-                name: config.app_queue.clone(),
-                is_recv: true,
-                reliable: true,
-                broadcast: false,
-                prefetch: 100,
-                ..Default::default()
-            },
+            AmqpQueueOptions::new(config.app_queue.clone())
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false)
+                .prefetch(100),
             &conn,
         );
         match Queue::new(opts) {
@@ -276,10 +258,7 @@ async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)
             Ok(queue) => queue,
         }
     } else if config.app_host.starts_with("mqtt") {
-        let opts = MqttConnectionOptions {
-            uri: config.app_host.clone(),
-            ..Default::default()
-        };
+        let opts = MqttConnectionOptions::new(config.app_host.clone());
         let mut conn = match MqttConnection::new(opts) {
             Err(e) => return Err(IoError::new(ErrorKind::ConnectionRefused, e)),
             Ok(conn) => conn,
@@ -288,13 +267,10 @@ async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let opts = QueueOptions::Mqtt(
-            MqttQueueOptions {
-                name: config.app_queue.clone(),
-                is_recv: true,
-                reliable: true,
-                broadcast: false,
-                ..Default::default()
-            },
+            MqttQueueOptions::new(config.app_queue.clone())
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false),
             &conn,
         );
         match Queue::new(opts) {
@@ -306,7 +282,7 @@ async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)
     };
 
     let handler = Arc::new(UlDataHandler {
-        start_us: Utc::now().timestamp_micros(),
+        start_us: Timestamp::now().as_microsecond(),
         count: config.count,
         received: Arc::new(Mutex::new(0)),
         total_latency_ms: Arc::new(Mutex::new(0)),
@@ -334,15 +310,15 @@ async fn run(config: &Config, queue: Queue, start_us: i64) -> Result<()> {
     let dbg_exceed = std::env::var("DEBUG_EXCEED").is_ok();
     for i in 0..config.count {
         let payload = serde_json::to_vec(&NetUlData {
-            time: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+            time: format!("{:.3}", Timestamp::now()),
             network_addr: config.addr.as_str(),
             data: format!("{:016x}", i & 0xffff_ffff_ffff_ffff),
             extension: Map::new(),
         })?;
-        if let Err(e) = queue.send_msg(payload).await {
+        if let Err(e) = queue.send_msg(payload, MsgProps::new()).await {
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
-        let diff = (Utc::now().timestamp_micros() - start_us) as u64;
+        let diff = (Timestamp::now().as_microsecond() - start_us) as u64;
         let next_time = config.interval_us * (i as u64 + 1);
         if diff > next_time {
             if dbg_exceed {

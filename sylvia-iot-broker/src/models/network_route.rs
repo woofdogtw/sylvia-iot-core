@@ -3,7 +3,7 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// The item content.
 #[derive(Debug, PartialEq)]
@@ -15,7 +15,7 @@ pub struct NetworkRoute {
     pub application_code: String,
     pub network_id: String,
     pub network_code: String,
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
 }
 
 // The network route cache item for uplink data.

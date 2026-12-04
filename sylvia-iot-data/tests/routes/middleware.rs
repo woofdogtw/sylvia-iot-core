@@ -7,7 +7,7 @@ use axum::{
     routing,
 };
 use axum_test::TestServer;
-use chrono::Utc;
+use jiff::Timestamp;
 use laboratory::{SpecContext, Suite, describe, expect};
 
 use sylvia_iot_auth::models::Model;
@@ -72,7 +72,7 @@ fn test_200(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let client = state.client.as_ref().unwrap();
 
     let result: Result<(), Box<dyn StdError>> = runtime.block_on(async move {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut user = create_user("user", now, HashMap::<String, bool>::new());
         user.roles.insert(Role::MANAGER.to_string(), true);
         auth_db.user().add(&user).await?;
@@ -149,6 +149,14 @@ fn test_401(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str("Bearer test").unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::UNAUTHORIZED)?;
+
+    // Without the token.
+    let req = server.get("/").add_header(
+        header::AUTHORIZATION,
+        HeaderValue::from_str("Bearer").unwrap(),
+    );
+    let resp = runtime.block_on(async { req.await });
     expect(resp.status_code()).to_equal(StatusCode::UNAUTHORIZED)
 }
 
@@ -169,7 +177,32 @@ fn test_503(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str("Bearer test").unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::SERVICE_UNAVAILABLE)
+    expect(resp.status_code()).to_equal(StatusCode::SERVICE_UNAVAILABLE)?;
+
+    // An invalid URI, and the unexpected status code from the auth service.
+    let auth_uris = [
+        "http://[::1".to_string(),
+        state
+            .auth_uri
+            .as_ref()
+            .unwrap()
+            .replace("tokeninfo", "not-exist"),
+    ];
+    for auth_uri in auth_uris {
+        let app = Router::new()
+            .route("/", routing::get(dummy_handler))
+            .layer(AuthService::new(client.clone(), auth_uri.clone()));
+        let server = TestServer::new(app);
+        let req = server.get("/").add_header(
+            header::AUTHORIZATION,
+            HeaderValue::from_str("Bearer test").unwrap(),
+        );
+        let resp = runtime.block_on(async { req.await });
+        if resp.status_code() != StatusCode::SERVICE_UNAVAILABLE {
+            return Err(format!("{} status {}", auth_uri, resp.status_code()));
+        }
+    }
+    Ok(())
 }
 
 async fn dummy_handler(Extension(token_info): Extension<GetTokenInfoData>) -> impl IntoResponse {

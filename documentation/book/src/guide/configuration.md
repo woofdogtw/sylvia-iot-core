@@ -35,21 +35,40 @@ Here are the complete table explanations:
 
 ## Common Settings
 
-| JSON5             | CLI Parameters    | Environment Variables | Default   | Description |
-| -                 | -                 | -                     | -         | - |
-| log.level         | log.level         | LOG_LEVEL             | info      | Log level. Refer to example |
-| log.style         | log.style         | LOG_STYLE             | json      | Log style. Refer to example |
-| server.httpPort   | log.httpport      | SERVER_HTTP_PORT      | 1080      | HTTP listening port |
-| server.httpsPort  | log.httpsport     | SERVER_HTTPS_PORT     | 1443      | HTTPS listening port |
-| server.cacertFile | log.cacertfile    | SERVER_CACERT_FILE    |           | HTTPS root certificate file location |
-| server.certFile   | log.certfile      | SERVER_CERT_FILE      |           | HTTPS certificate file location |
-| server.keyFile    | log.keyfile       | SERVER_KEY_FILE       |           | HTTPS private key file location |
-| server.staticPath | log.static        | SERVER_STATIC_PATH    |           | Static files directory location |
+| JSON5                    | CLI Parameters           | Environment Variables      | Default | Description |
+| -                        | -                        | -                          | -       | - |
+| log.level                | log.level                | LOG_LEVEL                  | info    | Log level. Refer to example |
+| log.style                | log.style                | LOG_STYLE                  | json    | Log style. Refer to example |
+| log.filter               | log.filter               | LOG_FILTER                 |         | Log filter. Replaces `log.level` |
+| server.httpPort          | log.httpport             | SERVER_HTTP_PORT           | 1080    | HTTP listening port |
+| server.httpsPort         | log.httpsport            | SERVER_HTTPS_PORT          | 1443    | HTTPS listening port |
+| server.cacertFile        | log.cacertfile           | SERVER_CACERT_FILE         |         | HTTPS root certificate file location |
+| server.certFile          | log.certfile             | SERVER_CERT_FILE           |         | HTTPS certificate file location |
+| server.keyFile           | log.keyfile              | SERVER_KEY_FILE            |         | HTTPS private key file location |
+| server.staticPath        | log.static               | SERVER_STATIC_PATH         |         | Static files directory location |
+| client.connectTimeout    | client.connecttimeout    | CLIENT_CONNECT_TIMEOUT     | 10000   | Connection timeout (milliseconds) of HTTP and message queue clients |
+| client.readTimeout       | client.readtimeout       | CLIENT_READ_TIMEOUT        | 30000   | Idle timeout (milliseconds) between two reads of HTTP clients |
+| client.cacertFile        | client.cacertfile        | CLIENT_CACERT_FILE         |         | CA certificate file location trusted by HTTP and message queue clients |
+| client.insecure          | client.insecure          | CLIENT_INSECURE            | false   | Skip server certificate verification of HTTP and message queue clients |
+| telemetry.endpoint       | telemetry.endpoint       | TELEMETRY_ENDPOINT         |         | OTLP HTTP endpoint to export spans |
+| telemetry.apiSampleRatio | telemetry.apisampleratio | TELEMETRY_API_SAMPLE_RATIO | 1.0     | Sampling ratio of HTTP request spans |
+| telemetry.mqSampleRatio  | telemetry.mqsampleratio  | TELEMETRY_MQ_SAMPLE_RATIO  | 0.01    | Sampling ratio of message queue spans |
+| telemetry.mqPropagation  | telemetry.mqpropagation  | TELEMETRY_MQ_PROPAGATION   | true    | Propagate the trace context with message queue headers |
 
 ### Detailed Explanation
 
 - Root certificate is not currently used.
 - Both certificate and private key must be used simultaneously to enable HTTPS service.
+- `client` applies to the HTTP clients (such as calling auth and broker APIs) and the message queue connections (`amqps` and `mqtts`) of all services.
+    - `client.cacertFile` is a PEM file. The certificates are trusted in addition to the system CA certificates. Use this for self-signed certificates.
+    - `client.insecure` skips all server certificate verification. **Use this for development and testing only**.
+    - Without `client.cacertFile` and `client.insecure`, the clients use their default certificate verification.
+- `log.filter` uses the [`EnvFilter` syntax](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) such as `info,sylvia_iot_broker::libs::mq=debug`. Logs of third-party crates are printed only when `log.filter` is set.
+- Logs contain `traceId` and `spanId` (`json`) or ` trace=...` (`log4j`) in spans, so Grafana can link Loki logs and Tempo traces.
+- `telemetry` exports spans with OTLP over HTTP (such as Grafana Alloy or Tempo on port 4318). Spans are not exported without `telemetry.endpoint`.
+    - HTTP requests and message queue messages use separate sampling ratios (0.0 to 1.0). Spans continue the sampling decisions of the traces from other services.
+    - `telemetry.mqPropagation` adds the W3C `traceparent` header to messages (AMQP headers or MQTT 5 user properties) so traces continue across services.
+- Administrators can read and change `logFilter`, `apiSampleRatio`, `mqSampleRatio` and `mqPropagation` of a running process with `GET/PATCH /telemetry`. Like `/metrics`, there is one per process, so all services of a composite binary (`sylvia-iot-core`, router) share the same settings. Changes apply only to the process that receives the request and are lost after restarting.
 
 ## API Scopes
 
@@ -71,16 +90,21 @@ provided in the **Authentication Service** section for more details.
 
 ## Authentication Service (auth)
 
-| JSON5                     | CLI Parameters            | Environment Variables     | Default                   | Description |
-| -                         | -                         | -                         | -                         | - |
-| auth.db.engine            | auth.db.engine            | AUTH_DB_ENGINE            | sqlite                    | Database type |
-| auth.db.mongodb.url       | auth.db.mongodb.url       | AUTH_DB_MONGODB_URL       | mongodb://localhost:27017 | MongoDB connection URL |
-| auth.db.mongodb.database  | auth.db.mongodb.database  | AUTH_DB_MONGODB_DATABASE  | auth                      | MongoDB database name |
-| auth.db.mongodb.poolSize  | auth.db.mongodb.poolsize  | AUTH_DB_MONGODB_POOLSIZE  |                           | Maximum number of MongoDB connections |
-| auth.db.sqlite.path       | auth.db.sqlite.path       | AUTH_DB_SQLITE_PATH       | auth.db                   | SQLite file location |
-| auth.db.templates.login   | auth.db.templates         | AUTH_TEMPLATES            |                           | Login page template file location |
-| auth.db.templates.grant   | auth.db.templates         | AUTH_TEMPLATES            |                           | Authorization page template file location |
-| auth.db.apiScopes         | auth.api-scopes           | AUTH_API_SCOPES           |                           | API scope settings |
+| JSON5                         | CLI Parameters                  | Environment Variables           | Default                   | Description |
+| -                             | -                               | -                               | -                         | - |
+| auth.db.engine                | auth.db.engine                  | AUTH_DB_ENGINE                  | sqlite                    | Database type |
+| auth.db.mongodb.url           | auth.db.mongodb.url             | AUTH_DB_MONGODB_URL             | mongodb://localhost:27017 | MongoDB connection URL |
+| auth.db.mongodb.database      | auth.db.mongodb.database        | AUTH_DB_MONGODB_DATABASE        | auth                      | MongoDB database name |
+| auth.db.mongodb.poolSize      | auth.db.mongodb.poolsize        | AUTH_DB_MONGODB_POOLSIZE        |                           | Maximum number of MongoDB connections |
+| auth.db.sqlite.path           | auth.db.sqlite.path             | AUTH_DB_SQLITE_PATH             | auth.db                   | SQLite file location |
+| auth.templates.login          | auth.templates                  | AUTH_TEMPLATES                  |                           | Login page template file location |
+| auth.templates.grant          | auth.templates                  | AUTH_TEMPLATES                  |                           | Authorization page template file location |
+| auth.apiScopes                | auth.api-scopes                 | AUTH_API_SCOPES                 |                           | API scope settings |
+| auth.unverifiedUser.retention | auth.unverified-user.retention  | AUTH_UNVERIFIED_USER_RETENTION  | 2592000                   | Seconds to keep expired unverified users before deleting them |
+| auth.unverifiedUser.interval  | auth.unverified-user.interval   | AUTH_UNVERIFIED_USER_INTERVAL   | 3600                      | Seconds between checks of expired unverified users |
+| auth.login.trustedProxies     | auth.login.trusted-proxies      | AUTH_LOGIN_TRUSTED_PROXIES      |                           | Trusted reverse proxies |
+| auth.login.accountMaxFailures | auth.login.account-max-failures | AUTH_LOGIN_ACCOUNT_MAX_FAILURES | 5                         | Consecutive failures to lock an account, 0 to disable |
+| auth.login.ipMaxAttempts      | auth.login.ip-max-attempts      | AUTH_LOGIN_IP_MAX_ATTEMPTS      | 20                        | Maximum attempts of one IP address per minute, 0 to disable |
 
 ### Detailed Explanation
 
@@ -95,6 +119,29 @@ provided in the **Authentication Service** section for more details.
         --auth.templates='{"login":"xxx"}'
         ```
     - For more details, please refer to [**OAuth2 Authentication**](../dev/oauth2.md).
+- Unverified users:
+    - Users created with `expiredAt` are unverified until they are verified. Unverified users cannot
+      log in.
+    - Unverified users whose `expiredAt` is older than `retention` seconds are deleted with their
+      clients, tokens and login sessions. The check runs every `interval` seconds.
+- Login limits:
+    - An account is locked after `accountMaxFailures` (default 5) consecutive failures. The lock
+      time starts from 1 minute and doubles for each further failure, up to 1 hour. A successful
+      login clears the failures.
+    - One IP address can try at most `ipMaxAttempts` (default 20) times per minute.
+    - Set `accountMaxFailures` or `ipMaxAttempts` to 0 to disable the limit.
+    - The login page shows "too many attempts" with **429 Too Many Requests** when the limit is
+      reached, whether the account exists or not. Custom login templates can show the `error`
+      variable.
+    - The counters are kept in memory of each instance.
+- Trusted proxies:
+    - IP addresses or CIDR networks of reverse proxies, such as `["10.0.0.0/8", "127.0.0.1"]`.
+    - The client IP address is read from `X-Forwarded-For` only when the request comes from a
+      trusted proxy. Otherwise, the peer address is used.
+    - Both command-line parameters and environment variables should use JSON strings. For example:
+        ```
+        --auth.login.trusted-proxies='["10.0.0.0/8"]'
+        ```
 - API scopes
     - The **auth** module provides the following scopes that can be configured for corresponding
       APIs to limit the scope of access for clients:
@@ -173,21 +220,21 @@ provided in the **Authentication Service** section for more details.
 | broker.cache.memory.device                | broker.cache.memory.device                | BROKER_CACHE_MEMORY_DEVICE                | 1,000,000                     | Memory cache size for devices |
 | broker.cache.memory.deviceRoute           | broker.cache.memory.device-route          | BROKER_CACHE_MEMORY_DEVICE_ROUTE          | 1,000,000                     | Memory cache size for device routes |
 | broker.cache.memory.networkRoute          | broker.cache.memory.network-route         | BROKER_CACHE_MEMORY_NETWORK_ROUTE         | 1,000,000                     | Memory cache size for network routes |
-| broker.mq.prefetch                        | broker.mq.prefetch                        | BROKER_MQ_PREFETCH                        | 100                           | Maximum number of AMQP consumers |
+| broker.mq.prefetch                        | broker.mq.prefetch                        | BROKER_MQ_PREFETCH                        | 100                           | Maximum number of AMQP/MQTT consumers |
 | broker.mq.persistent                      | broker.mq.persistent                      | BROKER_MQ_PERSISTENT                      | false                         | Persistent message delivery for AMQP producers |
 | broker.mq.sharedPrefix                    | broker.mq.sharedprefix                    | BROKER_MQ_SHAREDPREFIX                    | $share/sylvia-iot-broker/     | MQTT shared subscription prefix |
 | broker.mqChannels.unit.url                | broker.mq-channels.unit.url               | BROKER_MQCHANNELS_UNIT_URL                | amqp://localhost              | Unit control message host |
-| broker.mqChannels.unit.prefetch           | broker.mq-channels.unit.prefetch          | BROKER_MQCHANNELS_UNIT_PREFETCH           | 100                           | Maximum number of AMQP consumers for unit control messages |
+| broker.mqChannels.unit.prefetch           | broker.mq-channels.unit.prefetch          | BROKER_MQCHANNELS_UNIT_PREFETCH           | 100                           | Maximum number of AMQP/MQTT consumers for unit control messages |
 | broker.mqChannels.application.url         | broker.mq-channels.application.url        | BROKER_MQCHANNELS_APPLICATION_URL         | amqp://localhost              | Application control message host |
-| broker.mqChannels.application.prefetch    | broker.mq-channels.application.prefetch   | BROKER_MQCHANNELS_APPLICATION_PREFETCH    | 100                           | Maximum number of AMQP consumers for application control messages |
+| broker.mqChannels.application.prefetch    | broker.mq-channels.application.prefetch   | BROKER_MQCHANNELS_APPLICATION_PREFETCH    | 100                           | Maximum number of AMQP/MQTT consumers for application control messages |
 | broker.mqChannels.network.url             | broker.mq-channels.network.url            | BROKER_MQCHANNELS_NETWORK_URL             | amqp://localhost              | Network control message host |
-| broker.mqChannels.network.prefetch        | broker.mq-channels.network.prefetch       | BROKER_MQCHANNELS_NETWORK_PREFETCH        | 100                           | Maximum number of AMQP consumers for network control messages |
+| broker.mqChannels.network.prefetch        | broker.mq-channels.network.prefetch       | BROKER_MQCHANNELS_NETWORK_PREFETCH        | 100                           | Maximum number of AMQP/MQTT consumers for network control messages |
 | broker.mqChannels.device.url              | broker.mq-channels.device.url             | BROKER_MQCHANNELS_DEVICE_URL              | amqp://localhost              | Device control message host |
-| broker.mqChannels.device.prefetch         | broker.mq-channels.device.prefetch        | BROKER_MQCHANNELS_DEVICE_PREFETCH         | 100                           | Maximum number of AMQP consumers for device control messages |
+| broker.mqChannels.device.prefetch         | broker.mq-channels.device.prefetch        | BROKER_MQCHANNELS_DEVICE_PREFETCH         | 100                           | Maximum number of AMQP/MQTT consumers for device control messages |
 | broker.mqChannels.deviceRoute.url         | broker.mq-channels.device-route.url       | BROKER_MQCHANNELS_DEVICE_ROUTE_URL        | amqp://localhost              | Device route control message host |
-| broker.mqChannels.deviceRoute.prefetch    | broker.mq-channels.device-route.prefetch  | BROKER_MQCHANNELS_DEVICE_ROUTE_PREFETCH   | 100                           | Maximum number of AMQP consumers for device route control messages |
+| broker.mqChannels.deviceRoute.prefetch    | broker.mq-channels.device-route.prefetch  | BROKER_MQCHANNELS_DEVICE_ROUTE_PREFETCH   | 100                           | Maximum number of AMQP/MQTT consumers for device route control messages |
 | broker.mqChannels.networkRoute.url        | broker.mq-channels.network-route.url      | BROKER_MQCHANNELS_NETWORK_ROUTE_URL       | amqp://localhost              | Network route control message host |
-| broker.mqChannels.networkRoute.prefetch   | broker.mq-channels.network-route.prefetch | BROKER_MQCHANNELS_NETWORK_ROUTE_PREFETCH  | 100                           | Maximum number of AMQP consumers for network route control messages |
+| broker.mqChannels.networkRoute.prefetch   | broker.mq-channels.network-route.prefetch | BROKER_MQCHANNELS_NETWORK_ROUTE_PREFETCH  | 100                           | Maximum number of AMQP/MQTT consumers for network route control messages |
 | broker.mqChannels.data.url                | broker.mq-channels.data.url               | BROKER_MQCHANNELS_DATA_URL                |                               | Data message host |
 | broker.mqChannels.data.persistent         | broker.mq-channels.data.persistent        | BROKER_MQCHANNELS_DATA_PERSISTENT         | false                         | Persistent delivery for data messages |
 | broker.db.apiScopes                       | broker.api-scopes                         | BROKER_API_SCOPES                         |                               | API scope settings |
@@ -207,6 +254,11 @@ provided in the **Authentication Service** section for more details.
       **sylvia-iot-data** module.
         - If no parameters are specified (or JSON5 is set to **null**), no data will be stored.
         - For relevant details, please refer to the [**Data Flow**](../arch/flow.md) chapter.
+    - **prefetch** is the AMQP prefetch and the MQTT receive maximum, which is the maximum number
+      of unacknowledged messages. The MQTT receive maximum is an option of a connection, so
+      channels with the same URL and the same prefetch share one connection and the quota, and
+      channels with different prefetch values use different connections. The message broker may
+      also limit the value, such as `max_inflight` of EMQX.
 
 - API scopes: Please refer to the explanation in the **Authentication Service** section.
 
@@ -223,9 +275,13 @@ provided in the **Authentication Service** section for more details.
 | coremgr.mq.rabbitmq.ttl               | coremgr.mq.rabbitmq.ttl               | COREMGR_MQ_RABBITMQ_TTL               |                               | RabbitMQ default message TTL (seconds) |
 | coremgr.mq.rabbitmq.length            | coremgr.mq.rabbitmq.length            | COREMGR_MQ_RABBITMQ_LENGTH            |                               | RabbitMQ default maximum number of messages in queues |
 | coremgr.mq.rabbitmq.hosts             | coremgr.mq.rabbitmq.hosts             | COREMGR_MQ_RABBITMQ_HOSTS             |                               | RabbitMQ hosts that units can use |
+| coremgr.mq.rabbitmq.apiScheme         | coremgr.mq.rabbitmq.apischeme         | COREMGR_MQ_RABBITMQ_APISCHEME         | http                          | RabbitMQ management API scheme (`http` or `https`) |
+| coremgr.mq.rabbitmq.apiPort           | coremgr.mq.rabbitmq.apiport           | COREMGR_MQ_RABBITMQ_APIPORT           | 15672                         | RabbitMQ management API port |
 | coremgr.mq.emqx.apiKey                | coremgr.mq.emqx.apikey                | COREMGR_MQ_EMQX_APIKEY                |                               | EMQX management API key |
 | coremgr.mq.emqx.apiSecret             | coremgr.mq.emqx.apisecret             | COREMGR_MQ_EMQX_APISECRET             |                               | EMQX management API secret |
 | coremgr.mq.emqx.hosts                 | coremgr.mq.emqx.hosts                 | COREMGR_MQ_EMQX_HOSTS                 |                               | EMQX hosts that units can use |
+| coremgr.mq.emqx.apiScheme             | coremgr.mq.emqx.apischeme             | COREMGR_MQ_EMQX_APISCHEME             | http                          | EMQX management API scheme (`http` or `https`) |
+| coremgr.mq.emqx.apiPort               | coremgr.mq.emqx.apiport               | COREMGR_MQ_EMQX_APIPORT               | 18083                         | EMQX management API port |
 | coremgr.mq.rumqttd.mqttPort           | coremgr.mq.rumqttd.mqtt-port          | COREMGR_MQ_RUMQTTD_MQTT_PORT          | 1883                          | rumqttd MQTT port |
 | coremgr.mq.rumqttd.mqttsPort          | coremgr.mq.rumqttd.mqtts-port         | COREMGR_MQ_RUMQTTD_MQTTS_PORT         | 8883                          | rumqttd MQTTS port |
 | coremgr.mq.rumqttd.consolePort        | coremgr.mq.rumqttd.console-port       | COREMGR_MQ_RUMQTTD_CONSOLE_PORT       | 18083                         | rumqttd management API port |
@@ -287,8 +343,13 @@ provided in the **Authentication Service** section for more details.
 | data.db.mongodb.poolSize              | data.db.mongodb.poolsize              | DATA_DB_MONGODB_POOLSIZE              |                               | Maximum number of MongoDB connections |
 | data.db.sqlite.path                   | data.db.sqlite.path                   | DATA_DB_SQLITE_PATH                   | data.db                       | SQLite file location |
 | data.mqChannels.broker.url            | data.mq-channels.broker.url           | DATA_MQCHANNELS_BROKER_URL            | amqp://localhost              | Data message host |
-| data.mqChannels.broker.prefetch       | data.mq-channels.broker.prefetch      | DATA_MQCHANNELS_BROKER_PREFETCH       | 100                           | Maximum number of AMQP consumers for data messages |
+| data.mqChannels.broker.prefetch       | data.mq-channels.broker.prefetch      | DATA_MQCHANNELS_BROKER_PREFETCH       | 100                           | Maximum number of AMQP/MQTT consumers for data messages |
 | data.mqChannels.broker.sharedPrefix   | data.mq-channels.broker.sharedprefix  | DATA_MQCHANNELS_BROKER_SHAREDPREFIX   | $share/sylvia-iot-data/       | MQTT shared subscription prefix |
 | data.mqChannels.coremgr.url           | data.mq-channels.coremgr.url          | DATA_MQCHANNELS_COREMGR_URL           | amqp://localhost              | Data message host |
-| data.mqChannels.coremgr.prefetch      | data.mq-channels.coremgr.prefetch     | DATA_MQCHANNELS_COREMGR_PREFETCH      | 100                           | Maximum number of AMQP consumers for data messages |
+| data.mqChannels.coremgr.prefetch      | data.mq-channels.coremgr.prefetch     | DATA_MQCHANNELS_COREMGR_PREFETCH      | 100                           | Maximum number of AMQP/MQTT consumers for data messages |
 | data.mqChannels.coremgr.sharedPrefix  | data.mq-channels.coremgr.sharedprefix | DATA_MQCHANNELS_COREMGR_SHAREDPREFIX  | $share/sylvia-iot-data/       | MQTT shared subscription prefix |
+
+### Detailed Explanation
+
+- MQ channels:
+    - **prefetch**: Please refer to the explanation in the **Message Broker Service** section.

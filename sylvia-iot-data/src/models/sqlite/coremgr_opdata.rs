@@ -1,14 +1,16 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
-use sql_builder::{SqlBuilder, quote};
-use sqlx::{AssertSqlSafe, SqlitePool};
+use sqlx::SqlitePool;
 
-use super::super::coremgr_opdata::{
-    CoremgrOpData, CoremgrOpDataModel, Cursor, ListOptions, ListQueryCond, QueryCond, SortKey,
+use super::{
+    super::coremgr_opdata::{
+        CoremgrOpData, CoremgrOpDataModel, Cursor, ListOptions, ListQueryCond, QueryCond, SortKey,
+    },
+    Sql,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -104,9 +106,12 @@ impl CoremgrOpDataModel for Model {
     }
 
     async fn count(&self, cond: &ListQueryCond) -> Result<u64, Box<dyn StdError>> {
-        let sql = build_list_where(SqlBuilder::select_from(TABLE_NAME).count("*"), &cond).sql()?;
+        let mut sql = Sql::count(TABLE_NAME);
+        build_list_where(&mut sql, cond);
 
-        let result: Result<CountSchema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<CountSchema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -142,12 +147,15 @@ impl CoremgrOpDataModel for Model {
                 opts.limit = Some(limit - cursor.offset());
             }
         }
-        let mut builder = SqlBuilder::select_from(TABLE_NAME);
-        build_limit_offset(&mut builder, &opts);
-        build_sort(&mut builder, &opts);
-        let sql = build_list_where(&mut builder, opts.cond).sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        build_list_where(&mut sql, opts.cond);
+        build_sort(&mut sql, &opts);
+        sql.limit_offset(opts.limit, opts.offset.unwrap_or(0));
 
-        let mut rows = sqlx::query_as::<_, Schema>(AssertSqlSafe(sql)).fetch(self.conn.as_ref());
+        let mut rows = sql
+            .builder
+            .build_query_as::<Schema>()
+            .fetch(self.conn.as_ref());
 
         let mut count: u64 = 0;
         let mut list = vec![];
@@ -155,8 +163,8 @@ impl CoremgrOpDataModel for Model {
             let _ = cursor.as_mut().try_next().await?;
             list.push(CoremgrOpData {
                 data_id: row.data_id,
-                req_time: Utc.timestamp_nanos(row.req_time * 1000000),
-                res_time: Utc.timestamp_nanos(row.res_time * 1000000),
+                req_time: timestamp::from_millis(row.req_time),
+                res_time: timestamp::from_millis(row.res_time),
                 latency_ms: row.latency_ms,
                 status: row.status,
                 source_ip: row.source_ip,
@@ -199,50 +207,38 @@ impl CoremgrOpDataModel for Model {
 
     async fn add(&self, data: &CoremgrOpData) -> Result<(), Box<dyn StdError>> {
         let body = match data.body.as_ref() {
-            None => quote(""),
+            None => "".to_string(),
             Some(body) => match serde_json::to_string(body) {
-                Err(_) => quote("{}"),
-                Ok(value) => quote(value.as_str()),
+                Err(_) => "{}".to_string(),
+                Ok(value) => value,
             },
         };
-        let err_code = match data.err_code.as_deref() {
-            None => quote(""),
-            Some(value) => quote(value),
-        };
-        let err_message = match data.err_message.as_deref() {
-            None => quote(""),
-            Some(value) => quote(value),
-        };
-        let values = vec![
-            quote(data.data_id.as_str()),
-            data.req_time.timestamp_millis().to_string(),
-            data.res_time.timestamp_millis().to_string(),
-            data.latency_ms.to_string(),
-            data.status.to_string(),
-            quote(data.source_ip.as_str()),
-            quote(data.method.as_str()),
-            quote(data.path.as_str()),
-            body,
-            quote(data.user_id.as_str()),
-            quote(data.client_id.as_str()),
-            err_code,
-            err_message,
-        ];
-        let sql = SqlBuilder::insert_into(TABLE_NAME)
-            .fields(FIELDS)
-            .values(&values)
-            .sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::insert(TABLE_NAME, FIELDS);
+        sql.builder
+            .push("VALUES (")
+            .separated(",")
+            .push_bind(data.data_id.as_str())
+            .push_bind(data.req_time.as_millisecond())
+            .push_bind(data.res_time.as_millisecond())
+            .push_bind(data.latency_ms)
+            .push_bind(data.status)
+            .push_bind(data.source_ip.as_str())
+            .push_bind(data.method.as_str())
+            .push_bind(data.path.as_str())
+            .push_bind(body)
+            .push_bind(data.user_id.as_str())
+            .push_bind(data.client_id.as_str())
+            .push_bind(data.err_code.as_deref().unwrap_or(""))
+            .push_bind(data.err_message.as_deref().unwrap_or(""))
+            .push_unseparated(")");
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
     async fn del(&self, cond: &QueryCond) -> Result<(), Box<dyn StdError>> {
-        let sql = build_where(&mut SqlBuilder::delete_from(TABLE_NAME), cond).sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::delete(TABLE_NAME);
+        build_where(&mut sql, cond);
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 }
@@ -267,67 +263,57 @@ impl Cursor for DbCursor {
 }
 
 /// Transforms query conditions to the SQL builder.
-fn build_where<'a>(builder: &'a mut SqlBuilder, cond: &QueryCond<'a>) -> &'a mut SqlBuilder {
+fn build_where(sql: &mut Sql, cond: &QueryCond) {
     if let Some(value) = cond.user_id {
-        builder.and_where_eq("user_id", quote(value));
+        sql.and_where().push("user_id=").push_bind(value);
     }
     if let Some(value) = cond.client_id {
-        builder.and_where_eq("client_id", quote(value));
+        sql.and_where().push("client_id=").push_bind(value);
     }
     if let Some(value) = cond.req_gte {
-        builder.and_where_ge("req_time", value.timestamp_millis());
+        sql.and_where()
+            .push("req_time>=")
+            .push_bind(value.as_millisecond());
     }
     if let Some(value) = cond.req_lte {
-        builder.and_where_le("req_time", value.timestamp_millis());
+        sql.and_where()
+            .push("req_time<=")
+            .push_bind(value.as_millisecond());
     }
-    builder
 }
 
 /// Transforms query conditions to the SQL builder.
-fn build_list_where<'a>(
-    builder: &'a mut SqlBuilder,
-    cond: &ListQueryCond<'a>,
-) -> &'a mut SqlBuilder {
+fn build_list_where(sql: &mut Sql, cond: &ListQueryCond) {
     if let Some(value) = cond.user_id {
-        builder.and_where_eq("user_id", quote(value));
+        sql.and_where().push("user_id=").push_bind(value);
     }
     if let Some(value) = cond.client_id {
-        builder.and_where_eq("client_id", quote(value));
+        sql.and_where().push("client_id=").push_bind(value);
     }
     if let Some(value) = cond.req_gte {
-        builder.and_where_ge("req_time", value.timestamp_millis());
+        sql.and_where()
+            .push("req_time>=")
+            .push_bind(value.as_millisecond());
     }
     if let Some(value) = cond.req_lte {
-        builder.and_where_le("req_time", value.timestamp_millis());
+        sql.and_where()
+            .push("req_time<=")
+            .push_bind(value.as_millisecond());
     }
     if let Some(value) = cond.res_gte {
-        builder.and_where_ge("res_time", value.timestamp_millis());
+        sql.and_where()
+            .push("res_time>=")
+            .push_bind(value.as_millisecond());
     }
     if let Some(value) = cond.res_lte {
-        builder.and_where_le("res_time", value.timestamp_millis());
+        sql.and_where()
+            .push("res_time<=")
+            .push_bind(value.as_millisecond());
     }
-    builder
 }
 
 /// Transforms model options to the SQL builder.
-fn build_limit_offset<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut SqlBuilder {
-    if let Some(value) = opts.limit {
-        if value > 0 {
-            builder.limit(value);
-        }
-    }
-    if let Some(value) = opts.offset {
-        match opts.limit {
-            None => builder.limit(-1).offset(value),
-            Some(0) => builder.limit(-1).offset(value),
-            _ => builder.offset(value),
-        };
-    }
-    builder
-}
-
-/// Transforms model options to the SQL builder.
-fn build_sort<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut SqlBuilder {
+fn build_sort(sql: &mut Sql, opts: &ListOptions) {
     if let Some(sort_cond) = opts.sort.as_ref() {
         for cond in sort_cond.iter() {
             let key = match cond.key {
@@ -335,8 +321,7 @@ fn build_sort<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut Sq
                 SortKey::ResTime => "res_time",
                 SortKey::Latency => "latency_ms",
             };
-            builder.order_by(key, !cond.asc);
+            sql.order_by(key, cond.asc);
         }
     }
-    builder
 }

@@ -1,0 +1,266 @@
+// Protobuf messages of sylvia-iot-broker queues. See `doc/message.md`.
+//
+// - Times are milliseconds since the Unix epoch.
+// - `data` is the raw data (not hexadecimal strings).
+// - `extension` is a JSON object in UTF-8 bytes.
+//
+// The Rust types are written by hand in `src/libs/mq/msg.rs` with the same tags.
+
+syntax = "proto3";
+
+package sylvia_iot.broker.v1;
+
+// The message format of application and network queues.
+enum Format {
+    FORMAT_JSON = 0;
+    FORMAT_PROTOBUF = 1;
+}
+
+// broker.application.[unit].[code].uldata
+message ApplicationUlData {
+    string data_id = 1;
+    int64 time = 2;
+    int64 pub = 3;
+    string device_id = 4;
+    string network_id = 5;
+    string network_code = 6;
+    string network_addr = 7;
+    bool is_public = 8;
+    string profile = 9;
+    bytes data = 10;
+    optional bytes extension = 11;
+}
+
+// broker.application.[unit].[code].dldata
+message ApplicationDlData {
+    string correlation_id = 1;
+    optional string device_id = 2;
+    optional string network_code = 3;
+    optional string network_addr = 4;
+    bytes data = 5;
+    optional bytes extension = 6;
+}
+
+// broker.application.[unit].[code].dldata-resp
+message ApplicationDlDataResp {
+    string correlation_id = 1;
+    optional string data_id = 2;
+    optional string error = 3;
+    optional string message = 4;
+}
+
+// broker.application.[unit].[code].dldata-result and broker.network.[unit].[code].dldata-result
+message DlDataResult {
+    string data_id = 1;
+    sint32 status = 2;
+    optional string message = 3;
+}
+
+// broker.network.[unit].[code].uldata
+message NetworkUlData {
+    int64 time = 1;
+    string network_addr = 2;
+    bytes data = 3;
+    optional bytes extension = 4;
+}
+
+// broker.network.[unit].[code].dldata
+message NetworkDlData {
+    string data_id = 1;
+    int64 pub = 2;
+    int64 expires_in = 3;
+    string network_addr = 4;
+    bytes data = 5;
+    optional bytes extension = 6;
+}
+
+// broker.network.[unit].[code].ctrl
+message NetworkCtrl {
+    int64 time = 1;
+    oneof operation {
+        NetworkCtrlAddr add_device = 2;
+        NetworkCtrlAddrs add_device_bulk = 3;
+        NetworkCtrlAddrRange add_device_range = 4;
+        NetworkCtrlAddr del_device = 5;
+        NetworkCtrlAddrs del_device_bulk = 6;
+        NetworkCtrlAddrRange del_device_range = 7;
+    }
+}
+
+message NetworkCtrlAddr {
+    string network_addr = 1;
+}
+
+message NetworkCtrlAddrs {
+    repeated string network_addrs = 1;
+}
+
+message NetworkCtrlAddrRange {
+    string start_addr = 1;
+    string end_addr = 2;
+}
+
+// broker.data
+message DataMsg {
+    oneof kind {
+        DataApplicationUlData application_uldata = 1;
+        DataApplicationDlData application_dldata = 2;
+        DataDlDataResult application_dldata_result = 3;
+        DataNetworkUlData network_uldata = 4;
+        DataNetworkDlData network_dldata = 5;
+        DataDlDataResult network_dldata_result = 6;
+    }
+}
+
+message DataApplicationUlData {
+    string data_id = 1;
+    int64 proc = 2;
+    int64 pub = 3;
+    optional string unit_code = 4;
+    string network_code = 5;
+    string network_addr = 6;
+    string unit_id = 7;
+    string device_id = 8;
+    int64 time = 9;
+    string profile = 10;
+    bytes data = 11;
+    optional bytes extension = 12;
+}
+
+message DataApplicationDlData {
+    string data_id = 1;
+    int64 proc = 2;
+    sint32 status = 3;
+    string unit_id = 4;
+    optional string device_id = 5;
+    optional string network_code = 6;
+    optional string network_addr = 7;
+    string profile = 8;
+    bytes data = 9;
+    optional bytes extension = 10;
+}
+
+message DataNetworkUlData {
+    string data_id = 1;
+    int64 proc = 2;
+    optional string unit_code = 3;
+    string network_code = 4;
+    string network_addr = 5;
+    optional string unit_id = 6;
+    optional string device_id = 7;
+    int64 time = 8;
+    string profile = 9;
+    bytes data = 10;
+    optional bytes extension = 11;
+}
+
+message DataNetworkDlData {
+    string data_id = 1;
+    int64 proc = 2;
+    int64 pub = 3;
+    sint32 status = 4;
+    string unit_id = 5;
+    string device_id = 6;
+    string network_code = 7;
+    string network_addr = 8;
+    string profile = 9;
+    bytes data = 10;
+    optional bytes extension = 11;
+}
+
+message DataDlDataResult {
+    string data_id = 1;
+    int64 resp = 2;
+    sint32 status = 3;
+}
+
+// broker.ctrl.[function]
+message BrokerCtrl {
+    oneof operation {
+        CtrlDelUnit del_unit = 1;
+        CtrlDelApplication del_application = 2;
+        CtrlAddManager add_manager = 3;
+        string del_manager = 4;
+        CtrlDelNetwork del_network = 5;
+        CtrlDelDevice del_device = 6;
+        CtrlDelDeviceBulk del_device_bulk = 7;
+        CtrlDelDeviceRoute del_device_route = 8;
+        CtrlDelDeviceRouteBulk del_device_route_bulk = 9;
+        CtrlDelNetworkRoute del_network_route = 10;
+        CtrlSetFormat set_format = 11;
+    }
+}
+
+message CtrlDelUnit {
+    string unit_id = 1;
+    string unit_code = 2;
+}
+
+message CtrlDelApplication {
+    string unit_id = 1;
+    string unit_code = 2;
+    string application_id = 3;
+    string application_code = 4;
+}
+
+message CtrlAddManager {
+    string host_uri = 1;
+    CtrlMgrOptions mgr_options = 2;
+}
+
+message CtrlMgrOptions {
+    string unit_id = 1;
+    string unit_code = 2;
+    string id = 3;
+    string name = 4;
+    optional uint32 prefetch = 5;
+    bool persistent = 6;
+    optional string shared_prefix = 7;
+    Format format = 8;
+}
+
+message CtrlDelNetwork {
+    optional string unit_id = 1;
+    optional string unit_code = 2;
+    string network_id = 3;
+    string network_code = 4;
+}
+
+message CtrlDelDevice {
+    string unit_id = 1;
+    optional string unit_code = 2;
+    string network_id = 3;
+    string network_code = 4;
+    string network_addr = 5;
+    string device_id = 6;
+}
+
+message CtrlDelDeviceBulk {
+    string unit_id = 1;
+    optional string unit_code = 2;
+    string network_id = 3;
+    string network_code = 4;
+    repeated string network_addrs = 5;
+    repeated string device_ids = 6;
+}
+
+message CtrlDelDeviceRoute {
+    string device_id = 1;
+}
+
+message CtrlDelDeviceRouteBulk {
+    repeated string device_ids = 1;
+}
+
+message CtrlDelNetworkRoute {
+    string unit_id = 1;
+    optional string unit_code = 2;
+    string network_id = 3;
+    string network_code = 4;
+}
+
+// Changes the format of the manager with the key.
+message CtrlSetFormat {
+    string key = 1;
+    Format format = 2;
+}

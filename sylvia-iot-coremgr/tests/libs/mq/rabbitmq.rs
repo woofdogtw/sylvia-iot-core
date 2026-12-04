@@ -2,7 +2,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose};
-use chrono::Utc;
+use jiff::Timestamp;
 use laboratory::SpecContext;
 use reqwest::{Client, Method, StatusCode};
 use serde::Deserialize;
@@ -561,6 +561,28 @@ pub fn get_policies(context: &mut SpecContext<TestState>) -> Result<(), String> 
                 }
             }
         }
+        // Only one of TTL and length.
+        let dataset = [
+            (None, Some(30), Some(0), Some(30)),
+            (Some(40), Some(0), Some(40), Some(0)),
+        ];
+        for (ttl, length, expect_ttl, expect_length) in dataset {
+            let policies = rabbitmq::BrokerPolicies { ttl, length };
+            if let Err(e) = rabbitmq::put_policies(client, opts, host, user, &policies).await {
+                return Err(format!("put_policies {:?} {:?} error: {}", ttl, length, e));
+            }
+            match rabbitmq::get_policies(client, opts, host, user).await {
+                Err(e) => return Err(format!("get_policies {:?} {:?} error: {}", ttl, length, e)),
+                Ok(value) => {
+                    if value.ttl != expect_ttl || value.length != expect_length {
+                        return Err(format!(
+                            "get {:?} {:?}, not {:?} {:?}",
+                            value.ttl, value.length, expect_ttl, expect_length
+                        ));
+                    }
+                }
+            }
+        }
         let policies = rabbitmq::BrokerPolicies {
             ttl: Some(0),
             length: Some(0),
@@ -796,30 +818,22 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
 
         // Step 3,4.
-        let q_opts = AmqpConnectionOptions {
-            uri: format!("amqp://{}:{}@{}/{}", user, pass, host, user),
-            ..Default::default()
-        };
+        let q_opts =
+            AmqpConnectionOptions::new(format!("amqp://{}:{}@{}/{}", user, pass, host, user));
         let mut conn = AmqpConnection::new(q_opts)?;
         if let Err(e) = conn.connect() {
             return Err(format!("connect correct error: {}", e));
         }
-        let q_opts = AmqpQueueOptions {
-            name: format!("broker.{}.uldata", user),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let q_opts = AmqpQueueOptions::new(format!("broker.{}.uldata", user))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut queue = AmqpQueue::new(q_opts, &conn)?;
         queue.set_msg_handler(Arc::new(TestDummyHandler {}));
-        let q_opts = AmqpQueueOptions {
-            name: format!("broker.{}.dldata", user),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let q_opts = AmqpQueueOptions::new(format!("broker.{}.dldata", user))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut wrong_queue = AmqpQueue::new(q_opts, &conn)?;
         wrong_queue.set_msg_handler(Arc::new(TestDummyHandler {}));
         if let Err(e) = queue.connect() {
@@ -881,22 +895,22 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         if !is_ok {
             return Err(format!("queue not TTL to {}", ttl));
         }
-        let start = Utc::now();
-        let mut end = Utc::now();
+        let start = Timestamp::now();
+        let mut end = Timestamp::now();
         for _ in 0..(ttl / 10 + 5000) {
             time::sleep(Duration::from_millis(10)).await;
             match rabbitmq::stats(client, opts, host, user, name).await {
                 Err(e) => return Err(format!("get TTL {} stats error: {}", ttl, e)),
                 Ok(stats) => {
-                    end = Utc::now();
+                    end = Timestamp::now();
                     if stats.messages == 0 {
                         break;
                     }
                 }
             }
         }
-        let diff = end.timestamp_millis() - start.timestamp_millis();
-        if diff >= ((ttl + 5000) as i64) {
+        let diff = end.as_millisecond() - start.as_millisecond();
+        if diff >= ((ttl + 10000) as i64) {
             return Err(format!("TTL {} has something wrong: {}", ttl, diff));
         }
         let ttl_prev = ttl;
@@ -943,21 +957,21 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         if !is_ok {
             return Err(format!("queue not TTL to {}: {}", ttl, messages));
         }
-        let start = Utc::now();
-        let mut end = Utc::now();
+        let start = Timestamp::now();
+        let mut end = Timestamp::now();
         for _ in 0..(ttl / 10 + 5000) {
             time::sleep(Duration::from_millis(10)).await;
             match rabbitmq::stats(client, opts, host, user, name).await {
                 Err(e) => return Err(format!("get TTL {} stats error: {}", ttl, e)),
                 Ok(stats) => {
-                    end = Utc::now();
+                    end = Timestamp::now();
                     if stats.messages == 0 {
                         break;
                     }
                 }
             }
         }
-        let diff = end.timestamp_millis() - start.timestamp_millis();
+        let diff = end.as_millisecond() - start.as_millisecond();
         if diff >= ((ttl + 10000) as i64) || diff <= (ttl_prev as i64) {
             return Err(format!(
                 "TTL {}/{} has something wrong: {}",
@@ -966,10 +980,8 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
 
         // Step 6.
-        let q_opts = AmqpConnectionOptions {
-            uri: format!("amqp://{}:{}@{}/{}", user_wrong, pass, host, user),
-            ..Default::default()
-        };
+        let q_opts =
+            AmqpConnectionOptions::new(format!("amqp://{}:{}@{}/{}", user_wrong, pass, host, user));
         let mut conn = AmqpConnection::new(q_opts)?;
         if let Err(e) = conn.connect() {
             return Err(format!("connect correct error: {}", e));

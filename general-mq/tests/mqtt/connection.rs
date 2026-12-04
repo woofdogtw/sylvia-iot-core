@@ -8,12 +8,12 @@ use async_trait::async_trait;
 use laboratory::{SpecContext, expect};
 use tokio::{net::TcpListener, time};
 
+use super::{STATE, TestState};
+use crate::tls;
 use general_mq::{
-    MqttConnection, MqttConnectionOptions,
+    Error as GmqError, MqttConnection, MqttConnectionOptions,
     connection::{EventHandler, GmqConnection, Status},
 };
-
-use super::{STATE, TestState};
 
 struct TestConnectHandler {
     pub recv_connected: Arc<Mutex<bool>>,
@@ -86,44 +86,39 @@ impl EventHandler for TestCloseHandler {
 /// Test default options.
 pub fn new_default(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = MqttConnection::new(MqttConnectionOptions::default());
+    expect(conn.is_ok()).to_equal(true)?;
+
+    // Use the default host `localhost` without the host.
+    let conn = MqttConnection::new(MqttConnectionOptions::new("mqtt:/"));
+    expect(conn.is_ok()).to_equal(true)?;
+
+    let conn = MqttConnection::new(MqttConnectionOptions::new("mqtt://127.0.0.1"));
     expect(conn.is_ok()).to_equal(true)
 }
 
 /// Test zero value options.
 pub fn new_zero(_context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let opts = MqttConnectionOptions {
-        uri: "mqtts://user:@localhost".to_string(),
-        connect_timeout_millis: 0,
-        reconnect_millis: 0,
-        client_id: Some("test".to_string()),
-        max_packet_size: 0,
-        ..Default::default()
-    };
+    let opts = MqttConnectionOptions::new("mqtts://user:@localhost".to_string())
+        .connect_timeout_millis(0)
+        .reconnect_millis(0)
+        .client_id(Some("test".to_string()))
+        .max_packet_size(0);
     let conn = MqttConnection::new(opts);
     expect(conn.is_ok()).to_equal(true)
 }
 
 /// Test options with wrong values.
 pub fn new_wrong_opts(_context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let opts = MqttConnectionOptions {
-        uri: "mqt://localhost".to_string(),
-        ..Default::default()
-    };
+    let opts = MqttConnectionOptions::new("mqt://localhost".to_string());
     let conn = MqttConnection::new(opts);
     expect(conn.is_err()).to_equal(true)?;
 
-    let opts = MqttConnectionOptions {
-        uri: "mqtt:localhost".to_string(),
-        ..Default::default()
-    };
+    let opts = MqttConnectionOptions::new("mqtt:localhost".to_string());
     let conn = MqttConnection::new(opts);
     expect(conn.is_err()).to_equal(true)?;
 
     // The error message must not contain the password.
-    let opts = MqttConnectionOptions {
-        uri: "mqtt:user:secret@localhost".to_string(),
-        ..Default::default()
-    };
+    let opts = MqttConnectionOptions::new("mqtt:user:secret@localhost".to_string());
     match MqttConnection::new(opts) {
         Err(e) => {
             if e.contains("secret") {
@@ -133,18 +128,17 @@ pub fn new_wrong_opts(_context: &mut SpecContext<TestState>) -> Result<(), Strin
         Ok(_) => return Err("URI without // should error".to_string()),
     }
 
-    // rumqttc cannot use IPv6 addresses for TLS.
-    let opts = MqttConnectionOptions {
-        uri: "mqtts://[::1]".to_string(),
-        ..Default::default()
-    };
+    // Invalid UTF-8 percent-encoding.
+    let opts = MqttConnectionOptions::new("mqtt://%FF@localhost".to_string());
     let conn = MqttConnection::new(opts);
     expect(conn.is_err()).to_equal(true)?;
 
-    let opts = MqttConnectionOptions {
-        client_id: Some("A@".to_string()),
-        ..Default::default()
-    };
+    // rumqttc cannot use IPv6 addresses for TLS.
+    let opts = MqttConnectionOptions::new("mqtts://[::1]".to_string());
+    let conn = MqttConnection::new(opts);
+    expect(conn.is_err()).to_equal(true)?;
+
+    let opts = MqttConnectionOptions::default().client_id(Some("A@".to_string()));
     let conn = MqttConnection::new(opts);
     expect(conn.is_err()).to_equal(true)
 }
@@ -259,12 +253,9 @@ pub fn connect_timeout(context: &mut SpecContext<TestState>) -> Result<(), Strin
         }
     });
 
-    let opts = MqttConnectionOptions {
-        uri: format!("mqtt://127.0.0.1:{}", port),
-        connect_timeout_millis: 1000,
-        reconnect_millis: 1000,
-        ..Default::default()
-    };
+    let opts = MqttConnectionOptions::new(format!("mqtt://127.0.0.1:{}", port))
+        .connect_timeout_millis(1000)
+        .reconnect_millis(1000);
     let mut conn = match MqttConnection::new(opts) {
         Err(e) => return Err(format!("MqttConnection::new() error: {}", e)),
         Ok(conn) => conn,
@@ -314,12 +305,9 @@ pub fn connect_reconnect(context: &mut SpecContext<TestState>) -> Result<(), Str
         }
     });
 
-    let opts = MqttConnectionOptions {
-        uri: format!("mqtt://127.0.0.1:{}", port),
-        connect_timeout_millis: 1000,
-        reconnect_millis: 2000,
-        ..Default::default()
-    };
+    let opts = MqttConnectionOptions::new(format!("mqtt://127.0.0.1:{}", port))
+        .connect_timeout_millis(1000)
+        .reconnect_millis(2000);
     let mut conn = match MqttConnection::new(opts) {
         Err(e) => return Err(format!("MqttConnection::new() error: {}", e)),
         Ok(conn) => conn,
@@ -377,10 +365,7 @@ pub fn connect_ipv6(context: &mut SpecContext<TestState>) -> Result<(), String> 
         }
     });
 
-    let opts = MqttConnectionOptions {
-        uri: format!("mqtt://[::1]:{}", port),
-        ..Default::default()
-    };
+    let opts = MqttConnectionOptions::new(format!("mqtt://[::1]:{}", port));
     let mut conn = match MqttConnection::new(opts) {
         Err(e) => return Err(format!("MqttConnection::new() error: {}", e)),
         Ok(conn) => conn,
@@ -405,6 +390,115 @@ pub fn connect_ipv6(context: &mut SpecContext<TestState>) -> Result<(), String> 
     });
     server.abort();
     result
+}
+
+/// Test connecting with TLS configurations.
+pub fn connect_tls(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let ca = Some(tls::ca_config()?);
+    let insecure = Some(tls::insecure_config()?);
+    // The test certificate does not contain 127.0.0.2.
+    let cases = [
+        ("mqtts://localhost", None, false),
+        ("mqtts://localhost", ca.clone(), true),
+        ("mqtts://127.0.0.2", ca, false),
+        ("mqtts://127.0.0.2", insecure, true),
+    ];
+    for (i, (uri, tls, connected)) in cases.into_iter().enumerate() {
+        let opts = MqttConnectionOptions::new(uri).tls_config(tls);
+        let mut conn = match MqttConnection::new(opts) {
+            Err(e) => return Err(format!("MqttConnection::new() error: {}", e)),
+            Ok(conn) => conn,
+        };
+        state.conn.push(Box::new(conn.clone()));
+        let conn: &mut dyn GmqConnection = &mut conn;
+        if let Err(e) = conn.connect() {
+            return Err(format!("GmqConnection::connect() error: {}", e));
+        }
+        // Errors such as the certificate verification return immediately.
+        let result = state
+            .runtime
+            .block_on(conn.connect_async(Duration::from_secs(3)));
+        match (result, connected) {
+            (Ok(()), false) => return Err(format!("case {} ({}): should not connect", i, uri)),
+            (Err(e), true) => return Err(format!("case {} ({}): connect error: {}", i, uri, e)),
+            (Err(e), false) => {
+                if let Some(GmqError::ConnectTimeout) = e.downcast_ref::<GmqError>() {
+                    return Err(format!("case {} ({}): should not time out", i, uri));
+                }
+            }
+            (Ok(()), true) => (),
+        }
+    }
+    Ok(())
+}
+
+/// Test `connect_async()`.
+pub fn connect_async(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let mut conn = match MqttConnection::new(MqttConnectionOptions::default()) {
+        Err(e) => return Err(format!("MqttConnection::new() error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(conn.clone())];
+
+    state.runtime.block_on(async {
+        let conn: &mut dyn GmqConnection = &mut conn;
+        if let Err(e) = conn.connect_async(Duration::from_secs(3)).await {
+            return Err(format!("connect_async() error: {}", e));
+        }
+        expect(conn.status()).to_equal(Status::Connected)?;
+        // Return immediately for the connected connection.
+        if let Err(e) = conn.connect_async(Duration::ZERO).await {
+            return Err(format!("connect_async() again error: {}", e));
+        }
+        Ok(())
+    })
+}
+
+/// Test `connect_async()` with the first error and the timeout.
+pub fn connect_async_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    let opts = MqttConnectionOptions::new("mqtt://localhost:1");
+    let mut refused = match MqttConnection::new(opts) {
+        Err(e) => return Err(format!("MqttConnection::new() refused error: {}", e)),
+        Ok(conn) => conn,
+    };
+    let mut timeout = match MqttConnection::new(MqttConnectionOptions::default()) {
+        Err(e) => return Err(format!("MqttConnection::new() timeout error: {}", e)),
+        Ok(conn) => conn,
+    };
+    state.conn = vec![Box::new(refused.clone()), Box::new(timeout.clone())];
+
+    state.runtime.block_on(async {
+        // The refused connection returns the first error instead of the timeout.
+        let start = Instant::now();
+        match refused.connect_async(Duration::from_secs(10)).await {
+            Ok(()) => return Err("connect to a refused port should error".to_string()),
+            Err(e) => {
+                if let Some(GmqError::ConnectTimeout) = e.downcast_ref::<GmqError>() {
+                    return Err("connect to a refused port should not time out".to_string());
+                }
+            }
+        }
+        if start.elapsed() >= Duration::from_secs(5) {
+            return Err(format!("the first error after {:?}", start.elapsed()));
+        }
+
+        match timeout.connect_async(Duration::ZERO).await {
+            Ok(()) => Err("connect_async() should time out".to_string()),
+            Err(e) => match e.downcast_ref::<GmqError>() {
+                Some(GmqError::ConnectTimeout) => Ok(()),
+                _ => Err(format!("connect_async() should time out, not {}", e)),
+            },
+        }
+    })
 }
 
 /// Test remove handlers.
@@ -528,13 +622,10 @@ pub fn close_after_close(context: &mut SpecContext<TestState>) -> Result<(), Str
 }
 
 async fn wait_connected(conn: &dyn GmqConnection) -> Result<(), String> {
-    let mut retry = RETRY_10MS;
-    while retry > 0 {
-        time::sleep(Duration::from_millis(10)).await;
-        if conn.status() == Status::Connected {
-            return Ok(());
-        }
-        retry = retry - 1;
+    let mut status = conn.status_watch();
+    let timeout = Duration::from_millis(10 * RETRY_10MS as u64);
+    match time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await {
+        Ok(Ok(_)) => Ok(()),
+        _ => Err("not connected".to_string()),
     }
-    Err("not connected".to_string())
 }

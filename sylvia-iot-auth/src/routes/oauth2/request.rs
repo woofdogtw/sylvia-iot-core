@@ -1,7 +1,7 @@
 use std::{borrow::Cow, str};
 
 use axum::{
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{Form, FromRequest, Query, Request},
     http::{Method, header},
     response::{IntoResponse, Response},
@@ -10,6 +10,7 @@ use base64::{Engine, engine::general_purpose};
 use oxide_auth::code_grant::{
     accesstoken::{Authorization, Request as OxideAccessTokenRequest},
     authorization::Request as OxideAuthorizationRequest,
+    client_credentials::Request as OxideClientCredentialsRequest,
     refresh::Request as OxideRefreshTokenRequest,
 };
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,8 @@ pub struct GetAuthRequest {
     pub redirect_uri: String,
     pub scope: Option<String>,
     pub state: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -44,6 +47,8 @@ pub struct AuthorizationRequest {
     redirect_uri: String,
     scope: Option<String>,
     state: Option<String>,
+    code_challenge: Option<String>,
+    code_challenge_method: Option<String>,
     session_id: String,
     allow: Option<String>,
 }
@@ -56,7 +61,8 @@ pub struct AccessTokenRequest {
     code: Option<String>,         // for authorization code grant flow
     redirect_uri: Option<String>, // for authorization code grant flow
     client_id: Option<String>,
-    scope: Option<String>, // for client credentials grant flow
+    scope: Option<String>,         // for client credentials grant flow
+    code_verifier: Option<String>, // for authorization code grant flow
 }
 
 #[derive(Deserialize, Serialize)]
@@ -71,6 +77,11 @@ pub struct RefreshTokenRequest {
 
 pub const ALLOW_VALUE: &'static str = "yes";
 
+/// The percent-encoded NUL character.
+const NUL_ENCODED: &'static str = "%00";
+/// The error message of input strings that contain NUL characters.
+const NUL_ERR_MSG: &'static str = "NUL character is not allowed";
+
 impl<S> FromRequest<S> for GetAuthRequest
 where
     S: Send + Sync,
@@ -78,6 +89,7 @@ where
     type Rejection = Response;
 
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        reject_nul_query(&req)?;
         match Query::<GetAuthRequest>::from_request(req, state).await {
             Err(e) => Err(OAuth2Error::new_request(Some(e.to_string())).into_response()),
             Ok(request) => Ok(request.0),
@@ -92,6 +104,7 @@ where
     type Rejection = Response;
 
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        reject_nul_query(&req)?;
         match Query::<GetLoginRequest>::from_request(req, state).await {
             Err(e) => Err(OAuth2Error::new_request(Some(e.to_string())).into_response()),
             Ok(request) => Ok(request.0),
@@ -107,6 +120,7 @@ where
     type Rejection = Response;
 
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let req = reject_nul_form(req, state).await?;
         match Form::<PostLoginRequest>::from_request(req, state).await {
             Err(e) => Err(OAuth2Error::new_request(Some(e.to_string())).into_response()),
             Ok(body) => Ok(body.0),
@@ -135,6 +149,8 @@ where
     type Rejection = Response;
 
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        reject_nul_query(&req)?;
+        let req = reject_nul_form(req, state).await?;
         match *req.method() {
             Method::GET => match Query::<AuthorizationRequest>::from_request(req, state).await {
                 Err(e) => Err(OAuth2Error::new_request(Some(e.to_string())).into_response()),
@@ -186,8 +202,13 @@ impl OxideAuthorizationRequest for AuthorizationRequest {
         Some(Cow::from(&self.response_type))
     }
 
-    fn extension(&'_ self, _key: &str) -> Option<Cow<'_, str>> {
-        None
+    fn extension(&'_ self, key: &str) -> Option<Cow<'_, str>> {
+        let value = match key {
+            "code_challenge" => self.code_challenge.as_ref(),
+            "code_challenge_method" => self.code_challenge_method.as_ref(),
+            _ => None,
+        };
+        value.map(|v| Cow::from(v.as_str()))
     }
 }
 
@@ -203,6 +224,7 @@ where
             Err(e) => return Err(e.into_response()),
             Ok(auth) => auth,
         };
+        let req = reject_nul_form(req, state).await?;
         let mut request = match Form::<AccessTokenRequest>::from_request(req, state).await {
             Err(e) => return Err(OAuth2Error::new_request(Some(e.to_string())).into_response()),
             Ok(request) => request.0,
@@ -255,12 +277,43 @@ impl OxideAccessTokenRequest for AccessTokenRequest {
         Some(Cow::from(&self.grant_type))
     }
 
-    fn extension(&'_ self, _key: &str) -> Option<Cow<'_, str>> {
-        None
+    fn extension(&'_ self, key: &str) -> Option<Cow<'_, str>> {
+        match key {
+            "code_verifier" => self.code_verifier.as_ref().map(|v| Cow::from(v.as_str())),
+            _ => None,
+        }
     }
 
     fn allow_credentials_in_body(&self) -> bool {
         false
+    }
+}
+
+impl OxideClientCredentialsRequest for AccessTokenRequest {
+    fn valid(&self) -> bool {
+        true
+    }
+
+    fn authorization(&'_ self) -> Option<(Cow<'_, str>, Cow<'_, [u8]>)> {
+        match self.authorization.as_ref() {
+            None => None,
+            Some(auth) => Some((Cow::from(auth.0.as_str()), Cow::from(auth.1.as_slice()))),
+        }
+    }
+
+    fn scope(&'_ self) -> Option<Cow<'_, str>> {
+        match self.scope.as_ref() {
+            None => None,
+            Some(scope) => Some(Cow::from(scope)),
+        }
+    }
+
+    fn grant_type(&'_ self) -> Option<Cow<'_, str>> {
+        Some(Cow::from(&self.grant_type))
+    }
+
+    fn extension(&'_ self, _key: &str) -> Option<Cow<'_, str>> {
+        None
     }
 }
 
@@ -276,6 +329,7 @@ where
             Err(e) => return Err(e.into_response()),
             Ok(auth) => auth,
         };
+        let req = reject_nul_form(req, state).await?;
         let mut request = match Form::<RefreshTokenRequest>::from_request(req, state).await {
             Err(e) => {
                 return Err(OAuth2Error::new_request(Some(e.to_string())).into_response());
@@ -349,22 +403,13 @@ fn parse_basic_auth(req: &Request) -> Result<Option<(String, Vec<u8>)>, OAuth2Er
         },
         Ok(auth) => auth,
     };
-    let mut split = auth.splitn(2, |&c| c == b':');
-    let user = match split.next() {
+    let (user, pass) = match auth.iter().position(|&c| c == b':') {
         None => {
             return Err(OAuth2Error::new_request(Some(
                 "invalid Basic content".to_string(),
             )));
         }
-        Some(user) => user,
-    };
-    let pass = match split.next() {
-        None => {
-            return Err(OAuth2Error::new_request(Some(
-                "invalid Basic content".to_string(),
-            )));
-        }
-        Some(pass) => pass,
+        Some(i) => (&auth[..i], &auth[i + 1..]),
     };
     let user = match str::from_utf8(user) {
         Err(e) => {
@@ -375,5 +420,38 @@ fn parse_basic_auth(req: &Request) -> Result<Option<(String, Vec<u8>)>, OAuth2Er
         }
         Ok(user) => user,
     };
+    if user.contains('\0') {
+        return Err(OAuth2Error::new_request(Some(NUL_ERR_MSG.to_string())));
+    }
     Ok(Some((user.to_string(), pass.to_vec())))
+}
+
+/// Rejects the request that contains NUL characters in the query.
+fn reject_nul_query(req: &Request) -> Result<(), Response> {
+    if let Some(query) = req.uri().query() {
+        if query.contains(NUL_ENCODED) {
+            return Err(OAuth2Error::new_request(Some(NUL_ERR_MSG.to_string())).into_response());
+        }
+    }
+    Ok(())
+}
+
+/// Rejects the request that contains NUL characters in the form body.
+async fn reject_nul_form<S>(req: Request, state: &S) -> Result<Request, Response>
+where
+    S: Send + Sync,
+{
+    let (parts, body) = req.into_parts();
+    let bytes = match Bytes::from_request(Request::from_parts(parts.clone(), body), state).await {
+        Err(e) => return Err(OAuth2Error::new_request(Some(e.to_string())).into_response()),
+        Ok(bytes) => bytes,
+    };
+    if bytes.contains(&0)
+        || bytes
+            .windows(NUL_ENCODED.len())
+            .any(|w| w == NUL_ENCODED.as_bytes())
+    {
+        return Err(OAuth2Error::new_request(Some(NUL_ERR_MSG.to_string())).into_response());
+    }
+    Ok(Request::from_parts(parts, Body::from(bytes)))
 }

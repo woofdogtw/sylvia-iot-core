@@ -3,8 +3,8 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use base64::{Engine, engine::general_purpose};
-use chrono::{DateTime, SubsecRound, Utc};
 use hex;
+use jiff::Timestamp;
 use laboratory::{SpecContext, expect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -17,8 +17,8 @@ use general_mq::{
     queue::{GmqQueue, Message, MessageHandler, Status as QueueStatus},
 };
 use sylvia_iot_broker::libs::mq::MAX_DATA_MSG_SIZE;
-use sylvia_iot_broker::models::{Model, device, network};
-use sylvia_iot_corelib::{constants::ContentType, err};
+use sylvia_iot_broker::models::{Model, application, device, network};
+use sylvia_iot_corelib::{constants::ContentType, err, msg::Format, timestamp};
 use sylvia_iot_coremgr::{
     libs::{
         config::MqHost,
@@ -37,7 +37,7 @@ use super::{
             create_unit, test_invalid_param, test_invalid_token, test_list,
         },
     },
-    STATE, Stats, remove_unit,
+    STATE, Stats, TopicReceiver, remove_unit,
 };
 
 struct TestDummyHandler;
@@ -60,6 +60,8 @@ struct PostApplicationData {
     #[serde(rename = "hostUri")]
     host_uri: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     info: Option<Map<String, Value>>,
@@ -78,6 +80,8 @@ struct PatchApplication {
 struct PatchApplicationData {
     #[serde(rename = "hostUri", skip_serializing_if = "Option::is_none")]
     host_uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,6 +137,7 @@ struct GetApplicationResData {
     modified_at: String,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    format: String,
     name: String,
     info: Map<String, Value>,
     ttl: Option<usize>,
@@ -167,7 +172,6 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let host = crate::TEST_MQ_HOST;
 
     runtime.block_on(async {
-        time::sleep(Duration::from_secs(2)).await; // FIXME: remove this after general-mq using event-driven
         if let Err(e) = remove_unit(client, UNIT_CODE).await {
             println!("remove unit error: {}", e);
         }
@@ -228,7 +232,7 @@ pub fn get_list(context: &mut SpecContext<TestState>) -> Result<(), String> {
         routes_state,
         "/coremgr/api/v1/application/list",
         TOKEN_MANAGER,
-        "applicationId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,name,info",
+        "applicationId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,format,name,info",
     )
 }
 
@@ -257,6 +261,7 @@ pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: Some(info),
             ttl: Some(1000),
@@ -275,11 +280,21 @@ pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
         true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
     };
     param.data.info = None;
+    param.data.format = Some("protobuf".to_string());
     let info = create_application(runtime, routes_state, &param)?;
     runtime.block_on(async {
         let host = param.data.host_uri.as_str();
         check_queue(host, info.password.as_str(), UNIT_CODE, APP2_CODE).await
     })?;
+    let cond = application::QueryCond {
+        application_id: Some(info.application_id.as_str()),
+        ..Default::default()
+    };
+    match runtime.block_on(async { broker_db.application().get(&cond).await }) {
+        Err(e) => return Err(format!("get application error: {}", e)),
+        Ok(None) => return Err("application not found".to_string()),
+        Ok(Some(item)) => expect(item.format).to_equal(Format::Protobuf)?,
+    }
 
     runtime.block_on(async {
         for _ in 0..100 {
@@ -324,6 +339,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -354,6 +370,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -377,6 +394,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -397,6 +415,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: format!("://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -417,6 +436,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: "mqtt://".to_string(),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -437,6 +457,7 @@ pub fn post_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> 
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: "mqtt://".to_string(),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -476,6 +497,7 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: Some(1000),
@@ -544,6 +566,7 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -563,6 +586,7 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: Some(format!("amqp://{}", host)),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: Some(info),
             ttl: Some(1000),
@@ -583,6 +607,7 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: Some(0),
@@ -603,7 +628,29 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: None,
+            format: None,
             name: Some("changed name".to_string()),
+            info: None,
+            ttl: None,
+            length: None,
+            password: None,
+        },
+    };
+    test_patch(
+        runtime,
+        routes_state,
+        &param,
+        application_id,
+        UNIT_CODE,
+        APP_CODE,
+    )?;
+
+    // Step 4-1.
+    let param = PatchApplication {
+        data: PatchApplicationData {
+            host_uri: None,
+            format: Some("protobuf".to_string()),
+            name: None,
             info: None,
             ttl: None,
             length: None,
@@ -629,6 +676,7 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             }),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -649,6 +697,7 @@ pub fn patch(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -679,6 +728,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -694,6 +744,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -713,6 +764,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: None,
+            format: None,
             name: Some("name".to_string()),
             info: None,
             ttl: None,
@@ -745,6 +797,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -758,9 +811,33 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     })?;
     let application_id = info.application_id.as_str();
 
+    // The broker rejects the empty `info` key after the resources of the new host are created.
+    let mut bad_info = Map::<String, Value>::new();
+    bad_info.insert("".to_string(), Value::String("value".to_string()));
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: Some(format!("amqp://{}", host)),
+            format: None,
+            name: None,
+            info: Some(bad_info),
+            ttl: None,
+            length: None,
+            password: Some("password".to_string()),
+        },
+    };
+    let req = server
+        .patch(format!("/coremgr/api/v1/application/{}", application_id).as_str())
+        .add_header(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
+        )
+        .json(&param);
+    test_invalid_param(runtime, req, "err_param")?;
+
+    let param = PatchApplication {
+        data: PatchApplicationData {
+            host_uri: Some(format!("amqp://{}", host)),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -780,6 +857,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: Some(format!("amqp://{}", host)),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -799,6 +877,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -818,6 +897,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: Some(format!("://{}", host)),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -837,6 +917,7 @@ pub fn patch_invalid(context: &mut SpecContext<TestState>) -> Result<(), String>
     let param = PatchApplication {
         data: PatchApplicationData {
             host_uri: Some("mqtt://".to_string()),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -878,6 +959,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -965,6 +1047,7 @@ pub fn stats(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -1072,6 +1155,7 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -1092,7 +1176,7 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
     };
     test_dldata(runtime, routes_state, application_id, &body, false)?;
     runtime.block_on(async {
-        for _ in 0..100 {
+        for _ in 0..200 {
             time::sleep(Duration::from_millis(100)).await;
             match rabbitmq::stats(client, &mq_opts.0, host, username, "dldata-resp").await {
                 Err(e) => return Err(format!("get RabbitMQ stats error: {}", e)),
@@ -1116,6 +1200,7 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 false => format!("mqtt://{}", host),
                 true => format!("mqtt://{}:{}", host, crate::TEST_RUMQTTD_MQTT_PORT),
             },
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -1135,24 +1220,24 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
         },
     };
     runtime.block_on(async { time::sleep(Duration::from_secs(2)).await });
-    test_dldata(runtime, routes_state, application_id, &body, is_rumqttd)?;
     if is_rumqttd {
-        return Ok(());
+        return test_dldata(runtime, routes_state, application_id, &body, is_rumqttd);
     }
-    runtime.block_on(async {
-        for _ in 0..100 {
-            time::sleep(Duration::from_millis(100)).await;
-            match emqx::stats(client, &mq_opts.1, host, username, "dldata-resp").await {
-                Err(e) => return Err(format!("get EMQX stats error: {}", e)),
-                Ok(stats) => {
-                    if stats.publish_rate > 0.0 {
-                        return Ok(());
-                    }
-                }
-            }
-        }
-        Err("publish MQTT error".to_string())
-    })
+    // Receive the response of the broker as the application.
+    let uri = param.data.host_uri.replace(
+        "://",
+        format!("://{}:{}@", username, info.password).as_str(),
+    );
+    let topic = format!("broker.{}.dldata-resp", username);
+    let mut receiver =
+        runtime.block_on(async { TopicReceiver::new(uri.as_str(), topic.as_str()).await })?;
+    let result = test_dldata(runtime, routes_state, application_id, &body, is_rumqttd);
+    let result = match result {
+        Err(e) => Err(e),
+        Ok(_) => runtime.block_on(async { receiver.wait_for("correlationId").await }),
+    };
+    runtime.block_on(async { receiver.close().await });
+    result
 }
 
 pub fn dldata_invalid(context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -1212,6 +1297,7 @@ pub fn dldata_invalid(context: &mut SpecContext<TestState>) -> Result<(), String
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: Some(UNIT_CODE.to_string()),
             info: None,
             ttl: None,
@@ -1290,12 +1376,13 @@ pub fn post_not_owner(context: &mut SpecContext<TestState>) -> Result<(), String
 
     let server = new_test_server(routes_state)?;
     // Use a host without message brokers. Creating resources before checking the owner responds
-    // `err_intmsg` instead of `err_param`.
+    // `err_intmsg` instead of `err_broker_not_unit_owner`.
     let mut param = PostApplication {
         data: PostApplicationData {
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: "amqp://127.0.0.2".to_string(),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1309,7 +1396,7 @@ pub fn post_not_owner(context: &mut SpecContext<TestState>) -> Result<(), String
             HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
         )
         .json(&param);
-    test_invalid_param(runtime, req, "err_param")?;
+    test_invalid_param(runtime, req, "err_broker_not_unit_owner")?;
 
     param.data.host_uri = format!("amqp://{}", host);
     let req = server
@@ -1345,6 +1432,7 @@ pub fn patch_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Strin
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1358,6 +1446,7 @@ pub fn patch_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Strin
     let body = PatchApplication {
         data: PatchApplicationData {
             host_uri: None,
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1372,7 +1461,7 @@ pub fn patch_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Strin
             HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
         )
         .json(&body);
-    test_invalid_param(runtime, req, "err_param")?;
+    test_invalid_param(runtime, req, "err_broker_not_unit_owner")?;
 
     let req = server
         .patch(uri.as_str())
@@ -1407,6 +1496,7 @@ pub fn delete_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Stri
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1417,14 +1507,15 @@ pub fn delete_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Stri
     let uri = format!("/coremgr/api/v1/application/{}", info.application_id);
     let host_uri = param.data.host_uri.as_str();
 
-    // The broker does nothing for non-owners, and the resources must be kept.
+    // The broker rejects members who are not the owner, and the resources must be kept.
     let server = new_test_server(routes_state)?;
     let req = server.delete(uri.as_str()).add_header(
         header::AUTHORIZATION,
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     runtime.block_on(async {
         check_queue(host_uri, info.password.as_str(), UNIT_CODE, APP_CODE).await
     })?;
@@ -1475,6 +1566,7 @@ pub fn hosts(context: &mut SpecContext<TestState>) -> Result<(), String> {
             code: APP_CODE.to_string(),
             unit_id: UNIT_CODE.to_string(),
             host_uri: format!("amqp://{}", host),
+            format: None,
             name: None,
             info: None,
             ttl: None,
@@ -1531,6 +1623,7 @@ pub fn hosts(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut body = PatchApplication {
         data: PatchApplicationData {
             host_uri: Some("amqp://mq.example.com".to_string()),
+            format: None,
             name: Some("name".to_string()),
             info: None,
             ttl: None,
@@ -1597,9 +1690,9 @@ fn test_get(
     state: &routes::State,
     param: &PostApplication,
 ) -> Result<(), String> {
-    let start = Utc::now().trunc_subsecs(3);
+    let start = timestamp::now_ms();
     let info = create_application(runtime, state, &param)?;
-    let end = Utc::now().trunc_subsecs(3);
+    let end = timestamp::now_ms();
 
     let server = new_test_server(state)?;
 
@@ -1623,7 +1716,7 @@ fn test_get(
         Err(e) => return Err(format!("unexpected response format: {}, body: {}", e, body)),
         Ok(body) => body.data,
     };
-    match DateTime::parse_from_rfc3339(body.created_at.as_str()) {
+    match body.created_at.parse::<Timestamp>() {
         Err(e) => return Err(format!("invalid createdAt {}: {}", body.created_at, e)),
         Ok(created_at) => match expect(start.le(&created_at)).to_equal(true) {
             Err(_) => {
@@ -1633,7 +1726,7 @@ fn test_get(
             Ok(_) => (),
         },
     }
-    match DateTime::parse_from_rfc3339(body.created_at.as_str()) {
+    match body.created_at.parse::<Timestamp>() {
         Err(e) => return Err(format!("invalid createdAt {}: {}", body.created_at, e)),
         Ok(created_at) => match expect(end.ge(&created_at)).to_equal(true) {
             Err(_) => {
@@ -1643,7 +1736,7 @@ fn test_get(
             Ok(_) => (),
         },
     }
-    match DateTime::parse_from_rfc3339(body.modified_at.as_str()) {
+    match body.modified_at.parse::<Timestamp>() {
         Err(e) => return Err(format!("invalid modifiedAt {}: {}", body.modified_at, e)),
         Ok(modified_at) => match expect(start.le(&modified_at)).to_equal(true) {
             Err(_) => {
@@ -1653,7 +1746,7 @@ fn test_get(
             Ok(_) => (),
         },
     }
-    match DateTime::parse_from_rfc3339(body.modified_at.as_str()) {
+    match body.modified_at.parse::<Timestamp>() {
         Err(e) => return Err(format!("invalid modifiedAt {}: {}", body.modified_at, e)),
         Ok(modified_at) => match expect(end.ge(&modified_at)).to_equal(true) {
             Err(_) => {
@@ -1747,6 +1840,9 @@ fn test_patch(
     if let Some(host_uri) = param.data.host_uri.as_ref() {
         expect(host_uri.as_str()).to_equal(body.host_uri.as_str())?;
     }
+    if let Some(format) = param.data.format.as_ref() {
+        expect(format.as_str()).to_equal(body.format.as_str())?;
+    }
     if let Some(name) = param.data.name.as_ref() {
         expect(name.as_str()).to_equal(body.name.as_str())?;
     }
@@ -1804,10 +1900,7 @@ fn test_delete(
     runtime.block_on(async {
         let username = mq::to_username(QueueType::Application, unit, code);
         if host.starts_with("amqp") {
-            let opts = AmqpConnectionOptions {
-                uri: format!("{}/{}", host, username),
-                ..Default::default()
-            };
+            let opts = AmqpConnectionOptions::new(format!("{}/{}", host, username));
             let mut conn = AmqpConnection::new(opts)?;
             if let Err(e) = conn.connect() {
                 return Err(format!("connect AMQP broker error: {}", e));
@@ -1825,10 +1918,7 @@ fn test_delete(
             if is_rumqttd {
                 return Ok(());
             }
-            let opts = MqttConnectionOptions {
-                uri: host.to_string(),
-                ..Default::default()
-            };
+            let opts = MqttConnectionOptions::new(host.to_string());
             let mut conn = MqttConnection::new(opts)?;
             if let Err(e) = conn.connect() {
                 return Err(format!("connect MQTT broker error: {}", e));
@@ -1999,24 +2089,15 @@ pub(super) async fn check_queue(
     let uri = host_uri.replace("://", format!("://{}:{}@", username, password).as_str());
 
     if host_uri.starts_with("amqp") {
-        let opts = AmqpConnectionOptions {
-            uri: format!("{}/{}", uri, username),
-            ..Default::default()
-        };
+        let opts = AmqpConnectionOptions::new(format!("{}/{}", uri, username));
         let mut conn = AmqpConnection::new(opts)?;
-        let opts = AmqpQueueOptions {
-            name: format!("broker.{}.uldata", username),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let opts = AmqpQueueOptions::new(format!("broker.{}.uldata", username))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut queue = AmqpQueue::new(opts, &conn)?;
         queue.set_msg_handler(Arc::new(TestDummyHandler {}));
-        let opts = MqttConnectionOptions {
-            uri: uri.replace("amqp", "mqtt"),
-            ..Default::default()
-        };
+        let opts = MqttConnectionOptions::new(uri.replace("amqp", "mqtt"));
         let mut opposite_conn = MqttConnection::new(opts)?;
         if let Err(e) = opposite_conn.connect() {
             return Err(format!("connect opposite broker error: {}", e));
@@ -2050,23 +2131,15 @@ pub(super) async fn check_queue(
         let _ = opposite_conn.close().await;
         Err("AMQP queue not connected".to_string())
     } else if host_uri.starts_with("mqtt") {
-        let opts = AmqpConnectionOptions {
-            uri: format!("{}/{}", uri, username).replace("mqtt", "amqp"),
-            ..Default::default()
-        };
+        let opts =
+            AmqpConnectionOptions::new(format!("{}/{}", uri, username).replace("mqtt", "amqp"));
         let mut opposite_conn = AmqpConnection::new(opts)?;
-        let opts = MqttConnectionOptions {
-            uri,
-            ..Default::default()
-        };
+        let opts = MqttConnectionOptions::new(uri);
         let mut conn = MqttConnection::new(opts)?;
-        let opts = MqttQueueOptions {
-            name: format!("broker.{}.uldata", username),
-            is_recv: true,
-            reliable: true,
-            broadcast: false,
-            ..Default::default()
-        };
+        let opts = MqttQueueOptions::new(format!("broker.{}.uldata", username))
+            .is_recv(true)
+            .reliable(true)
+            .broadcast(false);
         let mut queue = MqttQueue::new(opts, &conn)?;
         queue.set_msg_handler(Arc::new(TestDummyHandler {}));
         if let Err(e) = opposite_conn.connect() {

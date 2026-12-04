@@ -9,12 +9,13 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
-use sylvia_iot_corelib::strings;
+use sylvia_iot_corelib::{msg::Format, strings};
 
 use super::super::network::{
     Cursor, ListOptions, ListQueryCond, Network, NetworkModel, QueryCond, SortKey, UpdateQueryCond,
     Updates,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -46,6 +47,9 @@ struct Schema {
     modified_at: DateTime,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    /// Documents created before 0.5.0 have no format.
+    #[serde(default = "default_format")]
+    format: String,
     name: String,
     info: Document,
 }
@@ -134,9 +138,10 @@ impl NetworkModel for Model {
                 code: item.code,
                 unit_id: item.unit_id,
                 unit_code: item.unit_code,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 host_uri: item.host_uri,
+                format: Format::from_name(item.format.as_str()).unwrap_or(Format::Json),
                 name: item.name,
                 info: bson::deserialize_from_document(item.info)?,
             }));
@@ -150,9 +155,10 @@ impl NetworkModel for Model {
             code: network.code.clone(),
             unit_id: network.unit_id.clone(),
             unit_code: network.unit_code.clone(),
-            created_at: network.created_at.into(),
-            modified_at: network.modified_at.into(),
+            created_at: to_bson_time(&network.created_at),
+            modified_at: to_bson_time(&network.modified_at),
             host_uri: network.host_uri.clone(),
+            format: network.format.as_str().to_string(),
             name: network.name.clone(),
             info: bson::serialize_to_document(&network.info)?,
         };
@@ -205,9 +211,10 @@ impl Cursor for DbCursor {
                 code: item.code,
                 unit_id: item.unit_id,
                 unit_code: item.unit_code,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 host_uri: item.host_uri,
+                format: Format::from_name(item.format.as_str()).unwrap_or(Format::Json),
                 name: item.name,
                 info: bson::deserialize_from_document(item.info)?,
             }));
@@ -218,6 +225,10 @@ impl Cursor for DbCursor {
     fn offset(&self) -> u64 {
         self.offset
     }
+}
+
+fn default_format() -> String {
+    Format::Json.as_str().to_string()
 }
 
 /// Transforms query conditions to the MongoDB document.
@@ -325,14 +336,15 @@ fn get_update_doc(updates: &Updates) -> Option<Document> {
     let mut count = 0;
     let mut document = Document::new();
     if let Some(value) = updates.modified_at.as_ref() {
-        document.insert(
-            "modifiedAt",
-            DateTime::from_millis(value.timestamp_millis()),
-        );
+        document.insert("modifiedAt", to_bson_time(value));
         count += 1;
     }
     if let Some(value) = updates.host_uri {
         document.insert("hostUri", value);
+        count += 1;
+    }
+    if let Some(value) = updates.format.as_ref() {
+        document.insert("format", value.as_str());
         count += 1;
     }
     if let Some(value) = updates.name {

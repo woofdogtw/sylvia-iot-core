@@ -3,8 +3,10 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
+
+use sylvia_iot_corelib::msg::Format;
 
 /// The item content.
 #[derive(Debug, PartialEq)]
@@ -13,9 +15,10 @@ pub struct Network {
     pub code: String,
     pub unit_id: Option<String>,
     pub unit_code: Option<String>,
-    pub created_at: DateTime<Utc>,
-    pub modified_at: DateTime<Utc>,
+    pub created_at: Timestamp,
+    pub modified_at: Timestamp,
     pub host_uri: String,
+    pub format: Format,
     pub name: String,
     pub info: Map<String, Value>,
 }
@@ -82,8 +85,9 @@ pub struct UpdateQueryCond<'a> {
 /// The update fields by using [`Some`]s.
 #[derive(Default)]
 pub struct Updates<'a> {
-    pub modified_at: Option<DateTime<Utc>>,
+    pub modified_at: Option<Timestamp>,
     pub host_uri: Option<&'a str>,
+    pub format: Option<Format>,
     pub name: Option<&'a str>,
     pub info: Option<&'a Map<String, Value>>,
 }

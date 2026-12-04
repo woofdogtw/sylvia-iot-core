@@ -1,5 +1,4 @@
 use mongodb::bson::Document;
-use sql_builder::SqlBuilder;
 use sqlx::{self, AssertSqlSafe};
 use tokio::runtime::Runtime;
 
@@ -47,15 +46,15 @@ pub fn clear_all_data(runtime: &Runtime, state: &TestState) -> () {
     if let Some(model) = state.sqlite.as_ref() {
         runtime.block_on(async {
             let conn = model.get_connection();
-            let sql = SqlBuilder::delete_from(APP_DLDATA_NAME2).sql().unwrap();
+            let sql = format!("DELETE FROM {}", APP_DLDATA_NAME2);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(APP_ULDATA_NAME2).sql().unwrap();
+            let sql = format!("DELETE FROM {}", APP_ULDATA_NAME2);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(NET_DLDATA_NAME2).sql().unwrap();
+            let sql = format!("DELETE FROM {}", NET_DLDATA_NAME2);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(NET_ULDATA_NAME2).sql().unwrap();
+            let sql = format!("DELETE FROM {}", NET_ULDATA_NAME2);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(COREMGR_OPDATA_NAME2).sql().unwrap();
+            let sql = format!("DELETE FROM {}", COREMGR_OPDATA_NAME2);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
         });
     }

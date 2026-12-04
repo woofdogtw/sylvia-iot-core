@@ -16,6 +16,10 @@ pub struct ManagementOpts {
     pub api_key: String,
     /// Management plugin API secret.
     pub api_secret: String,
+    /// Management API scheme.
+    pub api_scheme: String,
+    /// Management API port.
+    pub api_port: u16,
 }
 
 /// Statistics.
@@ -112,8 +116,8 @@ pub async fn post_user(
     is_superuser: bool,
 ) -> Result<(), ErrResp> {
     let uri = format!(
-        "http://{}:18083/api/v5/authentication/{}/users",
-        hostname, AUTH_ID
+        "{}://{}:{}/api/v5/authentication/{}/users",
+        opts.api_scheme, hostname, opts.api_port, AUTH_ID
     );
     let req = match client
         .request(Method::POST, uri)
@@ -156,8 +160,8 @@ pub async fn put_user(
     password: &str,
 ) -> Result<(), ErrResp> {
     let uri = format!(
-        "http://{}:18083/api/v5/authentication/{}/users/{}",
-        hostname, AUTH_ID, username
+        "{}://{}:{}/api/v5/authentication/{}/users/{}",
+        opts.api_scheme, hostname, opts.api_port, AUTH_ID, username
     );
     let req = match client
         .request(Method::PUT, uri)
@@ -194,8 +198,8 @@ pub async fn delete_user(
     username: &str,
 ) -> Result<(), ErrResp> {
     let uri = format!(
-        "http://{}:18083/api/v5/authentication/{}/users/{}",
-        hostname, AUTH_ID, username
+        "{}://{}:{}/api/v5/authentication/{}/users/{}",
+        opts.api_scheme, hostname, opts.api_port, AUTH_ID, username
     );
     let req = match client
         .request(Method::DELETE, uri)
@@ -232,8 +236,8 @@ pub async fn post_acl(
     username: &str,
 ) -> Result<(), ErrResp> {
     let uri = format!(
-        "http://{}:18083/api/v5/authorization/sources/built_in_database/rules/users",
-        hostname
+        "{}://{}:{}/api/v5/authorization/sources/built_in_database/rules/users",
+        opts.api_scheme, hostname, opts.api_port
     );
     let rules = match q_type {
         QueueType::Application => vec![
@@ -346,8 +350,8 @@ pub async fn delete_acl(
     username: &str,
 ) -> Result<(), ErrResp> {
     let uri = format!(
-        "http://{}:18083/api/v5/authorization/sources/built_in_database/rules/users/{}",
-        hostname, username
+        "{}://{}:{}/api/v5/authorization/sources/built_in_database/rules/users/{}",
+        opts.api_scheme, hostname, opts.api_port, username
     );
     let req = match client
         .request(Method::DELETE, uri)
@@ -386,7 +390,10 @@ pub async fn publish_message(
     queue: &str,     // uldata,dldata
     payload: String, // Base64
 ) -> Result<(), ErrResp> {
-    let uri = format!("http://{}:18083/api/v5/publish", hostname);
+    let uri = format!(
+        "{}://{}:{}/api/v5/publish",
+        opts.api_scheme, hostname, opts.api_port
+    );
     let body = PostPublishBody {
         topic: format!("broker.{}.{}", username, queue),
         clientid: format!("sylvia-{}", randomstring(12)),
@@ -429,7 +436,10 @@ pub async fn post_topic_metrics(
     q_type: QueueType,
     username: &str,
 ) -> Result<(), ErrResp> {
-    let uri = format!("http://{}:18083/api/v5/mqtt/topic_metrics", hostname);
+    let uri = format!(
+        "{}://{}:{}/api/v5/mqtt/topic_metrics",
+        opts.api_scheme, hostname, opts.api_port
+    );
     let q_name_prefix = format!("broker.{}.", username);
     let queues = match q_type {
         QueueType::Application => vec!["uldata", "dldata", "dldata-resp", "dldata-result"],
@@ -497,8 +507,8 @@ pub async fn delete_topic_metrics(
     username: &str,
 ) -> Result<(), ErrResp> {
     let uri_prefix = format!(
-        "http://{}:18083/api/v5/mqtt/topic_metrics/broker.{}.",
-        hostname, username
+        "{}://{}:{}/api/v5/mqtt/topic_metrics/broker.{}.",
+        opts.api_scheme, hostname, opts.api_port, username
     );
     let queues = match q_type {
         QueueType::Application => vec!["uldata", "dldata", "dldata-resp", "dldata-result"],
@@ -546,8 +556,8 @@ pub async fn stats(
 ) -> Result<Stats, ErrResp> {
     let queue_name = format!("broker.{}.{}", username, queue);
     let uri = format!(
-        "http://{}:18083/api/v5/subscriptions?topic={}",
-        hostname, queue_name
+        "{}://{}:{}/api/v5/subscriptions?topic={}",
+        opts.api_scheme, hostname, opts.api_port, queue_name
     );
     let req = match client
         .request(Method::GET, uri)
@@ -589,8 +599,8 @@ pub async fn stats(
     };
 
     let uri = format!(
-        "http://{}:18083/api/v5/mqtt/topic_metrics/{}",
-        hostname, queue_name
+        "{}://{}:{}/api/v5/mqtt/topic_metrics/{}",
+        opts.api_scheme, hostname, opts.api_port, queue_name
     );
     let req = match client
         .request(Method::GET, uri.as_str())

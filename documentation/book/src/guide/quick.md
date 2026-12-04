@@ -28,8 +28,8 @@ sudo usermod -aG docker $USER
 Start the services (versions and data storage folders can be adjusted as needed):
 
 ```shell
-export MONGODB_VER=8.2.2
-export RABBITMQ_VER=4.2.0
+export MONGODB_VER=9.0.8
+export RABBITMQ_VER=4.4.0
 export EMQX_VER=6.3.3
 
 export MONGODB_DIR=$HOME/db/mongodb
@@ -228,25 +228,27 @@ You can install mosquitto CLI with the following command:
 sudo apt -y install mosquitto-clients
 ```
 
+> rumqttd only accepts MQTT 5 connections, so the following commands use `-V 5`.
+
 Open a shell to subscribe to the application topic (format:
 `broker.application.[unit-code].[app-code].uldata`):
 
 ```shell
-mosquitto_sub -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
+mosquitto_sub -V 5 -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
 ```
 
 Open another shell to simulate the network system sending device data (topic format:
 `broker.network.[unit-code].[net-code].uldata`):
 
 ```shell
-mosquitto_pub -u test-net-mqtt -P password -t broker.network.demo.test-net-mqtt.uldata -m '{"time":"2023-07-08T06:55:02.000Z","networkAddr":"01000461","data":"74657374"}'
+mosquitto_pub -V 5 -u test-net-mqtt -P password -t broker.network.demo.test-net-mqtt.uldata -m '{"time":"2023-07-08T06:55:02.000Z","networkAddr":"01000461","data":"74657374"}'
 ```
 
 At this point, you should see the following screen in the subscribed shell (the content may be
 slightly different):
 
 ```
-$ mosquitto_sub -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
+$ mosquitto_sub -V 5 -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
 {"dataId":"1688799672075-iJ4YQeQ5Lyv4","time":"2023-07-08T06:55:02.000Z","pub":"2023-07-08T07:01:12.075Z","deviceId":"1688798563252-aWcZVRML","networkId":"1688798370824-RwAbBDFh","networkCode":"test-net-mqtt","networkAddr":"01000461","isPublic":true,"profile":"","data":"74657374"}
 ```
 

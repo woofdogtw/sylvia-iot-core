@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::Utc;
+use jiff::Timestamp;
 use laboratory::{Suite, describe};
 
 use sylvia_iot_auth::models::Model;
@@ -33,6 +33,7 @@ use dldata_buffer::api as dldatabufferapi;
 use network::api as networkapi;
 use network_route::api as networkrouteapi;
 use unit::api as unitapi;
+use unit::member as unitmember;
 
 pub const STATE: &'static str = "routes/v1";
 const TOKEN_MANAGER: &'static str = "TOKEN_MANAGER";
@@ -676,6 +677,28 @@ pub fn suite(db_engine: &'static str, cache_engine: &'static str) -> Suite<TestS
                 "DELETE /unit/user/{userId} with invalid permission",
                 unitapi::delete_user_invalid_perm,
             );
+            context.it("POST /unit/{unitId}/invite", unitmember::post_invite);
+            context.it(
+                "GET /unit/{unitId}/invite/list",
+                unitmember::get_invite_list,
+            );
+            context.it(
+                "DELETE /unit/{unitId}/invite/{inviteId}",
+                unitmember::delete_invite,
+            );
+            context.it("POST /unit/join", unitmember::post_join);
+            context.it(
+                "DELETE /unit/{unitId}/member/{userId}",
+                unitmember::delete_member,
+            );
+            context.it(
+                "DELETE /unit/member/{userId}",
+                unitmember::delete_member_user,
+            );
+            context.it(
+                "unit invitation and member APIs with invalid token",
+                unitmember::invalid_token,
+            );
 
             context.after_each(after_each_fn);
         });
@@ -705,6 +728,7 @@ pub fn suite(db_engine: &'static str, cache_engine: &'static str) -> Suite<TestS
 
         context.describe("control channel", |context| {
             context.it("wrong payload format", control::test_wrong_data);
+            context.it("JSON payload of previous versions", control::test_json_data);
 
             context.after_each(control::after_each_fn);
         });
@@ -844,7 +868,7 @@ fn create_users_tokens(state: &mut HashMap<&'static str, TestState>) -> () {
     let runtime = state.runtime.as_ref().unwrap();
     let auth_db = state.auth_db.as_ref().unwrap();
 
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let mut roles = HashMap::<String, bool>::new();
     roles.insert(Role::MANAGER.to_string(), true);

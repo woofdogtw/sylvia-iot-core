@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::super::dldata_buffer::{
     Cursor, DlDataBuffer, DlDataBufferModel, ListOptions, ListQueryCond, QueryCond, SortKey,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -142,8 +143,8 @@ impl DlDataBufferModel for Model {
                 network_id: data.network_id,
                 network_addr: data.network_addr,
                 device_id: data.device_id,
-                created_at: data.created_at.into(),
-                expired_at: data.expired_at.into(),
+                created_at: from_bson_time(&data.created_at),
+                expired_at: from_bson_time(&data.expired_at),
             }));
         }
         Ok(None)
@@ -159,8 +160,8 @@ impl DlDataBufferModel for Model {
             network_id: dldata.network_id.clone(),
             network_addr: dldata.network_addr.clone(),
             device_id: dldata.device_id.clone(),
-            created_at: dldata.created_at.into(),
-            expired_at: dldata.expired_at.into(),
+            created_at: to_bson_time(&dldata.created_at),
+            expired_at: to_bson_time(&dldata.expired_at),
         };
         self.conn
             .collection::<Schema>(COL_NAME)
@@ -200,8 +201,8 @@ impl Cursor for DbCursor {
                 network_id: item.network_id,
                 network_addr: item.network_addr,
                 device_id: item.device_id,
-                created_at: item.created_at.into(),
-                expired_at: item.expired_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                expired_at: from_bson_time(&item.expired_at),
             }));
         }
         Ok(None)

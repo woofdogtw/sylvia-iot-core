@@ -58,6 +58,12 @@ pub struct RabbitMq {
     pub length: Option<usize>,
     /// Available hosts. None or empty means unlimited.
     pub hosts: Option<Vec<MqHost>>,
+    /// Management API scheme: `http` or `https`. Default is **http**.
+    #[serde(rename = "apiScheme")]
+    pub api_scheme: Option<String>,
+    /// Management API port. Default is **15672**.
+    #[serde(rename = "apiPort")]
+    pub api_port: Option<u16>,
 }
 
 /// Configurations for EMQX.
@@ -71,6 +77,12 @@ pub struct Emqx {
     pub api_secret: Option<String>,
     /// Available hosts. None or empty means unlimited.
     pub hosts: Option<Vec<MqHost>>,
+    /// Management API scheme: `http` or `https`. Default is **http**.
+    #[serde(rename = "apiScheme")]
+    pub api_scheme: Option<String>,
+    /// Management API port. Default is **18083**.
+    #[serde(rename = "apiPort")]
+    pub api_port: Option<u16>,
 }
 
 /// Configurations for rumqttd.
@@ -129,6 +141,10 @@ pub const DEF_RABBITMQ_USERNAME: &'static str = "guest";
 pub const DEF_RABBITMQ_PASSWORD: &'static str = "guest";
 pub const DEF_EMQX_API_KEY: &'static str = "";
 pub const DEF_EMQX_API_SECRET: &'static str = "";
+pub const DEF_RABBITMQ_API_SCHEME: &'static str = "http";
+pub const DEF_RABBITMQ_API_PORT: u16 = 15672;
+pub const DEF_EMQX_API_SCHEME: &'static str = "http";
+pub const DEF_EMQX_API_PORT: u16 = 18083;
 pub const DEF_RUMQTTD_MQTT_PORT: u16 = 1883;
 pub const DEF_RUMQTTD_MQTTS_PORT: u16 = 8883;
 pub const DEF_RUMQTTD_CONSOLE_PORT: u16 = 18083;
@@ -196,6 +212,20 @@ pub fn reg_args(cmd: Command) -> Command {
             .num_args(1),
     )
     .arg(
+        Arg::new("coremgr.mq.rabbitmq.apischeme")
+            .long("coremgr.mq.rabbitmq.apischeme")
+            .help("RabbitMQ configurations: management API scheme")
+            .num_args(1)
+            .value_parser(["http", "https"]),
+    )
+    .arg(
+        Arg::new("coremgr.mq.rabbitmq.apiport")
+            .long("coremgr.mq.rabbitmq.apiport")
+            .help("RabbitMQ configurations: management API port")
+            .num_args(1)
+            .value_parser(RangedU64ValueParser::<u64>::new().range(1..=65535)),
+    )
+    .arg(
         Arg::new("coremgr.mq.emqx.apikey")
             .long("coremgr.mq.emqx.apikey")
             .help("EMQX configurations: management API key")
@@ -212,6 +242,20 @@ pub fn reg_args(cmd: Command) -> Command {
             .long("coremgr.mq.emqx.hosts")
             .help("EMQX hosts")
             .num_args(1),
+    )
+    .arg(
+        Arg::new("coremgr.mq.emqx.apischeme")
+            .long("coremgr.mq.emqx.apischeme")
+            .help("EMQX configurations: management API scheme")
+            .num_args(1)
+            .value_parser(["http", "https"]),
+    )
+    .arg(
+        Arg::new("coremgr.mq.emqx.apiport")
+            .long("coremgr.mq.emqx.apiport")
+            .help("EMQX configurations: management API port")
+            .num_args(1)
+            .value_parser(RangedU64ValueParser::<u64>::new().range(1..=65535)),
     )
     .arg(
         Arg::new("coremgr.mq.rumqttd.mqtt-port")
@@ -328,6 +372,23 @@ pub fn read_args(args: &ArgMatches) -> Config {
                     },
                     Some(v) => parse_hosts("--coremgr.mq.rabbitmq.hosts", v.as_str()),
                 },
+                api_scheme: match args.get_one::<String>("coremgr.mq.rabbitmq.apischeme") {
+                    None => match env::var("COREMGR_MQ_RABBITMQ_APISCHEME") {
+                        Err(_) => None,
+                        Ok(v) => Some(v),
+                    },
+                    Some(v) => Some(v.clone()),
+                },
+                api_port: match args.get_one::<u64>("coremgr.mq.rabbitmq.apiport") {
+                    None => match env::var("COREMGR_MQ_RABBITMQ_APIPORT") {
+                        Err(_) => None,
+                        Ok(v) => match v.parse::<u16>() {
+                            Err(_) => None,
+                            Ok(v) => Some(v),
+                        },
+                    },
+                    Some(v) => Some(*v as u16),
+                },
             }),
             emqx: Some(Emqx {
                 api_key: match args.get_one::<String>("coremgr.mq.emqx.apikey") {
@@ -350,6 +411,23 @@ pub fn read_args(args: &ArgMatches) -> Config {
                         Ok(v) => parse_hosts("COREMGR_MQ_EMQX_HOSTS", v.as_str()),
                     },
                     Some(v) => parse_hosts("--coremgr.mq.emqx.hosts", v.as_str()),
+                },
+                api_scheme: match args.get_one::<String>("coremgr.mq.emqx.apischeme") {
+                    None => match env::var("COREMGR_MQ_EMQX_APISCHEME") {
+                        Err(_) => None,
+                        Ok(v) => Some(v),
+                    },
+                    Some(v) => Some(v.clone()),
+                },
+                api_port: match args.get_one::<u64>("coremgr.mq.emqx.apiport") {
+                    None => match env::var("COREMGR_MQ_EMQX_APIPORT") {
+                        Err(_) => None,
+                        Ok(v) => match v.parse::<u16>() {
+                            Err(_) => None,
+                            Ok(v) => Some(v),
+                        },
+                    },
+                    Some(v) => Some(*v as u16),
                 },
             }),
             rumqttd: Some(Rumqttd {
@@ -448,11 +526,15 @@ pub fn apply_default(config: &Config) -> Config {
                     ttl: None,
                     length: None,
                     hosts: None,
+                    api_scheme: Some(DEF_RABBITMQ_API_SCHEME.to_string()),
+                    api_port: Some(DEF_RABBITMQ_API_PORT),
                 }),
                 emqx: Some(Emqx {
                     api_key: Some(DEF_EMQX_API_KEY.to_string()),
                     api_secret: Some(DEF_EMQX_API_SECRET.to_string()),
                     hosts: None,
+                    api_scheme: Some(DEF_EMQX_API_SCHEME.to_string()),
+                    api_port: Some(DEF_EMQX_API_PORT),
                 }),
                 rumqttd: Some(Rumqttd {
                     mqtt_port: Some(DEF_RUMQTTD_MQTT_PORT),
@@ -491,6 +573,8 @@ pub fn apply_default(config: &Config) -> Config {
                         ttl: None,
                         length: None,
                         hosts: None,
+                        api_scheme: Some(DEF_RABBITMQ_API_SCHEME.to_string()),
+                        api_port: Some(DEF_RABBITMQ_API_PORT),
                     }),
                     Some(rabbitmq) => Some(RabbitMq {
                         username: match rabbitmq.username.as_ref() {
@@ -507,6 +591,14 @@ pub fn apply_default(config: &Config) -> Config {
                             None => None,
                             Some(hosts) => Some(hosts.clone()),
                         },
+                        api_scheme: match rabbitmq.api_scheme.as_deref() {
+                            Some(scheme @ ("http" | "https")) => Some(scheme.to_string()),
+                            _ => Some(DEF_RABBITMQ_API_SCHEME.to_string()),
+                        },
+                        api_port: match rabbitmq.api_port {
+                            None | Some(0) => Some(DEF_RABBITMQ_API_PORT),
+                            Some(port) => Some(port),
+                        },
                     }),
                 },
                 emqx: match mq.emqx.as_ref() {
@@ -514,6 +606,8 @@ pub fn apply_default(config: &Config) -> Config {
                         api_key: Some(DEF_EMQX_API_KEY.to_string()),
                         api_secret: Some(DEF_EMQX_API_SECRET.to_string()),
                         hosts: None,
+                        api_scheme: Some(DEF_EMQX_API_SCHEME.to_string()),
+                        api_port: Some(DEF_EMQX_API_PORT),
                     }),
                     Some(emqx) => Some(Emqx {
                         api_key: match emqx.api_key.as_ref() {
@@ -527,6 +621,14 @@ pub fn apply_default(config: &Config) -> Config {
                         hosts: match emqx.hosts.as_ref() {
                             None => None,
                             Some(hosts) => Some(hosts.clone()),
+                        },
+                        api_scheme: match emqx.api_scheme.as_deref() {
+                            Some(scheme @ ("http" | "https")) => Some(scheme.to_string()),
+                            _ => Some(DEF_EMQX_API_SCHEME.to_string()),
+                        },
+                        api_port: match emqx.api_port {
+                            None | Some(0) => Some(DEF_EMQX_API_PORT),
+                            Some(port) => Some(port),
                         },
                     }),
                 },

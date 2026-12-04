@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::expect;
 use reqwest;
 use serde::Deserialize;
@@ -36,7 +36,7 @@ use sylvia_iot_broker::{
     },
     routes,
 };
-use sylvia_iot_corelib::{constants::DbEngine, err, strings};
+use sylvia_iot_corelib::{constants::DbEngine, err, msg::Format, strings};
 
 use crate::{TestState, WAIT_COUNT, WAIT_TICK};
 
@@ -48,7 +48,7 @@ pub struct ApiError {
 
 const DATA_EXPIRES: i64 = 3_600_000_000_000; // nanoseconds.
 
-pub fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>) -> User {
+pub fn create_user(name: &str, time: Timestamp, roles: HashMap<String, bool>) -> User {
     User {
         user_id: name.to_string(),
         account: name.to_string(),
@@ -66,7 +66,7 @@ pub fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>
 }
 
 pub fn create_client(name: &str, user_id: &str, secret: Option<String>) -> Client {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Client {
         client_id: name.to_string(),
         created_at: now,
@@ -81,7 +81,7 @@ pub fn create_client(name: &str, user_id: &str, secret: Option<String>) -> Clien
 }
 
 pub fn create_token(token: &str, user_id: &str, client_id: &str) -> AccessToken {
-    let expires_at = Utc.timestamp_nanos((Utc::now().timestamp() + 3600) * 1000000000);
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(1);
     AccessToken {
         access_token: token.to_string(),
         refresh_token: None,
@@ -94,7 +94,7 @@ pub fn create_token(token: &str, user_id: &str, client_id: &str) -> AccessToken 
 }
 
 pub fn create_unit(name: &str, owner_id: &str) -> Unit {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Unit {
         unit_id: name.to_string(),
         code: name.to_string(),
@@ -108,8 +108,9 @@ pub fn create_unit(name: &str, owner_id: &str) -> Unit {
 }
 
 pub fn create_application(name: &str, host: &str, unit_id: &str) -> Application {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Application {
+        format: Format::Json,
         application_id: name.to_string(),
         code: name.to_string(),
         unit_id: unit_id.to_string(),
@@ -124,8 +125,9 @@ pub fn create_application(name: &str, host: &str, unit_id: &str) -> Application 
 
 /// Empty unit_id means public network.
 pub fn create_network(name: &str, host: &str, unit_id: &str) -> Network {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Network {
+        format: Format::Json,
         network_id: name.to_string(),
         code: name.to_string(),
         unit_id: match unit_id.len() {
@@ -151,7 +153,7 @@ pub fn create_device(
     is_public: bool,
     profile: &str,
 ) -> Device {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Device {
         device_id: addr.to_string(),
         unit_id: unit.to_string(),
@@ -178,7 +180,7 @@ pub fn create_device_route(
     addr: &str,
     profile: &str,
 ) -> DeviceRoute {
-    let now = Utc::now();
+    let now = Timestamp::now();
     DeviceRoute {
         route_id: id.to_string(),
         unit_id: unit.to_string(),
@@ -201,7 +203,7 @@ pub fn create_network_route(
     application: &str,
     network: &str,
 ) -> NetworkRoute {
-    let now = Utc::now();
+    let now = Timestamp::now();
     NetworkRoute {
         route_id: id.to_string(),
         unit_id: unit.to_string(),
@@ -221,11 +223,7 @@ pub fn create_dldata_buffer(
     network: &str,
     addr: &str,
 ) -> DlDataBuffer {
-    let now = Utc::now();
-    let ts_nanos = match now.timestamp_nanos_opt() {
-        None => i64::MAX,
-        Some(ts) => ts,
-    };
+    let now = Timestamp::now();
     DlDataBuffer {
         data_id: id.to_string(),
         unit_id: unit.to_string(),
@@ -236,7 +234,7 @@ pub fn create_dldata_buffer(
         network_addr: addr.to_string(),
         device_id: addr.to_string(),
         created_at: now,
-        expired_at: Utc.timestamp_nanos(ts_nanos + DATA_EXPIRES),
+        expired_at: now + SignedDuration::from_nanos(DATA_EXPIRES),
     }
 }
 
@@ -766,7 +764,9 @@ pub fn new_state(
         },
         ..Default::default()
     };
-    let state = match runtime.block_on(async { routes::new_state("/broker", &conf).await }) {
+    let state = match runtime
+        .block_on(async { routes::new_state("/broker", &conf, &Default::default()).await })
+    {
         Err(e) => panic!("create route state error: {}", e),
         Ok(state) => state,
     };

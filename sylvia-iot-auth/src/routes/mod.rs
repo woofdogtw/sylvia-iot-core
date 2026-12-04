@@ -1,15 +1,20 @@
-use std::{collections::HashMap, error::Error as StdError, sync::Arc};
+use std::{collections::HashMap, error::Error as StdError, sync::Arc, time::Duration};
 
 use axum::Router;
 
 use sylvia_iot_corelib::constants::DbEngine;
 
 use crate::{
-    libs::config::{self, Config},
+    libs::{
+        config::{self, Config},
+        limiter::LoginLimiter,
+        user,
+    },
     models::{self, ConnOptions, Model, MongoDbOptions, SqliteOptions},
 };
 
 pub mod oauth2;
+pub mod telemetry;
 mod v1;
 
 /// The resources used by this service.
@@ -28,6 +33,8 @@ pub struct State {
     pub templates: HashMap<String, String>,
     /// The database model.
     pub model: Arc<dyn Model>,
+    /// The login attempt limiter.
+    pub login_limiter: Arc<LoginLimiter>,
 }
 
 /// The sylvia-iot module specific error codes in addition to standard
@@ -39,7 +46,7 @@ impl ErrReq {
     pub const USER_NOT_EXIST: (u16, &'static str) = (400, "err_auth_user_not_exist");
 }
 
-/// To create resources for the service.
+/// To create resources for the service and start the task to delete expired unverified users.
 pub async fn new_state(
     scope_path: &'static str,
     conf: &Config,
@@ -62,6 +69,18 @@ pub async fn new_state(
         }
     };
     let model = models::new(&db_opts).await?;
+    let login = conf.login.as_ref().unwrap();
+    let login_limiter = LoginLimiter::new(
+        login.trusted_proxies.as_ref().unwrap(),
+        login.account_max_failures.unwrap(),
+        login.ip_max_attempts.unwrap(),
+    )?;
+    let unverified_user = conf.unverified_user.as_ref().unwrap();
+    user::spawn_cleanup(
+        model.clone(),
+        Duration::from_secs(unverified_user.retention.unwrap()),
+        Duration::from_secs(unverified_user.interval.unwrap()),
+    );
     Ok(State {
         scope_path: match scope_path.len() {
             0 => "/",
@@ -70,6 +89,7 @@ pub async fn new_state(
         api_scopes: conf.api_scopes.as_ref().unwrap().clone(),
         templates: conf.templates.as_ref().unwrap().clone(),
         model,
+        login_limiter: Arc::new(login_limiter),
     })
 }
 

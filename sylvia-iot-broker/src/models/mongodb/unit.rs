@@ -2,6 +2,7 @@ use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
 use futures::TryStreamExt;
+use jiff::Timestamp;
 use mongodb::{
     Cursor as MongoDbCursor, Database,
     action::Find,
@@ -15,6 +16,7 @@ use super::super::unit::{
     Cursor, ListOptions, ListQueryCond, QueryCond, SortKey, Unit, UnitModel, UpdateQueryCond,
     Updates,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -130,8 +132,8 @@ impl UnitModel for Model {
             return Ok(Some(Unit {
                 unit_id: item.unit_id,
                 code: item.code,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 owner_id: item.owner_id,
                 member_ids: item.member_ids,
                 name: item.name,
@@ -145,8 +147,8 @@ impl UnitModel for Model {
         let item = Schema {
             unit_id: unit.unit_id.clone(),
             code: unit.code.clone(),
-            created_at: unit.created_at.into(),
-            modified_at: unit.modified_at.into(),
+            created_at: to_bson_time(&unit.created_at),
+            modified_at: to_bson_time(&unit.modified_at),
             owner_id: unit.owner_id.clone(),
             member_ids: unit.member_ids.clone(),
             name: unit.name.clone(),
@@ -182,6 +184,46 @@ impl UnitModel for Model {
         }
         return Ok(());
     }
+
+    async fn add_member(
+        &self,
+        unit_id: &str,
+        user_id: &str,
+        modified_at: Timestamp,
+    ) -> Result<bool, Box<dyn StdError>> {
+        let filter = doc! {"unitId": unit_id, "memberIds": {"$ne": user_id}};
+        let updates = doc! {
+            "$push": {"memberIds": user_id},
+            "$set": {"modifiedAt": to_bson_time(&modified_at)},
+        };
+        let result = self
+            .conn
+            .collection::<Schema>(COL_NAME)
+            .update_one(filter, updates)
+            .await?;
+        Ok(result.modified_count > 0)
+    }
+
+    async fn del_member(
+        &self,
+        unit_id: Option<&str>,
+        user_id: &str,
+        modified_at: Timestamp,
+    ) -> Result<(), Box<dyn StdError>> {
+        let mut filter = doc! {"memberIds": user_id, "ownerId": {"$ne": user_id}};
+        if let Some(unit_id) = unit_id {
+            filter.insert("unitId", unit_id);
+        }
+        let updates = doc! {
+            "$pull": {"memberIds": user_id},
+            "$set": {"modifiedAt": to_bson_time(&modified_at)},
+        };
+        self.conn
+            .collection::<Schema>(COL_NAME)
+            .update_many(filter, updates)
+            .await?;
+        Ok(())
+    }
 }
 
 impl DbCursor {
@@ -199,8 +241,8 @@ impl Cursor for DbCursor {
             return Ok(Some(Unit {
                 unit_id: item.unit_id,
                 code: item.code,
-                created_at: item.created_at.into(),
-                modified_at: item.modified_at.into(),
+                created_at: from_bson_time(&item.created_at),
+                modified_at: from_bson_time(&item.modified_at),
                 owner_id: item.owner_id,
                 member_ids: item.member_ids,
                 name: item.name,
@@ -309,10 +351,7 @@ fn get_update_doc(updates: &Updates) -> Option<Document> {
     let mut count = 0;
     let mut document = Document::new();
     if let Some(value) = updates.modified_at.as_ref() {
-        document.insert(
-            "modifiedAt",
-            DateTime::from_millis(value.timestamp_millis()),
-        );
+        document.insert("modifiedAt", to_bson_time(value));
         count += 1;
     }
     if let Some(value) = updates.owner_id {

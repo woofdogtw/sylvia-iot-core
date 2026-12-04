@@ -1,4 +1,4 @@
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::expect;
 use tokio::runtime::Runtime;
 
@@ -6,10 +6,11 @@ use sylvia_iot_broker::models::device_route::{
     DeviceRoute, DeviceRouteModel, ListOptions, ListQueryCond, QueryCond, SortCond, SortKey,
     UpdateQueryCond, Updates,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let route = DeviceRoute {
         route_id: "route_id_add".to_string(),
         unit_id: "unit_id_add".to_string(),
@@ -40,7 +41,7 @@ pub fn add(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String
 
 /// Test `add()` with duplicate key.
 pub fn add_dup(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut route = DeviceRoute {
         route_id: "route_id_add".to_string(),
         unit_id: "unit_id_add".to_string(),
@@ -76,7 +77,7 @@ pub fn add_dup(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), St
 pub fn add_bulk(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
     let mut routes = vec![];
     for i in 0..100 {
-        let now = Utc::now().trunc_subsecs(3);
+        let now = timestamp::now_ms();
         let route = DeviceRoute {
             route_id: format!("route_id{:#03}", i),
             unit_id: "unit_id_bulk".to_string(),
@@ -109,7 +110,7 @@ pub fn add_bulk(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), S
         }
     }
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     routes.push(DeviceRoute {
         route_id: format!("route_id100"),
         unit_id: "unit_id_bulk".to_string(),
@@ -162,7 +163,7 @@ pub fn add_bulk(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), S
 
 /// Test `del()` by specifying a route ID.
 pub fn del_by_route_id(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let route_id_del = "route_id_del";
     let route_id_not_del = "route_id_not_del";
     let mut route = DeviceRoute {
@@ -211,7 +212,7 @@ pub fn del_by_route_id(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Resul
 
 /// Test `del()` twice.
 pub fn del_twice(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let route_id_del = "route_id_del";
     let route = DeviceRoute {
         route_id: route_id_del.to_string(),
@@ -243,7 +244,7 @@ pub fn del_twice(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), 
 
 /// Test `del()` by specifying a unit ID.
 pub fn del_by_unit_id(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let route_id_del1 = "route_id_del1";
     let route_id_del2 = "route_id_del2";
     let route_id_not_del = "route_id_not_del";
@@ -315,7 +316,7 @@ pub fn del_by_unit_id(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result
 
 /// Test `del()` by specifying a pair of unit ID and route ID.
 pub fn del_by_unit_route(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let route_id_del = "route_id_del";
     let route_id_not_del = "route_id_not_del";
     let mut route = DeviceRoute {
@@ -367,7 +368,7 @@ pub fn del_by_application_id(
     runtime: &Runtime,
     model: &dyn DeviceRouteModel,
 ) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let route_id_del1 = "route_id_del1";
     let route_id_del2 = "route_id_del2";
     let route_id_not_del = "route_id_not_del";
@@ -438,7 +439,7 @@ pub fn del_by_application_id(
 
 /// Test `del()` by specifying a network ID.
 pub fn del_by_network_id(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let route_id_del1 = "route_id_del1";
     let route_id_del2 = "route_id_del2";
     let route_id_not_del = "route_id_not_del";
@@ -509,7 +510,7 @@ pub fn del_by_network_id(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Res
 
 /// Test `del()` by specifying a device ID.
 pub fn del_by_device_id(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let route_id_del1 = "route_id_del1";
     let route_id_del2 = "route_id_del2";
     let route_id_not_del = "route_id_not_del";
@@ -582,7 +583,7 @@ pub fn del_by_device_id(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Resu
 pub fn del_by_network_addrs(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
     let mut routes = vec![];
     for i in 0..100 {
-        let now = Utc::now().trunc_subsecs(3);
+        let now = timestamp::now_ms();
         let route = DeviceRoute {
             route_id: format!("route_id{:#03}", i),
             unit_id: "unit_id_bulk".to_string(),
@@ -672,7 +673,7 @@ pub fn del_by_network_addrs(runtime: &Runtime, model: &dyn DeviceRouteModel) -> 
 
 /// Test `update()`.
 pub fn update(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let route_id_update1 = "route_id_update1";
     let route_id_update2 = "route_id_update2";
     let route_id_not_update1 = "route_id_not_update1";
@@ -711,7 +712,7 @@ pub fn update(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), Str
     let update_cond = UpdateQueryCond {
         device_id: "device_id_update",
     };
-    let modified_at = now + TimeDelta::try_milliseconds(1).unwrap();
+    let modified_at = now + SignedDuration::from_millis(1);
     let updates = Updates {
         profile: Some(""),
         modified_at: Some(modified_at),
@@ -767,7 +768,7 @@ pub fn update_not_exist(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Resu
         device_id: "device_id_not_exist",
     };
     let updates = Updates {
-        modified_at: Some(Utc::now()),
+        modified_at: Some(Timestamp::now()),
         ..Default::default()
     };
     if let Err(e) = runtime.block_on(async { model.update(&cond, &updates).await }) {
@@ -793,7 +794,7 @@ pub fn update_invalid(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result
 
 /// Test `count()`.
 pub fn count(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut route = DeviceRoute {
         route_id: "route_id_count1_1".to_string(),
         unit_id: "unit_id_count".to_string(),
@@ -1143,7 +1144,7 @@ pub fn count(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), Stri
 
 /// Test `list()`.
 pub fn list(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut route = DeviceRoute {
         route_id: "route_id_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),
@@ -1528,7 +1529,7 @@ pub fn list(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), Strin
 
 /// Test `list()` with sorting.
 pub fn list_sort(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let mut now = Utc::now().trunc_subsecs(3);
+    let mut now = timestamp::now_ms();
     let mut route = DeviceRoute {
         route_id: "route_id_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),
@@ -1541,26 +1542,26 @@ pub fn list_sort(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), 
         network_addr: "network_addr_list1_1".to_string(),
         profile: "profile".to_string(),
         created_at: now,
-        modified_at: now + TimeDelta::try_seconds(20).unwrap(),
+        modified_at: now + SignedDuration::from_secs(20),
     };
     if let Err(e) = runtime.block_on(async {
         model.add(&route).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         route.route_id = "route_id_list1_2".to_string();
         route.device_id = "device_id_list1_2".to_string();
         route.network_addr = "network_addr_list1_2".to_string();
         route.created_at = now;
-        route.modified_at = now + TimeDelta::try_seconds(18).unwrap();
+        route.modified_at = now + SignedDuration::from_secs(18);
         model.add(&route).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         route.route_id = "route_id_list1_3".to_string();
         route.device_id = "device_id_list1_3".to_string();
         route.network_id = "network_id_list1_3".to_string();
         route.network_addr = "network_addr_list1_3".to_string();
         route.created_at = now;
-        route.modified_at = now + TimeDelta::try_seconds(16).unwrap();
+        route.modified_at = now + SignedDuration::from_secs(16);
         model.add(&route).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         route.route_id = "route_id_list2_1".to_string();
         route.application_id = "application_id_list2".to_string();
         route.application_code = "application_code_list2".to_string();
@@ -1569,9 +1570,9 @@ pub fn list_sort(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), 
         route.network_code = "network_code_list2".to_string();
         route.network_addr = "network_addr_list2_1".to_string();
         route.created_at = now;
-        route.modified_at = now + TimeDelta::try_seconds(14).unwrap();
+        route.modified_at = now + SignedDuration::from_secs(14);
         model.add(&route).await?;
-        now = now + TimeDelta::try_seconds(1).unwrap();
+        now = now + SignedDuration::from_secs(1);
         route.route_id = "route_id_list3_1".to_string();
         route.unit_id = "unit_id_list3".to_string();
         route.unit_code = "unit_code_list3".to_string();
@@ -1582,7 +1583,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), 
         route.network_code = "network_code_list3".to_string();
         route.network_addr = "network_addr_list3_1".to_string();
         route.created_at = now;
-        route.modified_at = now + TimeDelta::try_seconds(12).unwrap();
+        route.modified_at = now + SignedDuration::from_secs(12);
         model.add(&route).await
     }) {
         return Err(format!("model.add() error: {}", e));
@@ -1822,7 +1823,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), 
 
 /// Test `list()` with offset/limit.
 pub fn list_offset_limit(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut route = DeviceRoute {
         route_id: "route_id_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),
@@ -1923,7 +1924,7 @@ pub fn list_offset_limit(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Res
 
 /// Test `list()` with cursors.
 pub fn list_cursor(runtime: &Runtime, model: &dyn DeviceRouteModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut route = DeviceRoute {
         route_id: "route_id_list1_1".to_string(),
         unit_id: "unit_id_list".to_string(),

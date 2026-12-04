@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::{DateTime, Document, doc};
 use serde::{Deserialize, Serialize};
@@ -9,6 +8,7 @@ use serde_json::{Map, Value};
 use sylvia_iot_broker::models::{Model, network::QueryCond};
 
 use super::{super::common::network as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 /// MongoDB schema.
 #[derive(Debug, Deserialize, Serialize)]
@@ -62,14 +62,14 @@ pub fn get_by_network_id(context: &mut SpecContext<TestState>) -> Result<(), Str
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().network();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         network_id: "network_id_get_none".to_string(),
         code: "code_get_none".to_string(),
         unit_id: None,
         unit_code: None,
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "".to_string(),
         info: Document::new(),
@@ -118,8 +118,8 @@ pub fn get_by_network_id(context: &mut SpecContext<TestState>) -> Result<(), Str
         code: "code_get_some".to_string(),
         unit_id: Some("unit_id_get".to_string()),
         unit_code: Some("unit_code_get".to_string()),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: doc! {
@@ -212,14 +212,14 @@ pub fn get_by_code(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().network();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         network_id: "network_id_get".to_string(),
         code: "code_get".to_string(),
         unit_id: None,
         unit_code: None,
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -272,7 +272,7 @@ pub fn get_by_unit_network(context: &mut SpecContext<TestState>) -> Result<(), S
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().network();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let network_id_get_none = "network_id_get_none";
     let network_id_get_some = "network_id_get_some";
     let network_id_not_get = "network_id_not_get";
@@ -282,8 +282,8 @@ pub fn get_by_unit_network(context: &mut SpecContext<TestState>) -> Result<(), S
         code: "code_get".to_string(),
         unit_id: None,
         unit_code: None,
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -298,8 +298,8 @@ pub fn get_by_unit_network(context: &mut SpecContext<TestState>) -> Result<(), S
         code: "code_get".to_string(),
         unit_id: Some("unit_id_get".to_string()),
         unit_code: Some("unit_code_get".to_string()),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -314,8 +314,8 @@ pub fn get_by_unit_network(context: &mut SpecContext<TestState>) -> Result<(), S
         code: "code_not_get".to_string(),
         unit_id: Some("unit_id_get".to_string()),
         unit_code: Some("unit_code_get".to_string()),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -330,8 +330,8 @@ pub fn get_by_unit_network(context: &mut SpecContext<TestState>) -> Result<(), S
         code: "code_get".to_string(),
         unit_id: Some("unit_id_get_other".to_string()),
         unit_code: Some("unit_code_get_other".to_string()),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         host_uri: "host_uri_get".to_string(),
         name: "name_get".to_string(),
         info: Document::new(),
@@ -407,6 +407,16 @@ pub fn add_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = state.mongodb.as_ref().unwrap().network();
 
     common_test::add_dup(runtime, model)
+}
+
+/// Test `add()`, `get()`, `list()`, `update()` and `del()` with special characters.
+pub fn add_special(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.mongodb.as_ref().unwrap().network();
+
+    common_test::add_special(runtime, model)
 }
 
 /// Test `del()` by specifying a network ID.
@@ -486,7 +496,8 @@ pub fn count(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
     let model = state.mongodb.as_ref().unwrap().network();
 
-    common_test::count(runtime, model)
+    common_test::count(runtime, model)?;
+    common_test::count_nul(runtime, model)
 }
 
 /// Test `list()`.

@@ -45,15 +45,22 @@ pub fn suite(mq_engine: &'static str) -> Suite<TestState> {
             context.it("close()", application::close);
 
             context.it("uldata", application::uldata);
+            context.it("uldata in protobuf", application::uldata_protobuf);
             context.it("uldata with wrong content", application::uldata_wrong);
             context.it("dldata", application::dldata);
+            context.it("dldata in protobuf", application::dldata_protobuf);
             context.it("dldata with wrong content", application::dldata_wrong);
             context.it("dldata-resp", application::dldata_resp);
+            context.it("dldata-resp in protobuf", application::dldata_resp_protobuf);
             context.it(
                 "dldata-resp with wrong content",
                 application::dldata_resp_wrong,
             );
             context.it("dldata-result", application::dldata_result);
+            context.it(
+                "dldata-result in protobuf",
+                application::dldata_result_protobuf,
+            );
             context.it(
                 "dldata-result with wrong content",
                 application::dldata_result_wrong,
@@ -69,15 +76,19 @@ pub fn suite(mq_engine: &'static str) -> Suite<TestState> {
             context.it("close()", network::close);
 
             context.it("uldata", network::uldata);
+            context.it("uldata in protobuf", network::uldata_protobuf);
             context.it("uldata with wrong content", network::uldata_wrong);
             context.it("dldata", network::dldata);
+            context.it("dldata in protobuf", network::dldata_protobuf);
             context.it("dldata with wrong content", network::dldata_wrong);
             context.it("dldata-result", network::dldata_result);
+            context.it("dldata-result in protobuf", network::dldata_result_protobuf);
             context.it(
                 "dldata-result with wrong content",
                 network::dldata_result_wrong,
             );
             context.it("ctrl", network::ctrl);
+            context.it("ctrl in protobuf", network::ctrl_protobuf);
             context.it("ctrl with wrong content", network::ctrl_wrong);
 
             context.after_each(after_each_fn);
@@ -97,35 +108,35 @@ pub fn suite(mq_engine: &'static str) -> Suite<TestState> {
 fn new_connection(runtime: &Runtime, mq_engine: &str) -> Result<Connection, String> {
     match mq_engine {
         MqEngine::RABBITMQ => {
-            let opts = AmqpConnectionOptions {
-                ..Default::default()
-            };
+            let opts = AmqpConnectionOptions::default();
             let mut conn = AmqpConnection::new(opts)?;
             if let Err(e) = conn.connect() {
                 return Err(format!("connect() error: {}", e));
             }
-            for _ in 0..WAIT_COUNT {
-                if conn.status() == Status::Connected {
-                    break;
-                }
-                runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
-            }
+            let mut status = conn.status_watch();
+            let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+            let _ = runtime.block_on(async {
+                matches!(
+                    time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await,
+                    Ok(Ok(_))
+                )
+            });
             Ok(Connection::Amqp(conn, Arc::new(Mutex::new(0))))
         }
         MqEngine::EMQX => {
-            let opts = MqttConnectionOptions {
-                ..Default::default()
-            };
+            let opts = MqttConnectionOptions::default();
             let mut conn = MqttConnection::new(opts)?;
             if let Err(e) = conn.connect() {
                 return Err(format!("connect() error: {}", e));
             }
-            for _ in 0..WAIT_COUNT {
-                if conn.status() == Status::Connected {
-                    break;
-                }
-                runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
-            }
+            let mut status = conn.status_watch();
+            let timeout = Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64);
+            let _ = runtime.block_on(async {
+                matches!(
+                    time::timeout(timeout, status.wait_for(|s| *s == Status::Connected)).await,
+                    Ok(Ok(_))
+                )
+            });
             Ok(Connection::Mqtt(conn, Arc::new(Mutex::new(0))))
         }
         _ => Err(format!("unsupport mq_engine {}", mq_engine)),

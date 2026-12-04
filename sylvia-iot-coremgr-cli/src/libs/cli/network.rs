@@ -24,6 +24,8 @@ struct PostReqData<'a> {
     #[serde(rename = "hostUri")]
     host_uri: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     info: Option<Map<String, Value>>,
@@ -129,6 +131,8 @@ struct GetResData {
     modified_at: String,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    #[serde(default)]
+    format: String,
     name: String,
     info: Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -198,6 +202,13 @@ pub fn reg_args(cmd: Command) -> Command {
                         .help("Host URI [scheme://host]")
                         .num_args(1)
                         .required(true),
+                )
+                .arg(
+                    Arg::new("format")
+                        .long("format")
+                        .help("Message format of queues (default json)")
+                        .num_args(1)
+                        .value_parser(["json", "protobuf"]),
                 )
                 .arg(
                     Arg::new("name")
@@ -507,6 +518,7 @@ async fn add(config: &Config, args: &ArgMatches) -> Result<PostResData, ErrResp>
                 _ => Some(args.get_one::<String>("unitid").unwrap().as_str()),
             },
             host_uri: args.get_one::<String>("host").unwrap(),
+            format: args.get_one::<String>("format").map(|v| v.as_str()),
             name: match args.get_one::<String>("name") {
                 None => None,
                 Some(v) => Some(v.as_str()),

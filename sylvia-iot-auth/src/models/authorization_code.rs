@@ -3,17 +3,19 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 
 /// The item content.
 #[derive(Debug, PartialEq)]
 pub struct AuthorizationCode {
     pub code: String,
-    pub expires_at: DateTime<Utc>,
+    pub expires_at: Timestamp,
     pub redirect_uri: String,
     pub scope: Option<String>,
     pub client_id: String,
     pub user_id: String,
+    /// The PKCE challenge data encoded by oxide-auth.
+    pub pkce: Option<String>,
 }
 
 /// The query condition to get item(s).

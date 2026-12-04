@@ -1,22 +1,30 @@
 use std::{
     error::Error as StdError,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use async_trait::async_trait;
-use rumqttc::{ClientError as RumqttError, Publish, QoS};
+use rumqttc::{
+    AsyncClient as RumqttConnection, ClientError as RumqttError, PubAckReason, Publish,
+    PublishOptions, PublishProperties, PublishResult, QoS,
+};
 use tokio::{
+    sync::{broadcast, watch},
     task::{self, JoinHandle},
     time,
 };
 
 use super::connection::{MqttConnection, PacketHandler};
 use crate::{
-    Error,
+    ERROR_CAPACITY, Error, SharedError, StatusCell,
     connection::{GmqConnection, Status as ConnStatus},
     queue::{
-        EventHandler, GmqQueue, Message, MessageHandler, QUEUE_NAME_PATTERN, Status, name_validate,
+        EventHandler, GmqQueue, Message, MessageHandler, MsgProps, QUEUE_NAME_PATTERN, Status,
+        name_validate,
     },
 };
 
@@ -24,13 +32,15 @@ use crate::{
 #[derive(Clone)]
 pub struct MqttQueue {
     /// Options of the queue.
-    opts: MqttQueueOptions,
+    opts: Arc<MqttQueueOptions>,
+    /// The topic of the queue.
+    topic: Arc<str>,
     /// The associated [`crate::MqttConnection`].
-    conn: Arc<Mutex<MqttConnection>>,
-    /// Maximum packet size in bytes of the associated connection.
-    max_packet_size: usize,
+    conn: Arc<MqttConnection>,
     /// Queue status.
-    status: Arc<Mutex<Status>>,
+    status: StatusCell<Status>,
+    /// The sender of queue errors.
+    errors: broadcast::Sender<Arc<dyn StdError + Send + Sync>>,
     /// The event handler.
     handler: Arc<Mutex<Option<Arc<dyn EventHandler>>>>,
     /// The message handler.
@@ -41,6 +51,7 @@ pub struct MqttQueue {
 
 /// The queue options.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct MqttQueueOptions {
     /// The queue name that is used to map a MQTT topic.
     ///
@@ -60,16 +71,30 @@ pub struct MqttQueueOptions {
     pub reconnect_millis: u64,
     /// Used for `broadcast=false`.
     pub shared_prefix: Option<String>,
+    /// Time in milliseconds to wait for the PUBACK of a reliable sender.
+    ///
+    /// Default or zero value is `10000`.
+    pub confirm_timeout_millis: u64,
 }
 
 /// The MQTT [`Message`] implementation.
 pub struct MqttMessage {
+    /// The associated [`crate::MqttConnection`].
+    conn: Arc<MqttConnection>,
+    /// The client that receives the packet to send the acknowledgement.
+    client: RumqttConnection,
     /// Hold the [`rumqttc::Publish`] instance.
     packet: Publish,
+    /// The broker session generation when receiving the packet.
+    session_gen: u64,
+    /// The packet has been acknowledged.
+    acked: AtomicBool,
 }
 
 /// Default reconnect time in milliseconds.
 const DEF_RECONN_TIME_MS: u64 = 1000;
+/// Default PUBACK timeout in milliseconds.
+const DEF_CONFIRM_TIMEOUT_MS: u64 = 10000;
 
 impl MqttQueue {
     /// Create a queue instance.
@@ -87,12 +112,17 @@ impl MqttQueue {
         if opts.reconnect_millis == 0 {
             opts.reconnect_millis = DEF_RECONN_TIME_MS;
         }
+        if opts.confirm_timeout_millis == 0 {
+            opts.confirm_timeout_millis = DEF_CONFIRM_TIMEOUT_MS;
+        }
+        let topic = gen_topic(&opts);
 
         Ok(MqttQueue {
-            opts,
-            conn: Arc::new(Mutex::new(conn.clone())),
-            max_packet_size: conn.opts.max_packet_size,
-            status: Arc::new(Mutex::new(Status::Closed)),
+            opts: Arc::new(opts),
+            topic: Arc::from(topic),
+            conn: Arc::new(conn.clone()),
+            status: StatusCell::new(Status::Closed),
+            errors: broadcast::channel(ERROR_CAPACITY).0,
             handler: Arc::new(Mutex::new(None)),
             msg_handler: Arc::new(Mutex::new(None)),
             ev_loop: Arc::new(Mutex::new(None)),
@@ -101,9 +131,11 @@ impl MqttQueue {
 
     /// To check if the message can be sent without exceeding the maximum packet size. This can be
     /// used before spawning a task to send the message.
-    pub fn check_msg_size(&self, payload_len: usize) -> Result<(), Error> {
+    pub fn check_msg_size(&self, payload_len: usize, props: &MsgProps) -> Result<(), Error> {
         let topic_len = self.topic().len();
-        match publish_packet_size(topic_len, payload_len, self.qos()) > self.max_packet_size {
+        let max = self.conn.max_outgoing_size();
+        let size = publish_packet_size(topic_len, props_len(props), payload_len, self.qos());
+        match size > max {
             false => Ok(()),
             true => Err(Error::PacketTooLarge),
         }
@@ -111,7 +143,7 @@ impl MqttQueue {
 
     /// To get the associated connection status.
     fn conn_status(&self) -> ConnStatus {
-        self.conn.lock().unwrap().status()
+        self.conn.status()
     }
 
     /// To get the event handler.
@@ -126,23 +158,20 @@ impl MqttQueue {
 
     /// The error handling.
     fn on_error(&self, err: Box<dyn StdError + Send + Sync>) {
+        let err: Arc<dyn StdError + Send + Sync> = Arc::from(err);
+        let _ = self.errors.send(err.clone());
         let handler = { (*self.handler.lock().unwrap()).clone() };
         if let Some(handler) = handler {
             let q = Arc::new(self.clone());
             task::spawn(async move {
-                handler.on_error(q, err).await;
+                handler.on_error(q, Box::new(SharedError(err))).await;
             });
         }
     }
 
     /// To get the associated topic.
-    fn topic(&self) -> String {
-        if self.opts.is_recv && !self.opts.broadcast {
-            if let Some(prefix) = self.opts.shared_prefix.as_ref() {
-                return format!("{}{}", prefix.as_str(), self.opts.name.as_str());
-            }
-        }
-        self.opts.name.clone()
+    fn topic(&self) -> &str {
+        &self.topic
     }
 
     /// To get the associated QoS.
@@ -165,7 +194,15 @@ impl GmqQueue for MqttQueue {
     }
 
     fn status(&self) -> Status {
-        *self.status.lock().unwrap()
+        self.status.get()
+    }
+
+    fn status_watch(&self) -> watch::Receiver<Status> {
+        self.status.subscribe()
+    }
+
+    fn subscribe_errors(&self) -> broadcast::Receiver<Arc<dyn StdError + Send + Sync>> {
+        self.errors.subscribe()
     }
 
     fn set_handler(&mut self, handler: Arc<dyn EventHandler>) {
@@ -190,7 +227,7 @@ impl GmqQueue for MqttQueue {
             if (*task_handle_mutex).is_some() {
                 return Ok(());
             }
-            *self.status.lock().unwrap() = Status::Connecting;
+            self.status.set(Status::Connecting);
             *task_handle_mutex = Some(create_event_loop(self));
         }
         Ok(())
@@ -201,25 +238,17 @@ impl GmqQueue for MqttQueue {
             None => return Ok(()),
             Some(handle) => handle.abort(),
         }
-        {
-            *self.status.lock().unwrap() = Status::Closing;
-        }
+        self.status.set(Status::Closing);
 
-        let raw_conn;
-        {
-            let mut conn = self.conn.lock().unwrap();
-            conn.remove_packet_handler(self.opts.name.as_str());
-            raw_conn = conn.get_raw_connection();
-        }
+        self.conn.remove_packet_handler(self.opts.name.as_str());
+        let raw_conn = self.conn.get_raw_connection();
 
         let mut result: Result<(), RumqttError> = Ok(());
         if let Some(raw_conn) = raw_conn {
             result = raw_conn.unsubscribe(self.topic()).await;
         }
 
-        {
-            *self.status.lock().unwrap() = Status::Closed;
-        }
+        self.status.set(Status::Closed);
         if let Some(handler) = { (*self.handler.lock().unwrap()).clone() } {
             let queue = Arc::new(self.clone());
             task::spawn(async move {
@@ -231,41 +260,125 @@ impl GmqQueue for MqttQueue {
         Ok(())
     }
 
-    async fn send_msg(&self, payload: Vec<u8>) -> Result<(), Box<dyn StdError + Send + Sync>> {
+    async fn send_msg(
+        &self,
+        payload: Vec<u8>,
+        props: MsgProps,
+    ) -> Result<(), Box<dyn StdError + Send + Sync>> {
         if self.opts.is_recv {
             return Err(Box::new(Error::QueueIsReceiver));
         }
         // rumqttc closes the connection when writing an oversized packet, and the messages pending in
         // the connection will be lost.
-        self.check_msg_size(payload.len())?;
+        self.check_msg_size(payload.len(), &props)?;
         if self.status() != Status::Connected {
             return Err(Box::new(Error::NotConnected));
         }
 
-        let raw_conn = {
-            match self.conn.lock().unwrap().get_raw_connection() {
-                None => return Err(Box::new(Error::NotConnected)),
-                Some(raw_conn) => raw_conn,
-            }
+        let raw_conn = match self.conn.get_raw_connection() {
+            None => return Err(Box::new(Error::NotConnected)),
+            Some(raw_conn) => raw_conn,
         };
 
-        raw_conn
-            .publish(self.topic(), self.qos(), false, payload)
+        let mut options = PublishOptions::new(self.qos());
+        if props.content_type.is_some() || props.headers.len() > 0 {
+            options = options.properties(PublishProperties {
+                content_type: props.content_type,
+                user_properties: props.headers,
+                ..Default::default()
+            });
+        }
+        if !self.opts.reliable {
+            raw_conn.publish(self.topic(), payload, options).await?;
+            return Ok(());
+        }
+
+        let notice = raw_conn
+            .publish_tracked(self.topic(), payload, options)
             .await?;
-        Ok(())
+        let timeout = Duration::from_millis(self.opts.confirm_timeout_millis);
+        let reason = match time::timeout(timeout, notice.wait_async()).await {
+            Err(_) => return Err(Box::new(Error::ConfirmTimeout)),
+            Ok(Err(_)) => return Err(Box::new(Error::ConnectionLost)),
+            Ok(Ok(PublishResult::Qos1(puback))) => puback.reason,
+            Ok(Ok(_)) => return Ok(()),
+        };
+        match reason {
+            PubAckReason::Success => Ok(()),
+            // Broadcast messages without receivers are not errors.
+            PubAckReason::NoMatchingSubscribers if self.opts.broadcast => Ok(()),
+            PubAckReason::NoMatchingSubscribers => Err(Box::new(Error::Unroutable)),
+            _ => Err(Box::new(Error::Nacked)),
+        }
     }
 }
 
 impl PacketHandler for MqttQueue {
-    fn on_publish(&self, packet: Publish) {
-        if let Some(handler) = self.msg_handler() {
-            let this = Arc::new(self.clone());
-            task::spawn(async move {
-                handler
-                    .on_message(this, Box::new(MqttMessage::new(packet)))
-                    .await;
-            });
+    fn on_publish(&self, client: RumqttConnection, packet: Publish) {
+        match self.msg_handler() {
+            None => {
+                let _ = client.try_ack(&packet);
+            }
+            Some(handler) => {
+                let this = Arc::new(self.clone());
+                let message = MqttMessage {
+                    conn: self.conn.clone(),
+                    client,
+                    packet,
+                    session_gen: self.conn.session_gen(),
+                    acked: AtomicBool::new(false),
+                };
+                task::spawn(async move {
+                    handler.on_message(this, Box::new(message)).await;
+                });
+            }
         }
+    }
+}
+
+impl MqttQueueOptions {
+    /// Create options with the queue name.
+    pub fn new(name: impl Into<String>) -> Self {
+        MqttQueueOptions {
+            name: name.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Set `true` for the receiver and `false` for the sender.
+    pub fn is_recv(mut self, value: bool) -> Self {
+        self.is_recv = value;
+        self
+    }
+
+    /// Set the reliable flag.
+    pub fn reliable(mut self, value: bool) -> Self {
+        self.reliable = value;
+        self
+    }
+
+    /// Set `true` for broadcast and `false` for unicast.
+    pub fn broadcast(mut self, value: bool) -> Self {
+        self.broadcast = value;
+        self
+    }
+
+    /// Set the time in milliseconds from disconnection to reconnection.
+    pub fn reconnect_millis(mut self, value: u64) -> Self {
+        self.reconnect_millis = value;
+        self
+    }
+
+    /// Set the shared queue prefix.
+    pub fn shared_prefix(mut self, value: Option<String>) -> Self {
+        self.shared_prefix = value;
+        self
+    }
+
+    /// Set the time in milliseconds to wait for the PUBACK of a reliable sender.
+    pub fn confirm_timeout_millis(mut self, value: u64) -> Self {
+        self.confirm_timeout_millis = value;
+        self
     }
 }
 
@@ -278,14 +391,8 @@ impl Default for MqttQueueOptions {
             broadcast: false,
             reconnect_millis: DEF_RECONN_TIME_MS,
             shared_prefix: None,
+            confirm_timeout_millis: DEF_CONFIRM_TIMEOUT_MS,
         }
-    }
-}
-
-impl MqttMessage {
-    /// Create a message instance.
-    pub fn new(packet: Publish) -> Self {
-        MqttMessage { packet }
     }
 }
 
@@ -295,11 +402,48 @@ impl Message for MqttMessage {
         self.packet.payload.as_ref()
     }
 
-    async fn ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
-        Ok(())
+    fn content_type(&self) -> Option<&str> {
+        self.packet
+            .properties
+            .as_ref()
+            .and_then(|props| props.content_type.as_deref())
     }
 
+    fn headers(&self) -> Vec<(&str, &str)> {
+        match self.packet.properties.as_ref() {
+            None => vec![],
+            Some(props) => props
+                .user_properties
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect(),
+        }
+    }
+
+    async fn ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        self.send_ack().await
+    }
+
+    /// MQTT has no negative acknowledgement to requeue messages, so this acknowledges and drops the
+    /// message to release the receive quota.
     async fn nack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        self.send_ack().await
+    }
+}
+
+impl MqttMessage {
+    /// To acknowledge the packet once. rumqttc closes the connection for the acknowledgement of a
+    /// packet that is not in the current session, so skip it after the broker starts a new session.
+    async fn send_ack(&self) -> Result<(), Box<dyn StdError + Send + Sync>> {
+        if self.acked.swap(true, Ordering::Relaxed) {
+            return Ok(());
+        }
+        if self.conn.status() != ConnStatus::Connected
+            || self.conn.session_gen() != self.session_gen
+        {
+            return Ok(());
+        }
+        self.client.ack(&self.packet).await?;
         Ok(())
     }
 }
@@ -313,24 +457,19 @@ fn create_event_loop(queue: &MqttQueue) -> JoinHandle<()> {
                 Status::Closing | Status::Closed => break,
                 Status::Connecting => {
                     if this.conn_status() != ConnStatus::Connected {
-                        time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
+                        let mut conn_status = this.conn.status_watch();
+                        let _ = conn_status.wait_for(|s| *s == ConnStatus::Connected).await;
                         continue;
                     }
 
                     if this.opts.is_recv {
-                        let raw_conn;
-                        {
-                            let mut conn = this.conn.lock().unwrap();
-                            conn.add_packet_handler(this.opts.name.as_str(), this.clone());
-                            raw_conn = conn.get_raw_connection();
-                        }
+                        this.conn
+                            .add_packet_handler(this.opts.name.as_str(), this.clone());
+                        let raw_conn = this.conn.get_raw_connection();
                         if let Some(raw_conn) = raw_conn {
-                            if let Err(e) = raw_conn.subscribe(this.topic(), this.qos()).await {
-                                {
-                                    let mut conn = this.conn.lock().unwrap();
-                                    conn.remove_packet_handler(this.opts.name.as_str());
-                                }
-                                this.on_error(Box::new(e));
+                            if let Err(e) = subscribe(&this, &raw_conn).await {
+                                this.conn.remove_packet_handler(this.opts.name.as_str());
+                                this.on_error(e);
                                 time::sleep(Duration::from_millis(this.opts.reconnect_millis))
                                     .await;
                                 continue;
@@ -341,9 +480,7 @@ fn create_event_loop(queue: &MqttQueue) -> JoinHandle<()> {
                         }
                     }
 
-                    {
-                        *this.status.lock().unwrap() = Status::Connected;
-                    }
+                    this.status.set(Status::Connected);
                     if let Some(handler) = this.handler() {
                         let queue = this.clone();
                         task::spawn(async move {
@@ -352,41 +489,86 @@ fn create_event_loop(queue: &MqttQueue) -> JoinHandle<()> {
                     }
                 }
                 Status::Connected => {
-                    time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
-                    if this.conn_status() != ConnStatus::Connected {
-                        if let Some(handler) = this.handler() {
-                            let queue = this.clone();
-                            task::spawn(async move {
-                                handler.on_status(queue, Status::Connecting).await;
-                            });
-                        }
-                        *this.status.lock().unwrap() = Status::Connecting;
+                    let mut conn_status = this.conn.status_watch();
+                    let _ = conn_status.wait_for(|s| *s != ConnStatus::Connected).await;
+                    if let Some(handler) = this.handler() {
+                        let queue = this.clone();
+                        task::spawn(async move {
+                            handler.on_status(queue, Status::Connecting).await;
+                        });
                     }
+                    this.status.set(Status::Connecting);
                 }
                 Status::Disconnected => {
-                    *this.status.lock().unwrap() = Status::Connecting;
+                    this.status.set(Status::Connecting);
                 }
             }
         }
     })
 }
 
+/// To subscribe the topic and wait for the SUBACK.
+async fn subscribe(
+    queue: &MqttQueue,
+    raw_conn: &RumqttConnection,
+) -> Result<(), Box<dyn StdError + Send + Sync>> {
+    let notice = raw_conn
+        .subscribe_tracked(queue.topic(), queue.qos())
+        .await?;
+    let timeout = Duration::from_millis(queue.conn.connect_timeout_millis());
+    match time::timeout(timeout, notice.wait_completion_async()).await {
+        Err(_) => Err(Box::new(Error::ConfirmTimeout)),
+        Ok(result) => Ok(result?),
+    }
+}
+
+/// To generate the topic of the queue.
+fn gen_topic(opts: &MqttQueueOptions) -> String {
+    if opts.is_recv && !opts.broadcast {
+        if let Some(prefix) = opts.shared_prefix.as_ref() {
+            return format!("{}{}", prefix.as_str(), opts.name.as_str());
+        }
+    }
+    opts.name.clone()
+}
+
+/// To calculate the length of the properties in the same way as rumqttc.
+fn props_len(props: &MsgProps) -> usize {
+    // Content type: identifier (1 byte) + string length (2 bytes) + string.
+    let content_type_len = props.content_type.as_ref().map_or(0, |ct| 1 + 2 + ct.len());
+    // User property: identifier (1 byte) + key length (2 bytes) + key + value length (2 bytes) +
+    // value.
+    let headers_len: usize = props
+        .headers
+        .iter()
+        .map(|(name, value)| 1 + 2 + name.len() + 2 + value.len())
+        .sum();
+    content_type_len + headers_len
+}
+
 /// To calculate the size of the Publish packet in the same way as rumqttc.
-fn publish_packet_size(topic_len: usize, payload_len: usize, qos: QoS) -> usize {
-    // Topic length (2 bytes) + topic + packet identifier (QoS > 0) + payload.
+fn publish_packet_size(topic_len: usize, props_len: usize, payload_len: usize, qos: QoS) -> usize {
+    // Topic length (2 bytes) + topic + packet identifier (QoS > 0) + properties length + properties
+    // + payload.
     let len = 2
         + topic_len
+        + var_int_len(props_len)
+        + props_len
         + payload_len
         + match qos {
             QoS::AtMostOnce => 0,
             _ => 2,
         };
-    // The number of bytes of the Remaining Length field.
-    let len_len = match len {
+    // Fixed header (1 byte) + the Remaining Length field.
+    1 + var_int_len(len) + len
+}
+
+/// The number of bytes of a variable byte integer.
+fn var_int_len(value: usize) -> usize {
+    match value {
         0..128 => 1,
         128..16_384 => 2,
         16_384..2_097_152 => 3,
         _ => 4,
-    };
-    1 + len_len + len
+    }
 }

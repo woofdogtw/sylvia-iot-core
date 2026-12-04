@@ -1,4 +1,5 @@
 use axum::{
+    body::{Body, Bytes},
     extract::{
         FromRequest, FromRequestParts, Json as AxumJson, Path as AxumPath, Query as AxumQuery,
         Request, rejection::JsonRejection,
@@ -9,7 +10,7 @@ use axum::{
 use bytes::{BufMut, BytesMut};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{constants::ContentType, err::ErrResp};
+use crate::{constants::ContentType, err::ErrResp, strings};
 
 /// JSON Extractor / Response.
 ///
@@ -26,6 +27,9 @@ pub struct Path<T>(pub T);
 /// This is the customized [`axum::extract::Query`] version to respose error with [`ErrResp`].
 pub struct Query<T>(pub T);
 
+/// The percent-encoded NUL character.
+const NUL_ENCODED: &'static str = "%00";
+
 impl<S, T> FromRequest<S> for Json<T>
 where
     AxumJson<T>: FromRequest<S, Rejection = JsonRejection>,
@@ -34,6 +38,16 @@ where
     type Rejection = ErrResp;
 
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let (parts, body) = req.into_parts();
+        let bytes = match Bytes::from_request(Request::from_parts(parts.clone(), body), state).await
+        {
+            Err(e) => return Err(ErrResp::ErrParam(Some(e.to_string()))),
+            Ok(bytes) => bytes,
+        };
+        if strings::json_has_nul(&bytes) {
+            return Err(nul_err());
+        }
+        let req = Request::from_parts(parts, Body::from(bytes));
         match AxumJson::<T>::from_request(req, state).await {
             Err(e) => Err(ErrResp::ErrParam(Some(e.to_string()))),
             Ok(value) => Ok(Self(value.0)),
@@ -68,6 +82,9 @@ where
     type Rejection = ErrResp;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        if parts.uri.path().contains(NUL_ENCODED) {
+            return Err(nul_err());
+        }
         match AxumPath::from_request_parts(parts, state).await {
             Err(e) => Err(ErrResp::ErrParam(Some(e.to_string()))),
             Ok(value) => Ok(Self(value.0)),
@@ -83,6 +100,11 @@ where
     type Rejection = ErrResp;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        if let Some(query) = parts.uri.query() {
+            if query.contains(NUL_ENCODED) {
+                return Err(nul_err());
+            }
+        }
         match AxumQuery::from_request_parts(parts, state).await {
             Err(e) => Err(ErrResp::ErrParam(Some(e.to_string()))),
             Ok(value) => Ok(Self(value.0)),
@@ -106,4 +128,9 @@ pub fn parse_header_auth(req: &Request) -> Result<Option<String>, ErrResp> {
         )));
     }
     Ok(Some(auth.to_string()))
+}
+
+/// The error of input strings that contain NUL characters.
+fn nul_err() -> ErrResp {
+    ErrResp::ErrParam(Some("NUL character is not allowed".to_string()))
 }

@@ -37,10 +37,13 @@ pub fn new_service(scope_path: &str, state: &State) -> Router {
     }
     match state.api_scopes.get("user.post.admin") {
         None => {
-            role_scopes_root.insert(Method::POST, (vec![Role::ADMIN], vec![]));
+            role_scopes_root.insert(Method::POST, (vec![Role::ADMIN, Role::SERVICE], vec![]));
         }
         Some(scopes) => {
-            role_scopes_root.insert(Method::POST, (vec![Role::ADMIN], scopes.clone()));
+            role_scopes_root.insert(
+                Method::POST,
+                (vec![Role::ADMIN, Role::SERVICE], scopes.clone()),
+            );
         }
     }
     match state.api_scopes.get("user.get.admin") {
@@ -66,12 +69,18 @@ pub fn new_service(scope_path: &str, state: &State) -> Router {
     }
     match state.api_scopes.get("user.patch.admin") {
         None => {
-            role_scopes_param.insert(Method::PATCH, (vec![Role::ADMIN, Role::MANAGER], vec![]));
+            role_scopes_param.insert(
+                Method::PATCH,
+                (vec![Role::ADMIN, Role::MANAGER, Role::SERVICE], vec![]),
+            );
         }
         Some(scopes) => {
             role_scopes_param.insert(
                 Method::PATCH,
-                (vec![Role::ADMIN, Role::MANAGER], scopes.clone()),
+                (
+                    vec![Role::ADMIN, Role::MANAGER, Role::SERVICE],
+                    scopes.clone(),
+                ),
             );
         }
     }

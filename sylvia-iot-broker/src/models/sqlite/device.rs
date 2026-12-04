@@ -1,18 +1,17 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::{TimeZone, Utc};
 use futures::TryStreamExt;
-use sql_builder::{SqlBuilder, quote};
-use sqlx::{AssertSqlSafe, SqlitePool};
+use sqlx::SqlitePool;
 
 use super::{
     super::device::{
         Cursor, Device, DeviceModel, ListOptions, ListQueryCond, QueryCond, SortKey,
         UpdateQueryCond, Updates,
     },
-    build_where_like,
+    Sql,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Model instance.
 pub struct Model {
@@ -103,9 +102,12 @@ impl DeviceModel for Model {
     }
 
     async fn count(&self, cond: &ListQueryCond) -> Result<u64, Box<dyn StdError>> {
-        let sql = build_list_where(SqlBuilder::select_from(TABLE_NAME).count("*"), &cond).sql()?;
+        let mut sql = Sql::count(TABLE_NAME);
+        build_list_where(&mut sql, cond);
 
-        let result: Result<CountSchema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<CountSchema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -141,12 +143,15 @@ impl DeviceModel for Model {
                 opts.limit = Some(limit - cursor.offset());
             }
         }
-        let mut builder = SqlBuilder::select_from(TABLE_NAME);
-        build_limit_offset(&mut builder, &opts);
-        build_sort(&mut builder, &opts);
-        let sql = build_list_where(&mut builder, opts.cond).sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        build_list_where(&mut sql, opts.cond);
+        build_sort(&mut sql, &opts);
+        sql.limit_offset(opts.limit, opts.offset.unwrap_or(0));
 
-        let mut rows = sqlx::query_as::<_, Schema>(AssertSqlSafe(sql)).fetch(self.conn.as_ref());
+        let mut rows = sql
+            .builder
+            .build_query_as::<Schema>()
+            .fetch(self.conn.as_ref());
 
         let mut count: u64 = 0;
         let mut list = vec![];
@@ -162,8 +167,8 @@ impl DeviceModel for Model {
                 network_id: row.network_id,
                 network_code: row.network_code,
                 network_addr: row.network_addr,
-                created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-                modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+                created_at: timestamp::from_millis(row.created_at),
+                modified_at: timestamp::from_millis(row.modified_at),
                 profile: row.profile,
                 name: row.name,
                 info: serde_json::from_str(row.info.as_str())?,
@@ -189,9 +194,12 @@ impl DeviceModel for Model {
     }
 
     async fn get(&self, cond: &QueryCond) -> Result<Option<Device>, Box<dyn StdError>> {
-        let sql = build_where(SqlBuilder::select_from(TABLE_NAME).fields(FIELDS), &cond).sql()?;
+        let mut sql = Sql::select(TABLE_NAME, FIELDS);
+        build_where(&mut sql, cond);
 
-        let result: Result<Schema, sqlx::Error> = sqlx::query_as(AssertSqlSafe(sql))
+        let result: Result<Schema, sqlx::Error> = sql
+            .builder
+            .build_query_as()
             .fetch_one(self.conn.as_ref())
             .await;
 
@@ -213,8 +221,8 @@ impl DeviceModel for Model {
             network_id: row.network_id,
             network_code: row.network_code,
             network_addr: row.network_addr,
-            created_at: Utc.timestamp_nanos(row.created_at * 1000000),
-            modified_at: Utc.timestamp_nanos(row.modified_at * 1000000),
+            created_at: timestamp::from_millis(row.created_at),
+            modified_at: timestamp::from_millis(row.modified_at),
             profile: row.profile,
             name: row.name,
             info: serde_json::from_str(row.info.as_str())?,
@@ -222,77 +230,63 @@ impl DeviceModel for Model {
     }
 
     async fn add(&self, device: &Device) -> Result<(), Box<dyn StdError>> {
-        let unit_code = match device.unit_code.as_deref() {
-            None => quote(""),
-            Some(value) => quote(value),
-        };
         let info = match serde_json::to_string(&device.info) {
-            Err(_) => quote("{}"),
-            Ok(value) => quote(value.as_str()),
+            Err(_) => "{}".to_string(),
+            Ok(value) => value,
         };
-        let values = vec![
-            quote(device.device_id.as_str()),
-            quote(device.unit_id.as_str()),
-            unit_code,
-            quote(device.network_id.as_str()),
-            quote(device.network_code.as_str()),
-            quote(device.network_addr.as_str()),
-            device.created_at.timestamp_millis().to_string(),
-            device.modified_at.timestamp_millis().to_string(),
-            quote(device.profile.as_str()),
-            quote(device.name.as_str()),
-            info,
-        ];
-        let sql = SqlBuilder::insert_into(TABLE_NAME)
-            .fields(FIELDS)
-            .values(&values)
-            .sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::insert(TABLE_NAME, FIELDS);
+        sql.builder
+            .push("VALUES (")
+            .separated(",")
+            .push_bind(device.device_id.as_str())
+            .push_bind(device.unit_id.as_str())
+            .push_bind(device.unit_code.as_deref().unwrap_or(""))
+            .push_bind(device.network_id.as_str())
+            .push_bind(device.network_code.as_str())
+            .push_bind(device.network_addr.as_str())
+            .push_bind(device.created_at.as_millisecond())
+            .push_bind(device.modified_at.as_millisecond())
+            .push_bind(device.profile.as_str())
+            .push_bind(device.name.as_str())
+            .push_bind(info)
+            .push_unseparated(")");
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
     async fn add_bulk(&self, devices: &Vec<Device>) -> Result<(), Box<dyn StdError>> {
-        let mut builder = SqlBuilder::insert_into(TABLE_NAME);
-        builder.fields(FIELDS);
-
-        for device in devices.iter() {
-            let unit_code = match device.unit_code.as_deref() {
-                None => quote(""),
-                Some(value) => quote(value),
-            };
-            let info = match serde_json::to_string(&device.info) {
-                Err(_) => quote("{}"),
-                Ok(value) => quote(value.as_str()),
-            };
-
-            builder.values(&vec![
-                quote(device.device_id.as_str()),
-                quote(device.unit_id.as_str()),
-                unit_code,
-                quote(device.network_id.as_str()),
-                quote(device.network_code.as_str()),
-                quote(device.network_addr.as_str()),
-                device.created_at.timestamp_millis().to_string(),
-                device.modified_at.timestamp_millis().to_string(),
-                quote(device.profile.as_str()),
-                quote(device.name.as_str()),
-                info,
-            ]);
+        if devices.is_empty() {
+            return Ok(());
         }
-        let sql = builder.sql()?.replace(");", ") ON CONFLICT DO NOTHING;");
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+
+        let mut sql = Sql::insert(TABLE_NAME, FIELDS);
+        sql.builder
+            .push_values(devices.iter(), |mut b, device| {
+                let info = match serde_json::to_string(&device.info) {
+                    Err(_) => "{}".to_string(),
+                    Ok(value) => value,
+                };
+                b.push_bind(device.device_id.as_str())
+                    .push_bind(device.unit_id.as_str())
+                    .push_bind(device.unit_code.as_deref().unwrap_or(""))
+                    .push_bind(device.network_id.as_str())
+                    .push_bind(device.network_code.as_str())
+                    .push_bind(device.network_addr.as_str())
+                    .push_bind(device.created_at.as_millisecond())
+                    .push_bind(device.modified_at.as_millisecond())
+                    .push_bind(device.profile.as_str())
+                    .push_bind(device.name.as_str())
+                    .push_bind(info);
+            })
+            .push(" ON CONFLICT DO NOTHING");
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
     async fn del(&self, cond: &QueryCond) -> Result<(), Box<dyn StdError>> {
-        let sql = build_where(&mut SqlBuilder::delete_from(TABLE_NAME), cond).sql()?;
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::delete(TABLE_NAME);
+        build_where(&mut sql, cond);
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 
@@ -301,14 +295,11 @@ impl DeviceModel for Model {
         cond: &UpdateQueryCond,
         updates: &Updates,
     ) -> Result<(), Box<dyn StdError>> {
-        let sql = match build_update_where(&mut SqlBuilder::update_table(TABLE_NAME), cond, updates)
-        {
-            None => return Ok(()),
-            Some(builder) => builder.sql()?,
-        };
-        let _ = sqlx::query(AssertSqlSafe(sql))
-            .execute(self.conn.as_ref())
-            .await?;
+        let mut sql = Sql::update(TABLE_NAME);
+        if !build_update_where(&mut sql, cond, updates) {
+            return Ok(());
+        }
+        let _ = sql.builder.build().execute(self.conn.as_ref()).await?;
         Ok(())
     }
 }
@@ -333,83 +324,71 @@ impl Cursor for DbCursor {
 }
 
 /// Transforms query conditions to the SQL builder.
-fn build_where<'a>(builder: &'a mut SqlBuilder, cond: &QueryCond<'a>) -> &'a mut SqlBuilder {
+fn build_where(sql: &mut Sql, cond: &QueryCond) {
     if let Some(value) = cond.unit_id {
-        builder.and_where_eq("unit_id", quote(value));
+        sql.and_where().push("unit_id=").push_bind(value);
     }
     if let Some(value) = cond.device_id {
-        builder.and_where_eq("device_id", quote(value));
+        sql.and_where().push("device_id=").push_bind(value);
     }
     if let Some(value) = cond.network_id {
-        builder.and_where_eq("network_id", quote(value));
+        sql.and_where().push("network_id=").push_bind(value);
     }
     if let Some(value) = cond.network_addrs {
-        let values: Vec<String> = value.iter().map(|&x| quote(x)).collect();
-        builder.and_where_in("network_addr", &values);
+        let mut values = sql.and_where().push("network_addr IN (").separated(",");
+        for x in value.iter() {
+            values.push_bind(*x);
+        }
+        values.push_unseparated(")");
     }
     if let Some(value) = cond.device.as_ref() {
         if let Some(unit_code) = value.unit_code {
-            builder.and_where_eq("unit_code", quote(unit_code));
+            sql.and_where().push("unit_code=").push_bind(unit_code);
         } else {
-            builder.and_where_eq("unit_code", quote(""));
+            sql.and_where().push("unit_code=").push_bind("");
         }
-        builder.and_where_eq("network_code", quote(value.network_code));
-        builder.and_where_eq("network_addr", quote(value.network_addr));
+        sql.and_where()
+            .push("network_code=")
+            .push_bind(value.network_code);
+        sql.and_where()
+            .push("network_addr=")
+            .push_bind(value.network_addr);
     }
-    builder
 }
 
 /// Transforms query conditions to the SQL builder.
-fn build_list_where<'a>(
-    builder: &'a mut SqlBuilder,
-    cond: &ListQueryCond<'a>,
-) -> &'a mut SqlBuilder {
+fn build_list_where(sql: &mut Sql, cond: &ListQueryCond) {
     if let Some(value) = cond.unit_id {
-        builder.and_where_eq("unit_id", quote(value));
+        sql.and_where().push("unit_id=").push_bind(value);
     }
     if let Some(value) = cond.device_id {
-        builder.and_where_eq("device_id", quote(value));
+        sql.and_where().push("device_id=").push_bind(value);
     }
     if let Some(value) = cond.network_id {
-        builder.and_where_eq("network_id", quote(value));
+        sql.and_where().push("network_id=").push_bind(value);
     }
     if let Some(value) = cond.network_code {
-        builder.and_where_eq("network_code", quote(value));
+        sql.and_where().push("network_code=").push_bind(value);
     }
     if let Some(value) = cond.network_addr {
-        builder.and_where_eq("network_addr", quote(value));
+        sql.and_where().push("network_addr=").push_bind(value);
     } else if let Some(value) = cond.network_addrs {
-        let values: Vec<String> = value.iter().map(|&x| quote(x)).collect();
-        builder.and_where_in("network_addr", &values);
+        let mut values = sql.and_where().push("network_addr IN (").separated(",");
+        for x in value.iter() {
+            values.push_bind(*x);
+        }
+        values.push_unseparated(")");
     }
     if let Some(value) = cond.profile {
-        build_where_like(builder, "profile", value.to_lowercase().as_str());
+        sql.and_where_like("profile", value.to_lowercase().as_str());
     }
     if let Some(value) = cond.name_contains {
-        build_where_like(builder, "name", value.to_lowercase().as_str());
+        sql.and_where_like("name", value.to_lowercase().as_str());
     }
-    builder
 }
 
 /// Transforms model options to the SQL builder.
-fn build_limit_offset<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut SqlBuilder {
-    if let Some(value) = opts.limit {
-        if value > 0 {
-            builder.limit(value);
-        }
-    }
-    if let Some(value) = opts.offset {
-        match opts.limit {
-            None => builder.limit(-1).offset(value),
-            Some(0) => builder.limit(-1).offset(value),
-            _ => builder.offset(value),
-        };
-    }
-    builder
-}
-
-/// Transforms model options to the SQL builder.
-fn build_sort<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut SqlBuilder {
+fn build_sort(sql: &mut Sql, opts: &ListOptions) {
     if let Some(sort_cond) = opts.sort.as_ref() {
         for cond in sort_cond.iter() {
             let key = match cond.key {
@@ -420,55 +399,50 @@ fn build_sort<'a>(builder: &'a mut SqlBuilder, opts: &ListOptions) -> &'a mut Sq
                 SortKey::Profile => "profile",
                 SortKey::Name => "name",
             };
-            builder.order_by(key, !cond.asc);
+            sql.order_by(key, cond.asc);
         }
     }
-    builder
 }
 
 /// Transforms query conditions and the model object to the SQL builder.
-fn build_update_where<'a>(
-    builder: &'a mut SqlBuilder,
-    cond: &UpdateQueryCond<'a>,
-    updates: &Updates,
-) -> Option<&'a mut SqlBuilder> {
+fn build_update_where(sql: &mut Sql, cond: &UpdateQueryCond, updates: &Updates) -> bool {
     let mut count = 0;
     if let Some((network_id, network_code)) = updates.network {
-        builder.set("network_id", quote(network_id));
-        builder.set("network_code", quote(network_code));
+        sql.set("network_id").push_bind(network_id);
+        sql.set("network_code").push_bind(network_code);
         count += 1;
     }
     if let Some(value) = updates.network_addr {
-        builder.set("network_addr", quote(value));
+        sql.set("network_addr").push_bind(value);
         count += 1;
     }
     if let Some(value) = updates.modified_at.as_ref() {
-        builder.set("modified_at", value.timestamp_millis());
+        sql.set("modified_at").push_bind(value.as_millisecond());
         count += 1;
     }
     if let Some(value) = updates.profile.as_ref() {
-        builder.set("profile", quote(value));
+        sql.set("profile").push_bind(value);
         count += 1;
     }
     if let Some(value) = updates.name.as_ref() {
-        builder.set("name", quote(value));
+        sql.set("name").push_bind(value);
         count += 1;
     }
     if let Some(value) = updates.info {
         match serde_json::to_string(value) {
             Err(_) => {
-                builder.set("info", quote("{}"));
+                sql.set("info").push_bind("{}");
             }
             Ok(value) => {
-                builder.set("info", quote(value));
+                sql.set("info").push_bind(value);
             }
         }
         count += 1;
     }
     if count == 0 {
-        return None;
+        return false;
     }
 
-    builder.and_where_eq("device_id", quote(cond.device_id));
-    Some(builder)
+    sql.and_where().push("device_id=").push_bind(cond.device_id);
+    true
 }

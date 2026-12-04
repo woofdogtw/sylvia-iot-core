@@ -1,4 +1,3 @@
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use redis::{AsyncCommands, RedisResult};
 use serde::{Deserialize, Serialize};
@@ -10,6 +9,7 @@ use sylvia_iot_auth::models::{
 };
 
 use super::{STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 #[derive(Deserialize, Serialize)]
 struct AuthorizationCodeSchema {
@@ -36,10 +36,10 @@ pub fn get_none(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
     let pool = state.redis.as_mut().unwrap();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = AuthorizationCodeSchema {
         code: "code_get_none".to_string(),
-        expires_at: now.timestamp_millis(),
+        expires_at: now.as_millisecond(),
         redirect_uri: "redirect_uri_get".to_string(),
         scope: None,
         client_id: "client_id_get".to_string(),
@@ -83,10 +83,10 @@ pub fn get_some(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let runtime = state.runtime.as_ref().unwrap();
     let pool = state.redis.as_mut().unwrap();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = AuthorizationCodeSchema {
         code: "code_get_some".to_string(),
-        expires_at: now.timestamp_millis(),
+        expires_at: now.as_millisecond(),
         redirect_uri: "redirect_uri_get".to_string(),
         scope: None,
         client_id: "client_id_get".to_string(),
@@ -132,11 +132,12 @@ pub fn add_none(context: &mut SpecContext<TestState>) -> Result<(), String> {
 
     let code = AuthorizationCode {
         code: "code_add_none".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         redirect_uri: "redirect_uri_add".to_string(),
         scope: None,
         client_id: "client_id_add".to_string(),
         user_id: "user_id_add".to_string(),
+        pkce: None,
     };
     if let Err(e) = runtime.block_on(async { authorization_code::add(pool, &code).await }) {
         return Err(format!("add error: {}", e.to_string()));
@@ -162,11 +163,12 @@ pub fn add_some(context: &mut SpecContext<TestState>) -> Result<(), String> {
 
     let code = AuthorizationCode {
         code: "code_add_some".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         redirect_uri: "redirect_uri_add".to_string(),
         scope: Some("scope_add".to_string()),
         client_id: "client_id_add".to_string(),
         user_id: "user_id_add".to_string(),
+        pkce: Some("challengeS".to_string()),
     };
     if let Err(e) = runtime.block_on(async { authorization_code::add(pool, &code).await }) {
         return Err(format!("add error: {}", e.to_string()));
@@ -192,11 +194,12 @@ pub fn del(context: &mut SpecContext<TestState>) -> Result<(), String> {
 
     let code = AuthorizationCode {
         code: "code_del".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3),
+        expires_at: timestamp::now_ms(),
         scope: Some("scope_del".to_string()),
         client_id: "client_id_del".to_string(),
         redirect_uri: "redirect_uri_del".to_string(),
         user_id: "user_id_del".to_string(),
+        pkce: None,
     };
     let cond = QueryCond {
         code: Some(&code.code),
@@ -211,8 +214,15 @@ pub fn del(context: &mut SpecContext<TestState>) -> Result<(), String> {
     match runtime.block_on(async { authorization_code::get(pool, &code.code).await }) {
         Err(e) => return Err(e.to_string()),
         Ok(code) => match code {
-            None => return Ok(()),
+            None => (),
             Some(_) => return Err("delete code fail".to_string()),
         },
     };
+
+    // Do nothing without the code.
+    let cond = QueryCond::default();
+    match runtime.block_on(async { authorization_code::del(pool, &cond).await }) {
+        Err(e) => Err(format!("del without code error: {}", e)),
+        Ok(()) => Ok(()),
+    }
 }

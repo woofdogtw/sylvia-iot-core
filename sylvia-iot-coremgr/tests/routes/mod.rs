@@ -56,7 +56,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conf = Config {
         ..Default::default()
     };
-    let state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let state = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("default config error: {}", e)),
         Ok(state) => state,
     };
@@ -97,7 +99,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         vec![mq_host("name3", "emqx.internal", "[2001:DB8::1]")],
         MqEngine::EMQX,
     );
-    let state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let state = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("hosts config error: {}", e)),
         Ok(state) => state,
     };
@@ -119,7 +123,9 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         vec![mq_host("name3", "emqx.internal", "emqx.example.com")],
         MqEngine::RUMQTTD,
     );
-    let state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+    let state = match runtime
+        .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
+    {
         Err(e) => return Err(format!("rumqttd hosts config error: {}", e)),
         Ok(state) => state,
     };
@@ -147,7 +153,7 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         for (amqp, mqtt) in [(hosts.clone(), vec![]), (vec![], hosts.clone())] {
             let conf = new_conf(amqp, mqtt, MqEngine::EMQX);
             if runtime
-                .block_on(async { routes::new_state("scope", &conf).await })
+                .block_on(async { routes::new_state("scope", &conf, &Default::default()).await })
                 .is_ok()
             {
                 let names: Vec<String> = hosts
@@ -172,10 +178,14 @@ fn fn_new_service(_context: &mut SpecContext<TestState>) -> Result<(), String> {
             password: "guest".to_string(),
             ttl: Some(86400),
             length: Some(1000),
+            api_scheme: "http".to_string(),
+            api_port: 15672,
         }),
         mqtt: MqttState::Emqx(EmqxOpts {
             api_key: "key".to_string(),
             api_secret: "secret".to_string(),
+            api_scheme: "http".to_string(),
+            api_port: 18083,
         }),
         mq_hosts: MqHosts::default(),
         mq_conns: Arc::new(Mutex::new(HashMap::new())),

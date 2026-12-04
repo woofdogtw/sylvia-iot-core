@@ -10,22 +10,23 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose};
 use bytes::{Bytes, BytesMut};
-use chrono::Utc;
 use csv::WriterBuilder;
 use futures_util::StreamExt;
 use hex;
-use log::error;
+use jiff::Timestamp;
 use reqwest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Deserializer, Map, Value};
+use tracing::error;
 use url::Url;
 
 use sylvia_iot_broker::libs::mq::MAX_DATA_MSG_SIZE;
 use sylvia_iot_corelib::{
     err::ErrResp,
     http::{Json, Path},
+    msg::Format,
     role::Role,
-    strings,
+    strings, telemetry,
 };
 
 use super::{
@@ -63,6 +64,8 @@ struct Network {
     modified_at: String,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    #[serde(default)]
+    format: Format,
     name: String,
     info: Map<String, Value>,
 }
@@ -82,6 +85,7 @@ struct CsvItem {
     modified_at: String,
     #[serde(rename = "hostUri")]
     host_uri: String,
+    format: Format,
     name: String,
     info: Option<String>,
 }
@@ -97,7 +101,7 @@ struct UlData {
 }
 
 const CSV_FIELDS: &'static [u8] =
-    b"\xEF\xBB\xBFnetworkId,code,unitId,createdAt,modifiedAt,hostUri,name,info\n";
+    b"\xEF\xBB\xBFnetworkId,code,unitId,unitCode,createdAt,modifiedAt,hostUri,format,name,info\n";
 
 pub fn new_service(scope_path: &str, state: &AppState) -> Router {
     Router::new().nest(
@@ -178,9 +182,8 @@ async fn post_network(
             match check_unit_owner(FN_NAME, &state, &token, Some(&unit)).await {
                 Err(e) => return e,
                 Ok(false) => {
-                    // TODO: member management
-                    let e = "the user is not the unit owner".to_string();
-                    return ErrResp::ErrParam(Some(e)).into_response();
+                    let (code, msg) = ErrReq::NOT_UNIT_OWNER;
+                    return ErrResp::Custom(code, msg, None).into_response();
                 }
                 Ok(true) => (),
             }
@@ -260,6 +263,7 @@ async fn post_network(
     let builder = client
         .request(reqwest::Method::POST, api_path)
         .headers(headers)
+        .headers(telemetry::http_headers())
         .json(&body);
     let api_req = match builder.build() {
         Err(e) => {
@@ -414,6 +418,7 @@ async fn get_network_list(state: State<AppState>, req: Request) -> impl IntoResp
                                 created_at: v.created_at,
                                 modified_at: v.modified_at,
                                 host_uri: v.host_uri,
+                                format: v.format,
                                 name: v.name,
                                 info: None,
                             };
@@ -556,6 +561,7 @@ async fn patch_network(
 
     let data = &body.data;
     if data.host_uri.is_none()
+        && data.format.is_none()
         && data.name.is_none()
         && data.info.is_none()
         && data.ttl.is_none()
@@ -593,14 +599,14 @@ async fn patch_network(
     match check_unit_owner(FN_NAME, &state, &token, unit.as_ref()).await {
         Err(e) => return e,
         Ok(false) => {
-            // TODO: member management
-            let e = "the user is not the unit owner".to_string();
-            return ErrResp::ErrParam(Some(e)).into_response();
+            let (code, msg) = ErrReq::NOT_UNIT_OWNER;
+            return ErrResp::Custom(code, msg, None).into_response();
         }
         Ok(true) => (),
     }
 
     let mut patch_data = request::PatchNetworkData {
+        format: data.format.clone(),
         name: data.name.clone(),
         info: data.info.clone(),
         ..Default::default()
@@ -687,11 +693,16 @@ async fn patch_network(
     }
 
     // Send request body to the sylvia-iot-broker.
-    if patch_data.host_uri.is_some() || patch_data.name.is_some() || patch_data.info.is_some() {
+    if patch_data.host_uri.is_some()
+        || patch_data.format.is_some()
+        || patch_data.name.is_some()
+        || patch_data.info.is_some()
+    {
         let network_id = param.network_id.as_str();
         let uri = format!("{}/api/v1/network/{}", broker_base, network_id);
         let mut builder = client
             .request(reqwest::Method::PATCH, uri)
+            .headers(telemetry::http_headers())
             .header(reqwest::header::AUTHORIZATION, &token)
             .json(&request::PatchNetworkBody { data: patch_data });
         if let Some(content_type) = headers.get(header::CONTENT_TYPE) {
@@ -1074,7 +1085,7 @@ async fn post_network_uldata(
     let hostname = hostname.as_str();
     let scheme = uri.scheme();
     let payload = match serde_json::to_string(&UlData {
-        time: strings::time_str(&Utc::now()),
+        time: strings::time_str(&Timestamp::now()),
         network_addr: device.network_addr,
         data: body.data.payload.clone(),
         ..Default::default()
@@ -1187,6 +1198,7 @@ async fn check_network_code_inner(
     let uri = format!("{}/api/v1/network/count", broker_base);
     let req = match client
         .request(reqwest::Method::GET, uri)
+        .headers(telemetry::http_headers())
         .header(reqwest::header::AUTHORIZATION, token)
         .query(&[("unit", unit_id), ("code", code)])
         .build()

@@ -7,16 +7,19 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::DateTime;
-use log::{error, info, warn};
+use jiff::Timestamp;
+use rustls::ClientConfig;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use tokio::time;
+use tracing::{Instrument, error, info, warn};
 
 use general_mq::{
     Queue,
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
 };
+use sylvia_iot_corelib::{strings, telemetry, timestamp};
+use sylvia_iot_coremgr::libs::mq::msg::{self, Format, Message as _};
 
 use super::{super::config::DataData as DataMqConfig, Connection, new_data_queue};
 use crate::models::{Model, coremgr_opdata::CoremgrOpData};
@@ -65,10 +68,18 @@ const QUEUE_NAME: &'static str = "coremgr.data";
 pub fn new(
     model: Arc<dyn Model>,
     mq_conns: &mut HashMap<String, Connection>,
+    tls_config: Option<Arc<ClientConfig>>,
     config: &DataMqConfig,
 ) -> Result<Queue, Box<dyn StdError>> {
     let handler = Arc::new(DataHandler { model });
-    match new_data_queue(mq_conns, config, QUEUE_NAME, handler.clone(), handler) {
+    match new_data_queue(
+        mq_conns,
+        tls_config,
+        config,
+        QUEUE_NAME,
+        handler.clone(),
+        handler,
+    ) {
         Err(e) => Err(Box::new(IoError::new(ErrorKind::Other, e))),
         Ok(q) => Ok(q),
     }
@@ -96,16 +107,20 @@ impl EventHandler for DataHandler {
 #[async_trait]
 impl MessageHandler for DataHandler {
     async fn on_message(&self, queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
+        let span = telemetry::mq_span(queue.name(), &msg.headers());
+        self.handle_message(queue, msg).instrument(span).await
+    }
+}
+
+impl DataHandler {
+    /// To handle the message in the span of the message.
+    async fn handle_message(&self, queue: Arc<dyn GmqQueue>, msg: Box<dyn Message>) {
         const FN_NAME: &'static str = "DataHandler::on_message";
         let queue_name = queue.name();
 
-        let data_msg = match serde_json::from_slice::<RecvDataMsg>(msg.payload()) {
+        let data_msg = match decode(msg.as_ref()) {
             Err(e) => {
-                let src_str: String = String::from_utf8_lossy(msg.payload()).into();
-                warn!(
-                    "[{}] {} parse JSON error: {}, src: {}",
-                    FN_NAME, queue_name, e, src_str
-                );
+                warn!("[{}] {} decode error: {}", FN_NAME, queue_name, e);
                 if let Err(e) = msg.ack().await {
                     error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
                 }
@@ -113,66 +128,108 @@ impl MessageHandler for DataHandler {
             }
             Ok(msg) => msg,
         };
-        match data_msg {
-            RecvDataMsg::Operation { data } => {
-                let data = CoremgrOpData {
-                    data_id: data.data_id,
-                    req_time: match DateTime::parse_from_rfc3339(data.req_time.as_str()) {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse coremgr_opdata req_time \"{}\" error: {}",
-                                FN_NAME, queue_name, data.req_time, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(req_time) => req_time.into(),
-                    },
-                    res_time: match DateTime::parse_from_rfc3339(data.res_time.as_str()) {
-                        Err(e) => {
-                            warn!(
-                                "[{}] {} parse coremgr_opdata res_time \"{}\" error: {}",
-                                FN_NAME, queue_name, data.res_time, e
-                            );
-                            if let Err(e) = msg.ack().await {
-                                error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
-                            }
-                            return;
-                        }
-                        Ok(res_time) => res_time.into(),
-                    },
-                    latency_ms: data.latency_ms,
-                    status: data.status,
-                    source_ip: data.source_ip,
-                    method: data.method,
-                    path: data.path,
-                    body: data.body,
-                    user_id: data.user_id,
-                    client_id: data.client_id,
-                    err_code: data.err_code,
-                    err_message: data.err_message,
-                };
-                let mut is_err = false;
-                if let Err(e) = self.model.coremgr_opdata().add(&data).await {
-                    error!(
-                        "[{}] {} add coremgr_opdata error: {}",
-                        FN_NAME, queue_name, e
-                    );
-                    is_err = true;
-                }
-                if is_err {
-                    time::sleep(Duration::from_secs(1)).await;
-                    if let Err(e) = msg.nack().await {
-                        error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
-                    }
-                    return;
-                }
+        let result = self
+            .model
+            .coremgr_opdata()
+            .add(&data_msg)
+            .await
+            .map_err(|e| e.to_string());
+        if let Err(e) = result {
+            error!(
+                "[{}] {} add coremgr_opdata error: {}",
+                FN_NAME, queue_name, e
+            );
+            time::sleep(Duration::from_secs(1)).await;
+            if let Err(e) = msg.nack().await {
+                error!("[{}] {} NACK error: {}", FN_NAME, queue_name, e);
             }
+            return;
         }
         if let Err(e) = msg.ack().await {
             error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
+        }
+    }
+}
+
+/// To decode the message in Protobuf or JSON (no content type). Messages with NUL characters are
+/// invalid.
+fn decode(msg: &dyn Message) -> Result<CoremgrOpData, String> {
+    let payload = msg.payload();
+    match Format::from_content_type(msg.content_type()) {
+        None => Err(format!("unknown content type {:?}", msg.content_type())),
+        Some(Format::Json) => {
+            if strings::json_has_nul(payload) {
+                return Err("NUL character".to_string());
+            }
+            let RecvDataMsg::Operation { data } =
+                serde_json::from_slice::<RecvDataMsg>(payload).map_err(|e| e.to_string())?;
+            let time = |name: &str, time: &str| match time.parse::<Timestamp>() {
+                Err(e) => Err(format!("parse {} \"{}\" error: {}", name, time, e)),
+                Ok(time) => Ok(time),
+            };
+            Ok(CoremgrOpData {
+                req_time: time("req_time", data.req_time.as_str())?,
+                res_time: time("res_time", data.res_time.as_str())?,
+                data_id: data.data_id,
+                latency_ms: data.latency_ms,
+                status: data.status,
+                source_ip: data.source_ip,
+                method: data.method,
+                path: data.path,
+                body: data.body,
+                user_id: data.user_id,
+                client_id: data.client_id,
+                err_code: data.err_code,
+                err_message: data.err_message,
+            })
+        }
+        Some(Format::Protobuf) => {
+            let data = match msg::DataMsg::decode(payload) {
+                Err(e) => return Err(e.to_string()),
+                Ok(data) => match data.kind {
+                    Some(msg::DataKind::Operation(data)) => data,
+                    None => return Err("no kind".to_string()),
+                },
+            };
+            let has_nul = [
+                Some(&data.data_id),
+                Some(&data.source_ip),
+                Some(&data.method),
+                Some(&data.path),
+                Some(&data.user_id),
+                Some(&data.client_id),
+                data.err_code.as_ref(),
+                data.err_message.as_ref(),
+            ]
+            .iter()
+            .flatten()
+            .any(|v| v.contains('\0'))
+                || data
+                    .body
+                    .as_ref()
+                    .is_some_and(|body| strings::json_has_nul(body));
+            if has_nul {
+                return Err("NUL character".to_string());
+            }
+            let body = match data.body.as_ref() {
+                None => None,
+                Some(body) => Some(msg::bytes_to_json(body)?),
+            };
+            Ok(CoremgrOpData {
+                data_id: data.data_id,
+                req_time: timestamp::from_millis(data.req_time),
+                res_time: timestamp::from_millis(data.res_time),
+                latency_ms: data.latency_ms,
+                status: data.status,
+                source_ip: data.source_ip,
+                method: data.method,
+                path: data.path,
+                body,
+                user_id: data.user_id,
+                client_id: data.client_id,
+                err_code: data.err_code,
+                err_message: data.err_message,
+            })
         }
     }
 }

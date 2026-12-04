@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{DateTime, TimeDelta, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -577,7 +577,7 @@ pub fn get_list_offset_limit(context: &mut SpecContext<TestState>) -> Result<(),
         "",
     )?;
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     for i in 100..302 {
         let mut data = create_dldata_buffer(
             format!("data_{}", i).as_str(),
@@ -586,7 +586,7 @@ pub fn get_list_offset_limit(context: &mut SpecContext<TestState>) -> Result<(),
             "manager",
             "manager",
         );
-        data.created_at = now - TimeDelta::try_milliseconds(i).unwrap();
+        data.created_at = now - SignedDuration::from_millis(i);
         runtime.block_on(async {
             if let Err(e) = routes_state.model.dldata_buffer().add(&data).await {
                 return Err(format!("add dldata buffer {} error: {}", data.data_id, e));
@@ -931,7 +931,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_dldata_buffer_model(runtime, &routes_state, "data1", true)?;
     let _ = get_dldata_buffer_model(runtime, &routes_state, "data2", true)?;
 
@@ -942,7 +942,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
             HeaderValue::from_str(format!("Bearer {}", TOKEN_OWNER).as_str()).unwrap(),
         );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_dldata_buffer_model(runtime, &routes_state, "data1", true)?;
     let _ = get_dldata_buffer_model(runtime, &routes_state, "data2", true)?;
 
@@ -1019,7 +1019,7 @@ fn test_get_list(
     let body: response::GetDlDataBufferList = resp.json();
     expect(body.data.len()).to_equal(expect_count)?;
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut application_min = "";
     let mut created_at = now;
     for info in body.data.iter() {
@@ -1031,12 +1031,9 @@ fn test_get_list(
                 info.data_id.as_str()
             ));
         }
-        let info_created_at = match DateTime::parse_from_rfc3339(info.created_at.as_str()) {
+        let info_created_at = match info.created_at.parse::<Timestamp>() {
             Err(e) => return Err(format!("created_at not RFC3339: {}", e)),
-            Ok(dt) => Utc.timestamp_nanos(match dt.timestamp_nanos_opt() {
-                None => i64::MAX,
-                Some(ts) => ts,
-            }),
+            Ok(dt) => dt,
         };
         if let Err(_) = expect(info_created_at.le(&created_at)).to_equal(true) {
             return Err(format!(
@@ -1205,7 +1202,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
     )?;
     add_device_model(runtime, state, "owner1", "owner1", "owner1", false, "")?;
     add_device_model(runtime, state, "owner2", "owner2", "owner2", false, "")?;
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let mut data = create_dldata_buffer(
         "manager-public-manager",
@@ -1215,7 +1212,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
         "manager-public",
     );
     data.created_at = now;
-    data.expired_at = now + TimeDelta::try_seconds(105).unwrap();
+    data.expired_at = now + SignedDuration::from_secs(105);
     runtime.block_on(async {
         if let Err(e) = state.model.dldata_buffer().add(&data).await {
             return Err(format!("add dldata buffer {} error: {}", data.data_id, e));
@@ -1230,8 +1227,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
         "manager",
         "manager",
     );
-    data.created_at = now + TimeDelta::try_milliseconds(1).unwrap();
-    data.expired_at = now + TimeDelta::try_seconds(104).unwrap();
+    data.created_at = now + SignedDuration::from_millis(1);
+    data.expired_at = now + SignedDuration::from_secs(104);
     runtime.block_on(async {
         if let Err(e) = state.model.dldata_buffer().add(&data).await {
             return Err(format!("add dldata buffer {} error: {}", data.data_id, e));
@@ -1240,8 +1237,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
     })?;
 
     let mut data = create_dldata_buffer("owner1-owner1-1", "owner1", "owner1", "owner1", "owner1");
-    data.created_at = now + TimeDelta::try_milliseconds(2).unwrap();
-    data.expired_at = now + TimeDelta::try_seconds(103).unwrap();
+    data.created_at = now + SignedDuration::from_millis(2);
+    data.expired_at = now + SignedDuration::from_secs(103);
     runtime.block_on(async {
         if let Err(e) = state.model.dldata_buffer().add(&data).await {
             return Err(format!("add dldata buffer {} error: {}", data.data_id, e));
@@ -1250,8 +1247,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
     })?;
 
     let mut data = create_dldata_buffer("owner1-owner1-2", "owner1", "owner1", "owner1", "owner1");
-    data.created_at = now + TimeDelta::try_milliseconds(3).unwrap();
-    data.expired_at = now + TimeDelta::try_seconds(102).unwrap();
+    data.created_at = now + SignedDuration::from_millis(3);
+    data.expired_at = now + SignedDuration::from_secs(102);
     runtime.block_on(async {
         if let Err(e) = state.model.dldata_buffer().add(&data).await {
             return Err(format!("add dldata buffer {} error: {}", data.data_id, e));
@@ -1266,8 +1263,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
         "public",
         "owner1-public",
     );
-    data.created_at = now + TimeDelta::try_milliseconds(4).unwrap();
-    data.expired_at = now + TimeDelta::try_seconds(101).unwrap();
+    data.created_at = now + SignedDuration::from_millis(4);
+    data.expired_at = now + SignedDuration::from_secs(101);
     runtime.block_on(async {
         if let Err(e) = state.model.dldata_buffer().add(&data).await {
             return Err(format!("add dldata buffer {} error: {}", data.data_id, e));
@@ -1276,8 +1273,8 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
     })?;
 
     let mut data = create_dldata_buffer("owner2-owner2", "owner2", "owner2", "owner2", "owner2");
-    data.created_at = now + TimeDelta::try_milliseconds(5).unwrap();
-    data.expired_at = now + TimeDelta::try_seconds(100).unwrap();
+    data.created_at = now + SignedDuration::from_millis(5);
+    data.expired_at = now + SignedDuration::from_secs(100);
     runtime.block_on(async {
         if let Err(e) = state.model.dldata_buffer().add(&data).await {
             return Err(format!("add dldata buffer {} error: {}", data.data_id, e));

@@ -15,6 +15,9 @@ pub struct Config {
     #[serde(rename = "apiScopes")]
     pub api_scopes: Option<HashMap<String, Vec<String>>>,
     pub templates: Option<HashMap<String, String>>,
+    #[serde(rename = "unverifiedUser")]
+    pub unverified_user: Option<UnverifiedUser>,
+    pub login: Option<Login>,
 }
 
 /// Database configuration object.
@@ -45,10 +48,37 @@ pub struct Sqlite {
     pub path: Option<String>,
 }
 
+/// Unverified user configuration object.
+#[derive(Default, Deserialize)]
+pub struct UnverifiedUser {
+    /// Seconds to keep expired unverified users before deleting them.
+    pub retention: Option<u64>,
+    /// Seconds between checks of expired unverified users.
+    pub interval: Option<u64>,
+}
+
+/// Login configuration object.
+#[derive(Default, Deserialize)]
+pub struct Login {
+    /// IP addresses or CIDR networks of reverse proxies to trust `X-Forwarded-For`.
+    #[serde(rename = "trustedProxies")]
+    pub trusted_proxies: Option<Vec<String>>,
+    /// Consecutive failures to lock an account. 0 disables the limit.
+    #[serde(rename = "accountMaxFailures")]
+    pub account_max_failures: Option<u32>,
+    /// Maximum attempts of one IP address per minute. 0 disables the limit.
+    #[serde(rename = "ipMaxAttempts")]
+    pub ip_max_attempts: Option<u32>,
+}
+
 pub const DEF_ENGINE: &'static str = DbEngine::SQLITE;
 pub const DEF_MONGODB_URL: &'static str = "mongodb://localhost:27017";
 pub const DEF_MONGODB_DB: &'static str = "auth";
 pub const DEF_SQLITE_PATH: &'static str = "auth.db";
+pub const DEF_UNVERIFIED_USER_RETENTION: u64 = 30 * 86400;
+pub const DEF_UNVERIFIED_USER_INTERVAL: u64 = 3600;
+pub const DEF_LOGIN_ACCOUNT_MAX_FAILURES: u32 = 5;
+pub const DEF_LOGIN_IP_MAX_ATTEMPTS: u32 = 20;
 
 /// To register Clap arguments.
 pub fn reg_args(cmd: Command) -> Command {
@@ -95,6 +125,40 @@ pub fn reg_args(cmd: Command) -> Command {
             .long("auth.templates")
             .help("Template paths for pages")
             .num_args(0..),
+    )
+    .arg(
+        Arg::new("auth.unverified-user.retention")
+            .long("auth.unverified-user.retention")
+            .help("seconds to keep expired unverified users before deleting them")
+            .num_args(1)
+            .value_parser(RangedU64ValueParser::<u64>::new()),
+    )
+    .arg(
+        Arg::new("auth.unverified-user.interval")
+            .long("auth.unverified-user.interval")
+            .help("seconds between checks of expired unverified users")
+            .num_args(1)
+            .value_parser(RangedU64ValueParser::<u64>::new().range(1..)),
+    )
+    .arg(
+        Arg::new("auth.login.trusted-proxies")
+            .long("auth.login.trusted-proxies")
+            .help("trusted proxies (IP addresses or CIDR networks) in JSON array")
+            .num_args(1),
+    )
+    .arg(
+        Arg::new("auth.login.account-max-failures")
+            .long("auth.login.account-max-failures")
+            .help("consecutive failures to lock an account, 0 to disable")
+            .num_args(1)
+            .value_parser(RangedU64ValueParser::<u64>::new().range(0..=u32::MAX as u64)),
+    )
+    .arg(
+        Arg::new("auth.login.ip-max-attempts")
+            .long("auth.login.ip-max-attempts")
+            .help("maximum attempts of one IP address per minute, 0 to disable")
+            .num_args(1)
+            .value_parser(RangedU64ValueParser::<u64>::new().range(0..=u32::MAX as u64)),
     )
 }
 
@@ -183,6 +247,45 @@ pub fn read_args(args: &ArgMatches) -> Config {
                 Ok(v) => Some(v),
             },
         },
+        unverified_user: Some(UnverifiedUser {
+            retention: match args.get_one::<u64>("auth.unverified-user.retention") {
+                None => match env::var("AUTH_UNVERIFIED_USER_RETENTION") {
+                    Err(_) => None,
+                    Ok(v) => v.parse::<u64>().ok(),
+                },
+                Some(v) => Some(*v),
+            },
+            interval: match args.get_one::<u64>("auth.unverified-user.interval") {
+                None => match env::var("AUTH_UNVERIFIED_USER_INTERVAL") {
+                    Err(_) => None,
+                    Ok(v) => v.parse::<u64>().ok(),
+                },
+                Some(v) => Some(*v),
+            },
+        }),
+        login: Some(Login {
+            trusted_proxies: match args.get_one::<String>("auth.login.trusted-proxies") {
+                None => match env::var("AUTH_LOGIN_TRUSTED_PROXIES") {
+                    Err(_) => None,
+                    Ok(v) => serde_json::from_str::<Vec<String>>(v.as_str()).ok(),
+                },
+                Some(v) => serde_json::from_str::<Vec<String>>(v.as_str()).ok(),
+            },
+            account_max_failures: match args.get_one::<u64>("auth.login.account-max-failures") {
+                None => match env::var("AUTH_LOGIN_ACCOUNT_MAX_FAILURES") {
+                    Err(_) => None,
+                    Ok(v) => v.parse::<u32>().ok(),
+                },
+                Some(v) => Some(*v as u32),
+            },
+            ip_max_attempts: match args.get_one::<u64>("auth.login.ip-max-attempts") {
+                None => match env::var("AUTH_LOGIN_IP_MAX_ATTEMPTS") {
+                    Err(_) => None,
+                    Ok(v) => v.parse::<u32>().ok(),
+                },
+                Some(v) => Some(*v as u32),
+            },
+        }),
     })
 }
 
@@ -248,6 +351,36 @@ pub fn apply_default(config: &Config) -> Config {
         templates: match config.templates.as_ref() {
             None => Some(HashMap::new()),
             Some(templates) => Some(templates.clone()),
+        },
+        unverified_user: {
+            let conf = config.unverified_user.as_ref();
+            Some(UnverifiedUser {
+                retention: Some(
+                    conf.and_then(|c| c.retention)
+                        .unwrap_or(DEF_UNVERIFIED_USER_RETENTION),
+                ),
+                interval: Some(match conf.and_then(|c| c.interval) {
+                    None | Some(0) => DEF_UNVERIFIED_USER_INTERVAL,
+                    Some(interval) => interval,
+                }),
+            })
+        },
+        login: {
+            let conf = config.login.as_ref();
+            Some(Login {
+                trusted_proxies: Some(
+                    conf.and_then(|c| c.trusted_proxies.clone())
+                        .unwrap_or_default(),
+                ),
+                account_max_failures: Some(
+                    conf.and_then(|c| c.account_max_failures)
+                        .unwrap_or(DEF_LOGIN_ACCOUNT_MAX_FAILURES),
+                ),
+                ip_max_attempts: Some(
+                    conf.and_then(|c| c.ip_max_attempts)
+                        .unwrap_or(DEF_LOGIN_IP_MAX_ATTEMPTS),
+                ),
+            })
         },
     }
 }

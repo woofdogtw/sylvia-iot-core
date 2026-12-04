@@ -38,6 +38,9 @@ pub const LOGIN: &'static str = "\
     <form action=\"{{scope_path}}/oauth2/login\" method=\"post\">\
         <h2 class=\"text-center\">Log in</h2>\
         <input type=\"hidden\" name=\"state\" value=\"{{state}}\">\
+        {% if error %}\
+        <div class=\"alert alert-danger\" role=\"alert\">{{error}}</div>\
+        {% endif %}\
         <div class=\"form-group\">\
             <input type=\"text\" class=\"form-control\" name=\"account\" placeholder=\"Username\" required autofocus>\
         </div>\
@@ -101,6 +104,12 @@ pub const GRANT: &'static str= "\
         {% endif %}
         {% if state %}
             <input type=\"hidden\" name=\"state\" value=\"{{state}}\">\
+        {% endif %}
+        {% if code_challenge %}
+            <input type=\"hidden\" name=\"code_challenge\" value=\"{{code_challenge}}\">\
+        {% endif %}
+        {% if code_challenge_method %}
+            <input type=\"hidden\" name=\"code_challenge_method\" value=\"{{code_challenge_method}}\">\
         {% endif %}
         <div class=\"row\">\
             <button type=\"submit\" class=\"btn btn-primary btn-block\" onclick=\"document.getElementById('allow').value='{{allow_value}}';\">Accept</button>\

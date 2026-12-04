@@ -13,6 +13,7 @@ use super::super::network_dldata::{
     Cursor, EXPIRES, ListOptions, ListQueryCond, NetworkDlData, NetworkDlDataModel, QueryCond,
     SortKey, UpdateQueryCond, Updates,
 };
+use super::{from_bson_time, is_dup_key, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -127,30 +128,38 @@ impl NetworkDlDataModel for Model {
     }
 
     async fn add(&self, data: &NetworkDlData) -> Result<(), Box<dyn StdError>> {
-        let item = Schema {
-            data_id: data.data_id.clone(),
-            proc: data.proc.into(),
-            publish: data.publish.into(),
-            resp: match data.resp {
-                None => None,
-                Some(resp) => Some(resp.into()),
-            },
-            status: data.status,
-            unit_id: data.unit_id.clone(),
-            device_id: data.device_id.clone(),
-            network_code: data.network_code.clone(),
-            network_addr: data.network_addr.clone(),
-            profile: data.profile.clone(),
-            data: data.data.clone(),
-            extension: match data.extension.as_ref() {
-                None => None,
-                Some(extension) => Some(bson::serialize_to_document(extension)?),
-            },
+        // Keep `resp` and `status` if the result is processed before the data.
+        let mut set = doc! {
+            "proc": to_bson_time(&data.proc),
+            "pub": to_bson_time(&data.publish),
+            "unitId": data.unit_id.as_str(),
+            "deviceId": data.device_id.as_str(),
+            "networkCode": data.network_code.as_str(),
+            "networkAddr": data.network_addr.as_str(),
+            "profile": data.profile.as_str(),
+            "data": data.data.as_str(),
         };
-        self.conn
-            .collection::<Schema>(COL_NAME)
-            .insert_one(item)
-            .await?;
+        if let Some(extension) = data.extension.as_ref() {
+            set.insert("extension", bson::serialize_to_document(extension)?);
+        }
+        let mut set_on_insert = doc! {"status": data.status};
+        if let Some(resp) = data.resp.as_ref() {
+            set_on_insert.insert("resp", to_bson_time(resp));
+        }
+        let filter = doc! {"dataId": data.data_id.as_str()};
+        let update = doc! {"$set": set, "$setOnInsert": set_on_insert};
+        let collection = self.conn.collection::<Schema>(COL_NAME);
+        // Concurrent upserts with the same key may fail with the duplicate key error once.
+        if let Err(e) = collection
+            .update_one(filter.clone(), update.clone())
+            .upsert(true)
+            .await
+        {
+            if !is_dup_key(&e) {
+                return Err(Box::new(e));
+            }
+            collection.update_one(filter, update).upsert(true).await?;
+        }
         Ok(())
     }
 
@@ -169,13 +178,40 @@ impl NetworkDlDataModel for Model {
         updates: &Updates,
     ) -> Result<(), Box<dyn StdError>> {
         let filter = get_update_query_filter(cond, updates.status);
-        if let Some(updates) = get_update_doc(updates) {
-            self.conn
-                .collection::<Schema>(COL_NAME)
-                .update_one(filter, updates)
+        let update = get_update_doc(updates);
+        let resp = to_bson_time(&updates.resp);
+        let collection = self.conn.collection::<Schema>(COL_NAME);
+        // Retry once for the item added after `update_one()`.
+        for _ in 0..2 {
+            let result = collection
+                .update_one(filter.clone(), update.clone())
                 .await?;
+            if result.matched_count > 0 {
+                return Ok(());
+            }
+            // Add the item with the result only if the result is processed before the data.
+            let item = Schema {
+                data_id: cond.data_id.to_string(),
+                proc: resp,
+                publish: resp,
+                resp: Some(resp),
+                status: updates.status,
+                unit_id: "".to_string(),
+                device_id: "".to_string(),
+                network_code: "".to_string(),
+                network_addr: "".to_string(),
+                profile: "".to_string(),
+                data: "".to_string(),
+                extension: None,
+            };
+            match collection.insert_one(item).await {
+                Ok(_) => return Ok(()),
+                // The item exists but the status is not changed, or it was added concurrently.
+                Err(e) if is_dup_key(&e) => continue,
+                Err(e) => return Err(Box::new(e)),
+            }
         }
-        return Ok(());
+        Ok(())
     }
 }
 
@@ -193,11 +229,11 @@ impl Cursor for DbCursor {
             self.offset += 1;
             return Ok(Some(NetworkDlData {
                 data_id: item.data_id,
-                proc: item.proc.into(),
-                publish: item.publish.into(),
+                proc: from_bson_time(&item.proc),
+                publish: from_bson_time(&item.publish),
                 resp: match item.resp {
                     None => None,
-                    Some(resp) => Some(resp.into()),
+                    Some(resp) => Some(from_bson_time(&resp)),
                 },
                 status: item.status,
                 unit_id: item.unit_id,
@@ -231,10 +267,10 @@ fn get_query_filter(cond: &QueryCond) -> Document {
     }
     let mut time_doc = Document::new();
     if let Some(value) = cond.proc_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.proc_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("proc", time_doc);
@@ -262,30 +298,30 @@ fn get_list_query_filter(cond: &ListQueryCond) -> Document {
     }
     let mut time_doc = Document::new();
     if let Some(value) = cond.proc_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.proc_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("proc", time_doc);
     }
     time_doc = Document::new();
     if let Some(value) = cond.pub_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.pub_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("pub", time_doc);
     }
     time_doc = Document::new();
     if let Some(value) = cond.resp_gte {
-        time_doc.insert("$gte", Bson::DateTime(value.into()));
+        time_doc.insert("$gte", Bson::DateTime(to_bson_time(&value)));
     }
     if let Some(value) = cond.resp_lte {
-        time_doc.insert("$lte", Bson::DateTime(value.into()));
+        time_doc.insert("$lte", Bson::DateTime(to_bson_time(&value)));
     }
     if time_doc.len() > 0 {
         filter.insert("resp", time_doc);
@@ -341,10 +377,10 @@ fn get_update_query_filter(cond: &UpdateQueryCond, status: i32) -> Document {
 }
 
 /// Transforms the model object to the MongoDB document.
-fn get_update_doc(updates: &Updates) -> Option<Document> {
+fn get_update_doc(updates: &Updates) -> Document {
     let document = doc! {
-        "resp": DateTime::from_chrono(updates.resp),
+        "resp": to_bson_time(&updates.resp),
         "status": updates.status,
     };
-    Some(doc! {"$set": document})
+    doc! {"$set": document}
 }

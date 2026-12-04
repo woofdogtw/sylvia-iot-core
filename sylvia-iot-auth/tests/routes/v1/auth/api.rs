@@ -5,10 +5,9 @@ use axum::{
     http::{HeaderValue, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{TimeDelta, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::Document;
-use sql_builder::SqlBuilder;
 use sqlx::{self, AssertSqlSafe};
 use tokio::runtime::Runtime;
 
@@ -38,28 +37,28 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) {
     let model = state.routes_state.as_ref().unwrap().model.as_ref();
 
     runtime.block_on(async {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("admin".to_string(), true);
         if let Err(e) = model.user().add(&create_user("admin", now, roles)).await {
             println!("add user admin error: {}", e);
         }
 
-        let now = now + TimeDelta::try_seconds(1).unwrap();
+        let now = now + SignedDuration::from_secs(1);
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("dev".to_string(), true);
         if let Err(e) = model.user().add(&create_user("dev", now, roles)).await {
             println!("add user dev error: {}", e);
         }
 
-        let now = now + TimeDelta::try_seconds(1).unwrap();
+        let now = now + SignedDuration::from_secs(1);
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("manager".to_string(), true);
         if let Err(e) = model.user().add(&create_user("manager", now, roles)).await {
             println!("add user manager error: {}", e);
         }
 
-        let now = now + TimeDelta::try_seconds(1).unwrap();
+        let now = now + SignedDuration::from_secs(1);
         let roles = HashMap::<String, bool>::new();
         if let Err(e) = model.user().add(&create_user("user", now, roles)).await {
             println!("add user user error: {}", e);
@@ -102,9 +101,9 @@ pub fn after_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     if let Some(model) = state.sqlite.as_ref() {
         runtime.block_on(async {
             let conn = model.get_connection();
-            let sql = SqlBuilder::delete_from(USER_NAME).sql().unwrap();
+            let sql = format!("DELETE FROM {}", USER_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from(CLIENT_NAME).sql().unwrap();
+            let sql = format!("DELETE FROM {}", CLIENT_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
         });
     }
@@ -135,11 +134,11 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     if let Some(model) = state.sqlite.as_ref() {
         runtime.block_on(async {
             let conn = model.get_connection();
-            let sql = SqlBuilder::delete_from("access_token").sql().unwrap();
+            let sql = format!("DELETE FROM {}", "access_token");
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from("authorization_code").sql().unwrap();
+            let sql = format!("DELETE FROM {}", "authorization_code");
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
-            let sql = SqlBuilder::delete_from("refresh_token").sql().unwrap();
+            let sql = format!("DELETE FROM {}", "refresh_token");
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
         });
     }
@@ -198,7 +197,7 @@ fn test_post_logout(runtime: &Runtime, state: &routes::State) -> Result<(), Stri
         let mut token = AccessToken {
             access_token: "access-user1".to_string(),
             refresh_token: Some("access-user1".to_string()),
-            expires_at: Utc.timestamp_nanos((Utc::now().timestamp() + 3600) * 1000000000),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(1),
             scope: None,
             client_id: "public".to_string(),
             redirect_uri: crate::TEST_REDIRECT_URI.to_string().to_string(),
@@ -221,7 +220,7 @@ fn test_post_logout(runtime: &Runtime, state: &routes::State) -> Result<(), Stri
 
         let mut token = RefreshToken {
             refresh_token: "refresh-user1".to_string(),
-            expires_at: Utc.timestamp_nanos((Utc::now().timestamp() + 3600) * 1000000000),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(1),
             scope: None,
             client_id: "public".to_string(),
             redirect_uri: crate::TEST_REDIRECT_URI.to_string().to_string(),
@@ -242,11 +241,12 @@ fn test_post_logout(runtime: &Runtime, state: &routes::State) -> Result<(), Stri
 
         let mut code = AuthorizationCode {
             code: "code-user1".to_string(),
-            expires_at: Utc.timestamp_nanos((Utc::now().timestamp() + 3600) * 1000000000),
+            expires_at: Timestamp::now() + SignedDuration::from_hours(1),
             scope: None,
             client_id: "public".to_string(),
             redirect_uri: crate::TEST_REDIRECT_URI.to_string().to_string(),
             user_id: "user".to_string(),
+            pkce: None,
         };
         if let Err(e) = state.model.authorization_code().add(&code).await {
             return Err(format!("add authorization code user 1 error: {}", e));

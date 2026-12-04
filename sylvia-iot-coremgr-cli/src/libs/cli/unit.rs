@@ -119,6 +119,69 @@ struct GetResData {
     info: Map<String, Value>,
 }
 
+#[derive(Serialize)]
+struct PostInviteReq {
+    data: PostInviteReqData,
+}
+
+#[derive(Serialize)]
+struct PostInviteReqData {
+    #[serde(rename = "expiresIn", skip_serializing_if = "Option::is_none")]
+    expires_in: Option<u64>,
+    #[serde(rename = "maxUses", skip_serializing_if = "Option::is_none")]
+    max_uses: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct PostInviteRes {
+    data: PostInviteResData,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PostInviteResData {
+    #[serde(rename = "inviteId")]
+    invite_id: String,
+    code: String,
+    #[serde(rename = "expiredAt")]
+    expired_at: String,
+}
+
+#[derive(Deserialize)]
+struct GetInviteListRes {
+    data: Vec<GetInviteResData>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct GetInviteResData {
+    #[serde(rename = "inviteId")]
+    invite_id: String,
+    #[serde(rename = "createdAt")]
+    created_at: String,
+    #[serde(rename = "expiredAt")]
+    expired_at: String,
+    #[serde(rename = "createdBy")]
+    created_by: String,
+    #[serde(rename = "maxUses")]
+    max_uses: u64,
+    #[serde(rename = "remainingUses")]
+    remaining_uses: u64,
+}
+
+#[derive(Serialize)]
+struct PostJoinReq<'a> {
+    data: PostJoinReqData<'a>,
+}
+
+#[derive(Serialize)]
+struct PostJoinReqData<'a> {
+    code: &'a str,
+}
+
+#[derive(Deserialize)]
+struct PostJoinRes {
+    data: PostResData,
+}
+
 pub fn reg_args(cmd: Command) -> Command {
     cmd.about("Unit management")
         .subcommand(
@@ -303,6 +366,78 @@ pub fn reg_args(cmd: Command) -> Command {
                         .required(true),
                 ),
         )
+        .subcommand(
+            Command::new("invite")
+                .about("Invitation management (only useful for administrators, managers and owner)")
+                .subcommand_required(true)
+                .subcommand(
+                    Command::new("add")
+                        .about("Add an invitation. The code is only shown here")
+                        .arg(unit_id_arg())
+                        .arg(
+                            Arg::new("expiresin")
+                                .short('e')
+                                .long("expiresin")
+                                .help("Seconds until the invitation expires (default 7 days)")
+                                .num_args(1)
+                                .value_parser(RangedU64ValueParser::<u64>::new().range(1..)),
+                        )
+                        .arg(
+                            Arg::new("maxuses")
+                                .short('m')
+                                .long("maxuses")
+                                .help("Users who can join with the invitation (default 1)")
+                                .num_args(1)
+                                .value_parser(RangedU64ValueParser::<u64>::new().range(1..)),
+                        ),
+                )
+                .subcommand(
+                    Command::new("list")
+                        .about("Get invitation list")
+                        .arg(unit_id_arg()),
+                )
+                .subcommand(
+                    Command::new("delete")
+                        .about("Delete an invitation")
+                        .arg(unit_id_arg())
+                        .arg(
+                            Arg::new("inviteid")
+                                .short('v')
+                                .long("inviteid")
+                                .help("Invitation ID")
+                                .num_args(1)
+                                .required(true),
+                        ),
+                ),
+        )
+        .subcommand(
+            Command::new("join")
+                .about("Join a unit with an invitation code")
+                .arg(
+                    Arg::new("code")
+                        .short('c')
+                        .long("code")
+                        .help("Invitation code")
+                        .num_args(1)
+                        .required(true),
+                ),
+        )
+        .subcommand(
+            Command::new("member")
+                .about("Member management")
+                .subcommand_required(true)
+                .subcommand(
+                    Command::new("delete")
+                        .about("Remove a member, or leave the unit with your own user ID")
+                        .arg(unit_id_arg())
+                        .arg(user_id_arg()),
+                )
+                .subcommand(
+                    Command::new("delete-all")
+                        .about("Remove the user from all units (administrators and managers only)")
+                        .arg(user_id_arg()),
+                ),
+        )
 }
 
 pub async fn run(conf: &Config, args: &ArgMatches) -> Result<Option<()>, Box<dyn StdError>> {
@@ -335,6 +470,39 @@ pub async fn run(conf: &Config, args: &ArgMatches) -> Result<Option<()>, Box<dyn
             delete(conf, args).await?;
             Ok(Some(()))
         }
+        Some(("invite", args)) => match args.subcommand() {
+            Some(("add", args)) => {
+                let data = invite_add(conf, args).await?;
+                println!("{}", serde_json::to_string_pretty(&data)?);
+                Ok(Some(()))
+            }
+            Some(("list", args)) => {
+                let data = invite_list(conf, args).await?;
+                println!("{}", serde_json::to_string_pretty(&data)?);
+                Ok(Some(()))
+            }
+            Some(("delete", args)) => {
+                invite_delete(conf, args).await?;
+                Ok(Some(()))
+            }
+            _ => Ok(None),
+        },
+        Some(("join", args)) => {
+            let data = join(conf, args).await?;
+            println!("{}", serde_json::to_string_pretty(&data)?);
+            Ok(Some(()))
+        }
+        Some(("member", args)) => match args.subcommand() {
+            Some(("delete", args)) => {
+                member_delete(conf, args).await?;
+                Ok(Some(()))
+            }
+            Some(("delete-all", args)) => {
+                member_delete_all(conf, args).await?;
+                Ok(Some(()))
+            }
+            _ => Ok(None),
+        },
         _ => Ok(None),
     }
 }
@@ -817,4 +985,195 @@ async fn delete(config: &Config, args: &ArgMatches) -> Result<(), ErrResp> {
         }
         return Ok(());
     }
+}
+
+async fn invite_add(config: &Config, args: &ArgMatches) -> Result<PostInviteResData, ErrResp> {
+    let body = PostInviteReq {
+        data: PostInviteReqData {
+            expires_in: args.get_one::<u64>("expiresin").copied(),
+            max_uses: args.get_one::<u64>("maxuses").copied(),
+        },
+    };
+    let uri = format!(
+        "{}/api/v1/unit/{}/invite",
+        config.coremgr,
+        args.get_one::<String>("unitid").unwrap()
+    );
+    let body = send(
+        config,
+        Method::POST,
+        uri.as_str(),
+        Some(&body),
+        StatusCode::OK,
+    )
+    .await?;
+    parse_body::<PostInviteRes>(body.as_str()).map(|res| res.data)
+}
+
+async fn invite_list(config: &Config, args: &ArgMatches) -> Result<Vec<GetInviteResData>, ErrResp> {
+    let uri = format!(
+        "{}/api/v1/unit/{}/invite/list",
+        config.coremgr,
+        args.get_one::<String>("unitid").unwrap()
+    );
+    let body = send::<()>(config, Method::GET, uri.as_str(), None, StatusCode::OK).await?;
+    parse_body::<GetInviteListRes>(body.as_str()).map(|res| res.data)
+}
+
+async fn invite_delete(config: &Config, args: &ArgMatches) -> Result<(), ErrResp> {
+    let uri = format!(
+        "{}/api/v1/unit/{}/invite/{}",
+        config.coremgr,
+        args.get_one::<String>("unitid").unwrap(),
+        args.get_one::<String>("inviteid").unwrap()
+    );
+    send::<()>(
+        config,
+        Method::DELETE,
+        uri.as_str(),
+        None,
+        StatusCode::NO_CONTENT,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn join(config: &Config, args: &ArgMatches) -> Result<PostResData, ErrResp> {
+    let body = PostJoinReq {
+        data: PostJoinReqData {
+            code: args.get_one::<String>("code").unwrap().as_str(),
+        },
+    };
+    let uri = format!("{}/api/v1/unit/join", config.coremgr);
+    let body = send(
+        config,
+        Method::POST,
+        uri.as_str(),
+        Some(&body),
+        StatusCode::OK,
+    )
+    .await?;
+    parse_body::<PostJoinRes>(body.as_str()).map(|res| res.data)
+}
+
+async fn member_delete(config: &Config, args: &ArgMatches) -> Result<(), ErrResp> {
+    let uri = format!(
+        "{}/api/v1/unit/{}/member/{}",
+        config.coremgr,
+        args.get_one::<String>("unitid").unwrap(),
+        args.get_one::<String>("userid").unwrap()
+    );
+    send::<()>(
+        config,
+        Method::DELETE,
+        uri.as_str(),
+        None,
+        StatusCode::NO_CONTENT,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn member_delete_all(config: &Config, args: &ArgMatches) -> Result<(), ErrResp> {
+    let uri = format!(
+        "{}/api/v1/unit/member/{}",
+        config.coremgr,
+        args.get_one::<String>("userid").unwrap()
+    );
+    send::<()>(
+        config,
+        Method::DELETE,
+        uri.as_str(),
+        None,
+        StatusCode::NO_CONTENT,
+    )
+    .await?;
+    Ok(())
+}
+
+fn unit_id_arg() -> Arg {
+    Arg::new("unitid")
+        .short('i')
+        .long("unitid")
+        .help("Unit ID")
+        .num_args(1)
+        .required(true)
+}
+
+fn user_id_arg() -> Arg {
+    Arg::new("userid")
+        .short('u')
+        .long("userid")
+        .help("User ID")
+        .num_args(1)
+        .required(true)
+}
+
+/// To send the request with the stored token, and refresh the token for `401`. Returns the body
+/// for the expected status code.
+async fn send<T: Serialize>(
+    config: &Config,
+    method: Method,
+    uri: &str,
+    body: Option<&T>,
+    expect_status: StatusCode,
+) -> Result<String, ErrResp> {
+    let storage = match config::read_storage() {
+        Err(e) => {
+            let msg = format!("[storage] read storage error: {}", e);
+            return Err(ErrResp::ErrRsc(Some(msg)));
+        }
+        Ok(storage) => storage,
+    };
+    let client = Client::new();
+    let mut token = storage.access_token;
+
+    let mut retry = 0;
+    loop {
+        let mut builder = client
+            .request(method.clone(), uri)
+            .header(header::AUTHORIZATION, format!("Bearer {}", token));
+        if let Some(body) = body {
+            builder = builder.json(body);
+        }
+        let req = match builder.build() {
+            Err(e) => {
+                let msg = format!("[API] create request error: {}", e);
+                return Err(ErrResp::ErrRsc(Some(msg)));
+            }
+            Ok(req) => req,
+        };
+        let resp = match client.execute(req).await {
+            Err(e) => {
+                let msg = format!("[API] execute request error: {}", e);
+                return Err(ErrResp::ErrRsc(Some(msg)));
+            }
+            Ok(resp) => resp,
+        };
+        let status_code = resp.status();
+        let body = match resp.bytes().await {
+            Err(e) => format!("(wrong body: {})", e),
+            Ok(bytes) => match String::from_utf8(bytes.to_vec()) {
+                Err(e) => format!("(body not UTF-8: {})", e),
+                Ok(body) => body,
+            },
+        };
+        if status_code != expect_status {
+            retry += 1;
+            if retry <= API_RETRY && status_code == StatusCode::UNAUTHORIZED {
+                token = refresh(config).await?.access_token;
+                continue;
+            }
+            let msg = format!("[API] unexpected status: {}, body: {}", status_code, body);
+            return Err(ErrResp::ErrIntMsg(Some(msg)));
+        }
+        return Ok(body);
+    }
+}
+
+fn parse_body<T: for<'de> Deserialize<'de>>(body: &str) -> Result<T, ErrResp> {
+    serde_json::from_str::<T>(body).map_err(|e| {
+        let msg = format!("[API] unexpected response error: {}, body: {}", e, body);
+        ErrResp::ErrIntMsg(Some(msg))
+    })
 }

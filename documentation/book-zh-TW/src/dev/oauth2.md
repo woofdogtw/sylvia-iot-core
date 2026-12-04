@@ -16,16 +16,34 @@ Sylvia-IoT 的 HTTP API 需要透過 OAuth2 取得令牌（access token）來存
 
 使用 **coremgr-cli** 可以使用上述的資訊取得令牌，如果您想建立自己的帳號和客戶端，除了使用 CLI，以下將說明帳號的細節。
 
-- 帳號的部分，密碼是結合了 **鹽**（salt）和 [**PBKDF2**](https://en.wikipedia.org/wiki/PBKDF2) 加密的結果，迭代次數 **10000**。
+- 帳號的部分，密碼是結合了 **鹽**（salt）以 [**PBKDF2**](https://en.wikipedia.org/wiki/PBKDF2)-HMAC-SHA256 雜湊的結果，迭代次數 **600000**，格式為 `$pbkdf2-sha256$i=600000$[十六進位雜湊值]`。
 把 `salt` 和 `password` 替換成您指定的鹽和雜湊運算後的密碼即可。其他欄位也可以替換成您指定的。
+    - 舊版沒有前綴的雜湊值（迭代 10000 次）仍可登入，並會在登入後自動升級。
+    - 帳號必須設定 `verifiedAt`，且沒有被停用（`disabledAt`）或過期（`expiredAt`）才能登入。
 - 客戶端的部分，替換 `clientId` 和 `redirectUri`。重新導向網址（redirect URI）的部分需要帶入客戶端的位址。
 假如您的服務需要透過 **http://localhost** 或是 **https://network.example.com** 存取，且接收 authorization code 的路徑在 **/network/redirect**，那內容可以填入 `["http://localhost/network/redirect","https://network.example.com/network/redirect"]`。
+
+## PKCE
+
+所有客戶端在 authorization code 流程都必須使用 `S256` 方法的 [**PKCE**](https://www.rfc-editor.org/rfc/rfc7636)（Proof Key for Code Exchange），包含有 secret 的客戶端。每次登入時，客戶端產生一個隨機的 `code_verifier`，開始流程時帶上它的雜湊值 `code_challenge`，用 authorization code 換令牌時再帶上 `code_verifier`。偷到 authorization code 的人沒有 `code_verifier` 就換不到令牌。
+
+- `code_verifier`: 43 到 128 個字元，只能使用 `A-Z`、`a-z`、`0-9`、`-`、`.`、`_`、`~`，例如 32 bytes 亂數以 base64url 編碼並去掉 `=`。
+- `code_challenge`: `BASE64URL(SHA256(code_verifier))`，去掉 `=`。
+
+可以用 openssl 產生：
+
+```shell
+CODE_VERIFIER=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
+CODE_CHALLENGE=$(printf '%s' "$CODE_VERIFIER" | openssl dgst -sha256 -binary | openssl base64 | tr '+/' '-_' | tr -d '=')
+```
+
+以下範例使用 RFC 7636 的範例值：`code_verifier` 為 `dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk`，`code_challenge` 為 `E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM`。實際的程式每次登入都要產生新的值。
 
 ## 使用瀏覽器和 curl
 
 這裡我們介紹如何登入帳號密碼，並取得會話 ID（session ID）來進入授權頁面取取得令牌，以下範例採用 [**快速開始**](../guide/quick.md) 建立的帳號和客戶端。
 
-打開瀏覽器，網址輸入 `http://localhost:1080/auth/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public`
+打開瀏覽器，網址輸入 `http://localhost:1080/auth/oauth2/auth?response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256`
 
 輸入帳號密碼，如果能導向到授權畫面就表示登入成功。此時畫面會印出此客戶端需要使用的 API scope，如果同意就按下 **Accept** 按鈕，接著瀏覽器的網址會呈現如下的樣子（您的內容會有些不同）：
 
@@ -36,7 +54,7 @@ http://localhost:1080/auth/oauth2/redirect?code=62a801a7d6ceaf2d1018cbac60a6b3d1
 其中 `code` 就是 authorization code，請於 30 秒內使用 curl 指令取得令牌：
 
 ```shell
-curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&code=62a801a7d6ceaf2d1018cbac60a6b3d1744295016214bfec6214397d73368278&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public'
+curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&code=62a801a7d6ceaf2d1018cbac60a6b3d1744295016214bfec6214397d73368278&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 ```
 
 看到以下畫面表示取得令牌（您的內容會有些不同）：
@@ -50,7 +68,7 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
 如果您要使用 curl 指令來輔助程式開發，可以使用下面的幾個步驟。先使用以下指令登入並取得 session ID：
 
 ```shell
-curl -v -X POST http://localhost:1080/auth/oauth2/login -d 'state=response_type%3Dcode%26client_id%3Dpublic%26redirect_uri%3Dhttp%253A%252F%252Flocalhost%253A1080%252Fauth%252Foauth2%252Fredirect&account=admin&password=admin'
+curl -v -X POST http://localhost:1080/auth/oauth2/login -d 'state=response_type%3Dcode%26client_id%3Dpublic%26redirect_uri%3Dhttp%253A%252F%252Flocalhost%253A1080%252Fauth%252Foauth2%252Fredirect%26code_challenge%3DE9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM%26code_challenge_method%3DS256&account=admin&password=admin'
 ```
 
 看到如下的回應即表示成功（您的內容會有些不同）：
@@ -59,7 +77,7 @@ curl -v -X POST http://localhost:1080/auth/oauth2/login -d 'state=response_type%
 < HTTP/1.1 302 Found
 < content-length: 0
 < access-control-allow-credentials: true
-< location: /auth/oauth2/authorize?response_type=code&client_id=public&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a
+< location: /auth/oauth2/authorize?response_type=code&client_id=public&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a
 < vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 < access-control-expose-headers: location
 < date: Sat, 15 Jul 2023 04:25:21 GMT
@@ -68,7 +86,7 @@ curl -v -X POST http://localhost:1080/auth/oauth2/login -d 'state=response_type%
 將 **location** 中的 `session_id` 內容保留，並於 60 秒內帶入下一個 HTTP 請求：
 
 ```shell
-curl -v -X POST http://localhost:1080/auth/oauth2/authorize -d 'allow=yes&session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a&client_id=public&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect'
+curl -v -X POST http://localhost:1080/auth/oauth2/authorize -d 'allow=yes&session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a&client_id=public&response_type=code&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'
 ```
 
 看到如下的回應即表示成功（您的內容會有些不同）：
@@ -86,7 +104,7 @@ curl -v -X POST http://localhost:1080/auth/oauth2/authorize -d 'allow=yes&sessio
 其中 **location** 中的 `code` 就是 authorization code，請於 30 秒內使用 curl 指令取得令牌：
 
 ```shell
-curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&code=eee02ae34b6c93f955ebf244bccec2b7e6534e1a8dc451a2ed92a790be7b14bb&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public'
+curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&code=eee02ae34b6c93f955ebf244bccec2b7e6534e1a8dc451a2ed92a790be7b14bb&redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&client_id=public&code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 ```
 
 看到以下畫面表示取得令牌（您的內容會有些不同）：
@@ -105,6 +123,9 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
         - `redirect_uri`: 重新導向位址。此位址將是接收 authorization code 的 endpoint。
         - `scope`: (**可選**) 希望存取的權限範圍。
         - `state`: (**可選**) 會在拿到 authorization code 的時候附上。一般用來保留前一次所在的頁面訊息，供登入後返回用。
+        - `code_challenge`: PKCE 的 code challenge。
+        - `code_challenge_method`: 必須為 `S256`。
+    - 沒有 `code_challenge` 或 `code_challenge_method` 不是 `S256` 時，會以 `invalid_request` 錯誤重新導向。
 - `GET /auth/oauth2/login`
     - 顯示帳號登入畫面。
     - Query 參數會在前一個步驟後自動帶入。
@@ -117,6 +138,7 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
         - `password`: 密碼。
             - 由於使用明碼，建議使用 HTTPS 以及可信任的瀏覽器元件（webview）。
         - `state`: 前一個步驟中的 state 內容。
+    - 登入嘗試次數會依帳號和 IP 位址限制，超過時會回應 `429 Too Many Requests` 並顯示登入頁面。請參考 [**設定檔**](../guide/configuration.md) 中的 `auth.login`。
 - `GET /auth/oauth2/authorize`
     - 認證客戶端參數與 session ID，然後顯示客戶端的權限需求。
     - Query 參數會在前一個步驟後自動帶入。
@@ -133,10 +155,15 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
 - `POST /auth/oauth2/token`
     - 認證客戶端資訊以及 authorization code，並產生令牌。
     - HTTP body 參數：
-        - `grant_type`: 必須為 `authorization_code`。
-        - `code`: authorization code 的值。
-        - `redirect_uri`: 客戶端得重新導向位址。
-        - `client_id`: 客戶端識別碼。
+        - `grant_type`: `authorization_code`，或是 client credentials 流程使用 `client_credentials`。
+        - `code`: authorization code 的值。僅用於 `authorization_code`。
+        - `redirect_uri`: 客戶端的重新導向位址。僅用於 `authorization_code`。
+        - `code_verifier`: 對應 `code_challenge` 的 PKCE code verifier。僅用於 `authorization_code`。
+        - `client_id`: 客戶端識別碼。用於沒有 secret 的客戶端。
+        - `scope`: (**可選**) 存取權限範圍。僅用於 `client_credentials`。
+    - 有 secret 的客戶端必須使用 HTTP Basic 認證（`Authorization: Basic` 搭配 `client_id:client_secret`），而不是 `client_id`。
+    - 沒有 `code_verifier` 或與 `code_challenge` 不符時，回應 `invalid_request` 錯誤。
+    - Client credentials 流程僅限有 secret 的客戶端。令牌的擁有者是該客戶端的擁有者，且不會產生 refresh token。
     - 回傳內容：
         - `access_token`: 令牌。可存取 Sylvia-IoT HTTP API。
         - `refresh_token`: 當令牌失效時，以此重新取得令牌。
@@ -161,14 +188,16 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
 - `scope_path`: 這個用來決定按下「登入」按鈕時要發送 `POST /login` 請求的位址。
     - Sylvia-IoT 的預設是 `SCHEME://SERVER_HOST/auth`。`SCHEME://SERVER_HOST` 是 `GET /auth` 時候的資訊。
 - `state`: 當 `GET /auth` 成功時，**sylvia-iot-auth** 會產生 state 內容並帶入樣板中。
+- `error`:（選用）登入嘗試超過限制時的錯誤訊息，例如「嘗試次數太多」。其他情況下沒有定義。
 
 在客戶端授權畫面，請預留以下的變數：
 
 - `scope_path`: 這個用來決定按下「登入」按鈕時要發送 `POST /authorize` 請求的位址。
     - Sylvia-IoT 的預設是 `SCHEME://SERVER_HOST/auth`。`SCHEME://SERVER_HOST` 是 `POST /login` 時候的資訊。
 - 其餘參數請參考前面 endpoint 中 `GET /auth/oauth2/authorize` 的敘述。
+    - `code_challenge` 和 `code_challenge_method` 必須和其他參數一起送出。舊版本的樣板需要加上這兩個欄位。
 
 您可以只實作登入或是授權網頁的內容，並且提供 [**設定檔**](../guide/configuration.md) 中的下列參數：
 
-- `auth.db.templates.login`: 登入頁面樣板的路徑。
-- `auth.db.templates.grant`: 授權頁面樣板的路徑。
+- `auth.templates.login`: 登入頁面樣板的路徑。
+- `auth.templates.grant`: 授權頁面樣板的路徑。

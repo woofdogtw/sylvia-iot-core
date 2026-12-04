@@ -10,21 +10,26 @@ use axum_prometheus::PrometheusMetricLayer;
 use axum_server::{self, tls_rustls::RustlsConfig};
 use clap::{Arg as ClapArg, Command};
 use json5;
-use log::{self, error, info};
 use serde::Deserialize;
 use tokio::{self, net::TcpListener};
 use tower_http::{cors::CorsLayer, normalize_path::NormalizePathLayer, timeout::TimeoutLayer};
+use tracing::{error, info};
 
 use sylvia_iot_corelib::{
+    client_config,
     logger::{self, LoggerLayer},
-    server_config, version,
+    server_config, telemetry, version,
 };
 use sylvia_iot_data::{libs, routes};
 
 #[derive(Deserialize)]
 struct AppConfig {
     log: logger::Config,
+    #[serde(default)]
+    telemetry: telemetry::Config,
     server: server_config::Config,
+    #[serde(default)]
+    client: client_config::Config,
     data: libs::config::Config,
 }
 
@@ -42,16 +47,19 @@ async fn main() -> std::io::Result<()> {
             let conf = &logger::Config {
                 ..Default::default()
             };
-            logger::init(PROJ_NAME, &conf);
+            logger::init(PROJ_NAME, &conf, &telemetry::Config::default(), None);
             error!("[{}] read config error: {}", FN_NAME, e);
             return Ok(());
         }
         Ok(conf) => conf,
     };
 
-    logger::init(PROJ_NAME, &conf.log);
+    let client = client_config::tls_config(&conf.client)
+        .and_then(|tls| client_config::http_client(&conf.client, tls.as_deref()))
+        .ok();
+    logger::init(PROJ_NAME, &conf.log, &conf.telemetry, client);
 
-    let data_state = match routes::new_state("/data", &conf.data).await {
+    let data_state = match routes::new_state("/data", &conf.data, &conf.client).await {
         Err(e) => {
             error!("[{}] new routes state error: {}", FN_NAME, e);
             return Ok(());
@@ -70,6 +78,11 @@ async fn main() -> std::io::Result<()> {
             "/metrics",
             routing::get(|| async move { metric_handle.render() }),
         )
+        .merge(telemetry::new_service(
+            "/telemetry",
+            data_state.client.clone(),
+            format!("{}/api/v1/auth/tokeninfo", data_state.auth_base.as_str()),
+        ))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(60),
@@ -146,6 +159,7 @@ async fn main() -> std::io::Result<()> {
         error!("[{}] launch server error: {}", FN_NAME, e);
         return Ok(());
     }
+    telemetry::shutdown();
     Ok(())
 }
 
@@ -158,7 +172,9 @@ fn init_config() -> Result<AppConfig, Box<dyn StdError>> {
             .num_args(1),
     );
     args = logger::reg_args(args);
+    args = telemetry::reg_args(args);
     args = server_config::reg_args(args);
+    args = client_config::reg_args(args);
     args = libs::config::reg_args(args);
     let args = args.get_matches();
 
@@ -167,14 +183,18 @@ fn init_config() -> Result<AppConfig, Box<dyn StdError>> {
         let conf: AppConfig = json5::from_str(conf_str.as_str())?;
         return Ok(AppConfig {
             log: logger::apply_default(&conf.log),
+            telemetry: telemetry::apply_default(&conf.telemetry),
             server: server_config::apply_default(&conf.server),
+            client: client_config::apply_default(&conf.client),
             data: libs::config::apply_default(&conf.data),
         });
     }
 
     Ok(AppConfig {
         log: logger::read_args(&args),
+        telemetry: telemetry::read_args(&args),
         server: server_config::read_args(&args),
+        client: client_config::read_args(&args),
         data: libs::config::read_args(&args),
     })
 }

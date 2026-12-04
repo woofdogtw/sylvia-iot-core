@@ -14,7 +14,7 @@ use reqwest;
 use serde::{self, Deserialize};
 use tower::{Layer, Service};
 
-use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http};
+use sylvia_iot_corelib::{err::ErrResp, http as sylvia_http, telemetry};
 
 #[derive(Clone)]
 pub struct GetTokenInfoData {
@@ -107,8 +107,16 @@ where
                 },
             };
 
+            let mut split = token.split_whitespace();
+            split.next(); // skip "Bearer".
+            let bearer = match split.next() {
+                None => return Ok(ErrResp::ErrAuth(None).into_response()),
+                Some(bearer) => bearer.to_string(),
+            };
+
             let token_req = match client
                 .request(reqwest::Method::GET, auth_uri.as_str())
+                .headers(telemetry::http_headers())
                 .header(reqwest::header::AUTHORIZATION, token.as_str())
                 .build()
             {
@@ -145,18 +153,8 @@ where
                 Ok(info) => info,
             };
 
-            let mut split = token.split_whitespace();
-            split.next(); // skip "Bearer".
-            let token = match split.next() {
-                None => {
-                    let e = ErrResp::ErrUnknown(Some("parse token error".to_string()));
-                    return Ok(e.into_response());
-                }
-                Some(token) => token.to_string(),
-            };
-
             req.extensions_mut().insert(GetTokenInfoData {
-                token,
+                token: bearer,
                 user_id: token_info.data.user_id,
                 account: token_info.data.account,
                 roles: token_info.data.roles,

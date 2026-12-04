@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::SignedDuration;
 use laboratory::{SpecContext, expect};
-use sql_builder::{SqlBuilder, quote};
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite};
 
 use sylvia_iot_auth::models::{Model, login_session::LoginSession};
 
 use super::{super::common::login_session as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 const TABLE_NAME: &'static str = "login_session";
 const FIELDS: &'static [&'static str] = &[
@@ -22,7 +22,7 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let conn = state.sqlite.as_ref().unwrap().get_connection();
-    let sql = SqlBuilder::delete_from(TABLE_NAME).sql().unwrap();
+    let sql = format!("DELETE FROM {}", TABLE_NAME);
     let _ = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await });
 }
 
@@ -45,23 +45,21 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.sqlite.as_ref().unwrap().get_connection();
     let model = state.sqlite.as_ref().unwrap().login_session();
 
-    let now = Utc::now().trunc_subsecs(3);
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("session_id_get_none"),
-            now.timestamp_millis().to_string(),
-            quote("user_id_get"),
-            quote("client_id_get"),
-            quote("http://localhost/redirect"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() none error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let now = timestamp::now_ms();
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("session_id_get_none")
+        .push_bind(now.as_millisecond())
+        .push_bind("user_id_get")
+        .push_bind("client_id_get")
+        .push_bind("http://localhost/redirect")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() none error: {}", e.to_string()));
     }
 
@@ -86,22 +84,20 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(session.client_id).to_equal("client_id_get".to_string())?;
     expect(session.redirect_uri).to_equal("http://localhost/redirect".to_string())?;
 
-    let sql = match SqlBuilder::insert_into(TABLE_NAME)
-        .fields(FIELDS)
-        .values(&vec![
-            quote("session_id_get_some"),
-            now.timestamp_millis().to_string(),
-            quote("user_id_get"),
-            quote("client_id_get"),
-            quote("http://localhost/redirect"),
-        ])
-        .sql()
-    {
-        Err(e) => return Err(format!("sql() some error: {}", e.to_string())),
-        Ok(sql) => sql,
-    };
-    if let Err(e) = runtime.block_on(async { sqlx::query(AssertSqlSafe(sql)).execute(conn).await })
-    {
+    let mut builder = QueryBuilder::<Sqlite>::new(format!(
+        "INSERT INTO {} ({}) VALUES (",
+        TABLE_NAME,
+        FIELDS.join(",")
+    ));
+    builder
+        .separated(",")
+        .push_bind("session_id_get_some")
+        .push_bind(now.as_millisecond())
+        .push_bind("user_id_get")
+        .push_bind("client_id_get")
+        .push_bind("http://localhost/redirect")
+        .push_unseparated(")");
+    if let Err(e) = runtime.block_on(async { builder.build().execute(conn).await }) {
         return Err(format!("insert_into() some error: {}", e.to_string()));
     }
 
@@ -178,7 +174,7 @@ pub fn add_remove_expired(context: &mut SpecContext<TestState>) -> Result<(), St
 
     let mut session = LoginSession {
         session_id: "session_id_expired".to_string(),
-        expires_at: Utc::now().trunc_subsecs(3) - TimeDelta::try_hours(1).unwrap(),
+        expires_at: timestamp::now_ms() - SignedDuration::from_hours(1),
         user_id: "user_id".to_string(),
         client_id: "client_id".to_string(),
         redirect_uri: "http://localhost/redirect".to_string(),
@@ -186,7 +182,7 @@ pub fn add_remove_expired(context: &mut SpecContext<TestState>) -> Result<(), St
     if let Err(e) = runtime.block_on(async {
         model.add(&session).await?;
         session.session_id = "session_id_valid".to_string();
-        session.expires_at = Utc::now().trunc_subsecs(3) + TimeDelta::try_hours(1).unwrap();
+        session.expires_at = timestamp::now_ms() + SignedDuration::from_hours(1);
         model.add(&session).await
     }) {
         return Err(format!("model.add() error: {}", e));

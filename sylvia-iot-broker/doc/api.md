@@ -8,6 +8,8 @@ API - Broker
 - [Roles](#roles)
 - [Service APIs](#service)
     - [`GET /version` Get service version](#get_version)
+    - [`GET /telemetry` Get telemetry settings](#get_telemetry)
+    - [`PATCH /telemetry` Update telemetry settings](#patch_telemetry)
 - [Unit APIs](#unit)
     - [`POST /broker/api/v1/unit` Create unit](#post_unit)
     - [`GET /broker/api/v1/unit/count` Unit count](#get_unit_count)
@@ -16,6 +18,12 @@ API - Broker
     - [`PATCH /broker/api/v1/unit/{unitId}` Update unit information](#patch_unit)
     - [`DELETE /broker/api/v1/unit/{unitId}` Delete unit](#delete_unit)
     - [`DELETE /broker/api/v1/unit/user/{userId}` Delete user units](#delete_unit_user)
+    - [`POST /broker/api/v1/unit/{unitId}/invite` Create invitation](#post_unit_invite)
+    - [`GET /broker/api/v1/unit/{unitId}/invite/list` Invitation list](#get_unit_invite_list)
+    - [`DELETE /broker/api/v1/unit/{unitId}/invite/{inviteId}` Delete invitation](#delete_unit_invite)
+    - [`POST /broker/api/v1/unit/join` Join unit](#post_unit_join)
+    - [`DELETE /broker/api/v1/unit/{unitId}/member/{userId}` Remove member](#delete_unit_member)
+    - [`DELETE /broker/api/v1/unit/member/{userId}` Remove user from all units](#delete_unit_member_user)
 - [Application APIs](#application)
     - [`POST /broker/api/v1/application` Create application](#post_application)
     - [`GET /broker/api/v1/application/count` Application count](#get_application_count)
@@ -103,9 +111,10 @@ All error responses have the following parameters in JSON format string:
     ```
 
 All APIs except [Create unit](#post_unit) can be used by unit owners.
-- Only `GET` APIs are available for unit members.
+- Only `GET` APIs are available for unit members. Other APIs respond **400** `err_broker_not_unit_owner` to members who are not the owner. Members can also [leave units](#delete_unit_member).
 - System administrators and managers (role with **admin** and **manager**) can manage all unit resources.
 - Unit owners and members can only manage their unit resources.
+- For users who are not members, resources of the unit are the same as nonexistent resources: APIs with IDs in the path respond **404**, and APIs with IDs in the body respond the `*_not_exist` error codes.
 
 ## <a name="errcode"></a>Common error codes
 
@@ -174,10 +183,80 @@ Get service name and version information.
         1.0.0
         ```
 
+
+## <a name="get_telemetry"></a>Get telemetry settings
+
+Get the log filter and the tracing settings of the process that receives the request. Only **admin** can use this API.
+
+    GET /telemetry
+
+#### Response
+
+- **200 OK**: The settings. Parameters are:
+
+    - *object* `data`:
+        - *string* `logFilter`: The log filter in the `EnvFilter` syntax.
+        - *number* `apiSampleRatio`: The sampling ratio (0.0 to 1.0) of HTTP request spans.
+        - *number* `mqSampleRatio`: The sampling ratio (0.0 to 1.0) of message queue spans.
+        - *boolean* `mqPropagation`: Propagate the trace context with message queue headers.
+
+    - **Example**
+
+        ```json
+        {
+            "data": {
+                "logFilter": "info",
+                "apiSampleRatio": 1.0,
+                "mqSampleRatio": 0.01,
+                "mqPropagation": true
+            }
+        }
+        ```
+
+- **401, 403, 500, 503**: See [Notes](#notes).
+
+## <a name="patch_telemetry"></a>Update telemetry settings
+
+Change the log filter and the tracing settings of the process that receives the request. The changes are lost after restarting, and other processes (such as other replicas) are not changed. Only **admin** can use this API.
+
+    PATCH /telemetry
+
+#### Parameters
+
+- *object* `data`: At least one of the following parameters.
+    - *string* `logFilter`: (**optional**) The log filter in the `EnvFilter` syntax such as `info,sylvia_iot_broker::libs::mq=debug`.
+    - *number* `apiSampleRatio`: (**optional**) The sampling ratio (0.0 to 1.0) of HTTP request spans.
+    - *number* `mqSampleRatio`: (**optional**) The sampling ratio (0.0 to 1.0) of message queue spans.
+    - *boolean* `mqPropagation`: (**optional**) Propagate the trace context with message queue headers.
+
+- **Example**
+
+    ```json
+    {
+        "data": {
+            "logFilter": "info,sylvia_iot_broker::libs::mq=debug",
+            "mqSampleRatio": 0.1
+        }
+    }
+    ```
+
+#### Response
+
+- **204 No Content**
+- **400, 401, 403, 500, 503**: See [Notes](#notes).
+
 # <a name="unit"></a>Unit APIs
 
-The following API can be only used by system administrators or managers:
+The following APIs can be only used by system administrators or managers:
 - `DELETE /broker/api/v1/unit/user/{userId}`
+- `DELETE /broker/api/v1/unit/member/{userId}`
+
+Users join units with invitation codes:
+
+1. The unit owner creates an invitation and gives the code to the user by other ways, such as email.
+2. The user calls [Join unit](#post_unit_join) with the code.
+
+Invitation codes do not reveal whether accounts exist, and joining means the user accepts. Clients that send links should put the code in the URL fragment (such as `https://gui.example.com/join#code=...`) and call the API after the user confirms, because automatic `GET` requests (such as mail scanners) may open links.
 
 ## <a name="post_unit"></a>Create unit
 
@@ -429,7 +508,7 @@ Delete a unit and its own resources.
 
 Delete all units and their resources of the specified owner.
 
-    DELETE /auth/api/v1/unit/user/{userId}
+    DELETE /broker/api/v1/unit/user/{userId}
 
 - *string* `userId`: The specified user ID of units' owner.
 
@@ -438,6 +517,160 @@ Delete all units and their resources of the specified owner.
 - **204 No Content**
 - **400, 401, 403, 500, 503**: See [Notes](#notes).
 - **404 Not Found**: The specified user does not exist.
+
+## <a name="post_unit_invite"></a>Create invitation
+
+Create an invitation code of the unit. Only the owner, administrators and managers can create invitations.
+
+    POST /broker/api/v1/unit/{unitId}/invite
+
+- *string* `unitId`: The specified unit ID.
+
+#### Additional HTTP Headers
+
+    Content-Type: application/json
+
+#### Parameters
+
+- *object* `data`: (**optional**)
+    - *number* `expiresIn`: (**optional**) Seconds until the invitation expires. The range is 1~2592000 (30 days). The default is 604800 (7 days).
+    - *number* `maxUses`: (**optional**) The number of users who can join with this invitation. The range is 1~1000. The default is 1.
+
+- **Note**: One unit can have at most 100 invitations that are not expired and not used up.
+
+- **Example**
+
+    ```json
+    {
+        "data": {
+            "expiresIn": 86400,
+            "maxUses": 1
+        }
+    }
+    ```
+
+#### Response
+
+- **200 OK**: The invitation. Parameters are:
+
+    - *object* `data`:
+        - *string* `inviteId`: The ID of the invitation.
+        - *string* `code`: The invitation code. This is the only response that contains the code. The server only keeps the hash.
+        - *string* `expiredAt`: Expiration time in RFC 3339 format.
+
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
+- **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified unit does not exist.
+
+## <a name="get_unit_invite_list"></a>Invitation list
+
+Get invitations of the unit in the creation order. Only the owner, administrators and managers can get invitations.
+
+    GET /broker/api/v1/unit/{unitId}/invite/list
+
+- *string* `unitId`: The specified unit ID.
+
+#### Response
+
+- **200 OK**: An array that contains all invitations. Parameters are:
+
+    - *object[]* `data`:
+        - *string* `inviteId`: The ID of the invitation.
+        - *string* `createdAt`: Creation time in RFC 3339 format.
+        - *string* `expiredAt`: Expiration time in RFC 3339 format.
+        - *string* `createdBy`: The user ID who created the invitation.
+        - *number* `maxUses`: The number of users who can join with this invitation.
+        - *number* `remainingUses`: The remaining number.
+
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
+- **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified unit does not exist.
+
+## <a name="delete_unit_invite"></a>Delete invitation
+
+Revoke an invitation. Only the owner, administrators and managers can delete invitations.
+
+    DELETE /broker/api/v1/unit/{unitId}/invite/{inviteId}
+
+- *string* `unitId`: The specified unit ID.
+- *string* `inviteId`: The specified invitation ID.
+
+#### Response
+
+- **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
+- **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified unit or invitation does not exist.
+
+## <a name="post_unit_join"></a>Join unit
+
+Join the unit of the invitation code as a member. Joining a unit that the user is already a member of does not use the invitation.
+
+    POST /broker/api/v1/unit/join
+
+#### Additional HTTP Headers
+
+    Content-Type: application/json
+
+#### Parameters
+
+- *object* `data`:
+    - *string* `code`: The invitation code.
+
+- **Example**
+
+    ```json
+    {
+        "data": {
+            "code": "9Wk2qd..."
+        }
+    }
+    ```
+
+#### Response
+
+- **200 OK**: The unit. Parameters are:
+
+    - *object* `data`:
+        - *string* `unitId`: The ID of the joined unit.
+
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_invite_invalid`: The invitation code is wrong, expired or used up, or the unit has been deleted.
+- **401, 403, 500, 503**: See [Notes](#notes).
+
+## <a name="delete_unit_member"></a>Remove member
+
+Remove a member from the unit. The owner, administrators and managers can remove members, and members can remove themselves to leave the unit. The owner cannot be removed.
+
+    DELETE /broker/api/v1/unit/{unitId}/member/{userId}
+
+- *string* `unitId`: The specified unit ID.
+- *string* `userId`: The specified member user ID.
+
+#### Response
+
+- **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit, and removes another member.
+    - `err_param`: The specified user is the owner.
+- **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified unit does not exist or the user is not a member.
+
+## <a name="delete_unit_member_user"></a>Remove user from all units
+
+Remove the specified user from members of all units. Units owned by the user are not changed. Use [Delete user units](#delete_unit_user) to delete them.
+
+    DELETE /broker/api/v1/unit/member/{userId}
+
+- *string* `userId`: The specified user ID.
+
+#### Response
+
+- **204 No Content**
+- **401, 403, 500, 503**: See [Notes](#notes).
 
 # <a name="application"></a>Application APIs
 
@@ -457,6 +690,7 @@ Create an application.
     - *string* `code`: Application code for queues. The pattern is `[A-Za-z0-9]{1}[A-Za-z0-9-_]*`. This code will be transformed to lowercase.
     - *string* `unitId`: The associated unit ID.
     - *string* `hostUri`: The application queue URI.
+    - *string* `format`: (**optional**) The format of messages that the broker sends to the application. `json` (default) or `protobuf`. The broker receives both formats from the application. See [message.md](message.md#formats).
     - *string* `name`: (**optional**) Display name.
     - *object* `info`: (**optional**) Other information.
 
@@ -566,6 +800,7 @@ Get application list.
         - *string* `createdAt`: Creation time in RFC 3339 format.
         - *string* `modifiedAt`: Modification time in RFC 3339 format.
         - *string* `hostUri`: The application queue URI without credentials.
+        - *string* `format`: The format of messages that the broker sends to the application. `json` or `protobuf`.
         - *string* `name`: Display name.
         - *object* `info`: Other information.
 
@@ -582,6 +817,7 @@ Get application list.
                     "createdAt": "2021-12-31T04:15:52.438Z",
                     "modifiedAt": "2021-12-31T04:15:52.438Z",
                     "hostUri": "amqp://localhost/sylvia",
+                    "format": "json",
                     "name": "Meter application",
                     "info": {
                         "description": "This is the meter program"
@@ -595,6 +831,7 @@ Get application list.
                     "createdAt": "2021-12-31T04:14:23.709Z",
                     "modifiedAt": "2021-12-31T04:14:23.709Z",
                     "hostUri": "amqp://localhost/sylvia",
+                    "format": "json",
                     "name": "Position tracker application",
                     "info": {
                         "description": "This is the position tracker application with maps"
@@ -616,6 +853,7 @@ Get application list.
                 "createdAt": "2021-12-31T04:15:52.438Z",
                 "modifiedAt": "2021-12-31T04:15:52.438Z",
                 "hostUri": "amqp://localhost/sylvia",
+                "format": "json",
                 "name": "Meter application",
                 "info": {
                     "description": "This is the meter program"
@@ -629,6 +867,7 @@ Get application list.
                 "createdAt": "2021-12-31T04:14:23.709Z",
                 "modifiedAt": "2021-12-31T04:14:23.709Z",
                 "hostUri": "amqp://localhost/sylvia",
+                "format": "json",
                 "name": "Position tracker application",
                 "info": {
                     "description": "This is the position tracker application with maps"
@@ -674,6 +913,7 @@ Update the specified application information.
 
 - *object* `data`:
     - *string* `hostUri`: (**optional**) The application queue URI. Changing this value will reconnect to the new message queue. If the URI has no credentials and the other parts are the same as the current URI, the current credentials are kept.
+    - *string* `format`: (**optional**) The format of messages that the broker sends to the application. `json` or `protobuf`. Changing this value takes effect without reconnecting. Change to `protobuf` after the application supports Protocol Buffers.
     - *string* `name`: (**optional**) The display name.
     - *object* `info`: (**optional**) Other information. You must provide full of fields, or all fields will be replaced with the new value.
 
@@ -711,7 +951,10 @@ Delete an application and its own resources.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.
 
 # <a name="network"></a>Network APIs
 
@@ -732,6 +975,7 @@ Create a network.
     - *string | null* `unitId`: The associated unit ID for private network.
         - **null**: (**for admin or manager only**) the public network.
     - *string* `hostUri`: The network queue URI.
+    - *string* `format`: (**optional**) The format of messages that the broker sends to the network. `json` (default) or `protobuf`. The broker receives both formats from the network. See [message.md](message.md#formats).
     - *string* `name`: (**optional**) Display name.
     - *object* `info`: (**optional**) Other information.
 
@@ -841,6 +1085,7 @@ Get network list.
         - *string* `createdAt`: Creation time in RFC 3339 format.
         - *string* `modifiedAt`: Modification time in RFC 3339 format.
         - *string* `hostUri`: The network queue URI without credentials.
+        - *string* `format`: The format of messages that the broker sends to the network. `json` or `protobuf`.
         - *string* `name`: Display name.
         - *object* `info`: Other information.
 
@@ -857,6 +1102,7 @@ Get network list.
                     "createdAt": "2021-12-31T04:16:13.420Z",
                     "modifiedAt": "2021-12-31T04:16:13.420Z",
                     "hostUri": "amqp://localhost/sylvia",
+                    "format": "json",
                     "name": "Sylvia unit's private LoRa network",
                     "info": {
                         "description": "This is the private LoRa network"
@@ -870,6 +1116,7 @@ Get network list.
                     "createdAt": "2021-12-31T04:16:53.217Z",
                     "modifiedAt": "2021-12-31T04:16:53.217Z",
                     "hostUri": "amqp://localhost/sylvia",
+                    "format": "json",
                     "name": "Public Zigbee network",
                     "info": {
                         "description": "This is the public Zigbee network"
@@ -891,6 +1138,7 @@ Get network list.
                 "createdAt": "2021-12-31T04:16:13.420Z",
                 "modifiedAt": "2021-12-31T04:16:13.420Z",
                 "hostUri": "amqp://localhost/sylvia",
+                "format": "json",
                 "name": "Sylvia unit's private LoRa network",
                 "info": {
                     "description": "This is the private LoRa network"
@@ -904,6 +1152,7 @@ Get network list.
                 "createdAt": "2021-12-31T04:16:53.217Z",
                 "modifiedAt": "2021-12-31T04:16:53.217Z",
                 "hostUri": "amqp://localhost/sylvia",
+                "format": "json",
                 "name": "Public Zigbee network",
                 "info": {
                     "description": "This is the public Zigbee network"
@@ -949,6 +1198,7 @@ Update the specified network information.
 
 - *object* `data`:
     - *string* `hostUri`: (**optional**) The network queue URI. Changing this value will reconnect to the new message queue. If the URI has no credentials and the other parts are the same as the current URI, the current credentials are kept.
+    - *string* `format`: (**optional**) The format of messages that the broker sends to the network. `json` or `protobuf`. Changing this value takes effect without reconnecting. Change to `protobuf` after the network supports Protocol Buffers.
     - *string* `name`: (**optional**) The display name.
     - *object* `info`: (**optional**) Other information. You must provide full of fields, or all fields will be replaced with the new value.
 
@@ -985,7 +1235,10 @@ Delete a network and its own resources.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.
 
 # <a name="device"></a>Device APIs
 
@@ -1476,7 +1729,10 @@ Delete a device and its own resources.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.
 
 # <a name="device_route"></a>Device route APIs
 
@@ -1845,7 +2101,10 @@ Delete a device route.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.
 
 # <a name="network_route"></a>Network route APIs
 
@@ -2017,7 +2276,10 @@ Delete a network route.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.
 
 # <a name="dldata_buffer"></a>Downlink data buffer APIs
 
@@ -2149,4 +2411,7 @@ Delete a downlink data buffer.
 #### Response
 
 - **204 No Content**
+- **400 Bad Request**: the special error codes are:
+    - `err_broker_not_unit_owner`: The user is a member but not the owner of the unit.
 - **401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified resource does not exist.

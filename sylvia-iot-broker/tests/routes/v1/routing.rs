@@ -6,7 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use laboratory::{SpecContext, expect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -14,7 +14,7 @@ use tokio::time;
 
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueueOptions, MqttConnection, MqttConnectionOptions,
-    MqttQueueOptions, Queue, QueueOptions,
+    MqttQueueOptions, MsgProps, Queue, QueueOptions,
     connection::GmqConnection,
     queue::{EventHandler, GmqQueue, Message, MessageHandler, Status},
 };
@@ -289,6 +289,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             host_uri: "amqp://localhost".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     let manager_application_id =
@@ -316,6 +317,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             host_uri: "amqp://localhost".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     let manager_network_id =
@@ -553,7 +555,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         let mut ext = Map::<String, Value>::new();
         ext.insert("key".to_string(), Value::String("value".to_string()));
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "manager".to_string(),
             data: "01".to_string(),
             extension: Some(ext),
@@ -562,7 +564,11 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .manager_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -585,7 +591,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case public-manager";
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "public-manager".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -594,7 +600,11 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.public_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .public_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -617,7 +627,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case public-owner";
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "public-owner".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -626,7 +636,11 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.public_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .public_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -649,7 +663,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case owner1";
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "owner1".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -658,7 +672,11 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -681,7 +699,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case owner2";
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "owner2".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -690,7 +708,11 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -710,7 +732,7 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case not-exist";
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "not-exist".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -719,7 +741,11 @@ pub fn uplink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{} generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .manager_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -757,7 +783,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async move {
         const CASE: &'static str = "case manager";
 
-        let start_time = Utc::now().timestamp_millis();
+        let start_time = Timestamp::now().as_millisecond();
 
         // Step 1.
         let mut ext = Map::<String, Value>::new();
@@ -774,7 +800,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.1 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_application_dldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .manager_application_dldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{}.1 send error: {}", CASE, e));
         }
 
@@ -798,7 +828,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
                     mutex.pop()
                 };
                 if let Some(data) = result {
-                    end_time = Utc::now().timestamp_millis();
+                    end_time = Timestamp::now().as_millisecond();
                     recv_dldata = Some(*data);
                 }
             }
@@ -818,9 +848,9 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         expect(recv_dldata_resp.message.is_none()).equals(true)?;
         expect(recv_dldata.data_id.as_str())
             .equals(recv_dldata_resp.data_id.as_ref().unwrap().as_str())?;
-        let pub_time = match DateTime::parse_from_rfc3339(recv_dldata.publish.as_str()) {
+        let pub_time = match recv_dldata.publish.parse::<Timestamp>() {
             Err(e) => return Err(format!("{} downlink time error: {}", CASE, e)),
-            Ok(t) => t.timestamp_millis(),
+            Ok(t) => t.as_millisecond(),
         };
         expect(pub_time >= start_time).equals(true)?;
         expect(pub_time <= end_time).equals(true)?;
@@ -838,7 +868,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.2 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.public_network_dldata_result.send_msg(payload).await {
+        if let Err(e) = rsc
+            .public_network_dldata_result
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{}.2 send error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -865,7 +899,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.3 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_network_dldata_result.send_msg(payload).await {
+        if let Err(e) = rsc
+            .manager_network_dldata_result
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{}.3 send error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -898,7 +936,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.4 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_network_dldata_result.send_msg(payload).await {
+        if let Err(e) = rsc
+            .manager_network_dldata_result
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{}.4 send error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -946,7 +988,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             },
         };
 
-        let start_time = Utc::now().timestamp_millis();
+        let start_time = Timestamp::now().as_millisecond();
 
         // Step 1.
         let mut ext = Map::<String, Value>::new();
@@ -962,7 +1004,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.1 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_application_dldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_application_dldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{}.1 send error: {}", CASE, e));
         }
 
@@ -986,7 +1032,7 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
                     mutex.pop()
                 };
                 if let Some(data) = result {
-                    end_time = Utc::now().timestamp_millis();
+                    end_time = Timestamp::now().as_millisecond();
                     recv_dldata = Some(*data);
                 }
             }
@@ -1006,9 +1052,9 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
         expect(recv_dldata_resp.message.is_none()).equals(true)?;
         expect(recv_dldata.data_id.as_str())
             .equals(recv_dldata_resp.data_id.as_ref().unwrap().as_str())?;
-        let pub_time = match DateTime::parse_from_rfc3339(recv_dldata.publish.as_str()) {
+        let pub_time = match recv_dldata.publish.parse::<Timestamp>() {
             Err(e) => return Err(format!("{} downlink time error: {}", CASE, e)),
-            Ok(t) => t.timestamp_millis(),
+            Ok(t) => t.as_millisecond(),
         };
         expect(pub_time >= start_time).equals(true)?;
         expect(pub_time <= end_time).equals(true)?;
@@ -1026,7 +1072,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.3 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.public_network_dldata_result.send_msg(payload).await {
+        if let Err(e) = rsc
+            .public_network_dldata_result
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{}.3 send error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -1059,7 +1109,11 @@ pub fn downlink(context: &mut SpecContext<TestState>) -> Result<(), String> {
             Err(e) => return Err(format!("{}.4 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.public_network_dldata_result.send_msg(payload).await {
+        if let Err(e) = rsc
+            .public_network_dldata_result
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{}.4 send error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -1115,7 +1169,11 @@ pub fn downlink_not_exist(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("{}.1 generate payload error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.manager_application_dldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .manager_application_dldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{}.1 send error: {}", CASE, e));
         }
 
@@ -1170,7 +1228,7 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
     runtime.block_on(async move {
         const CASE: &'static str = "case no route";
         let mut data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "owner2".to_string(),
             data: "01".to_string(),
             extension: None,
@@ -1179,7 +1237,11 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 01 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         time::sleep(Duration::from_secs(1)).await;
@@ -1188,7 +1250,11 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 02 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send twice error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -1210,9 +1276,11 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
     let route_id = libs::create_device_route(runtime, routes_state, TOKEN_MANAGER, &route)?;
     runtime.block_on(async move {
         const CASE: &'static str = "case route";
+        // Wait for the control message to clear the route in the cache.
+        time::sleep(Duration::from_secs(1)).await;
 
         let mut data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "owner2".to_string(),
             data: "03".to_string(),
             extension: None,
@@ -1221,7 +1289,11 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 03 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1241,7 +1313,11 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 04 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send twice error: {}", CASE, e));
         }
         found = false;
@@ -1263,9 +1339,11 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
     libs::delete_device_route(runtime, routes_state, TOKEN_MANAGER, route_id.as_str())?;
     runtime.block_on(async move {
         const CASE: &'static str = "case delete route";
+        // Wait for the control message to clear the route in the cache.
+        time::sleep(Duration::from_secs(1)).await;
 
         let mut data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: "owner2".to_string(),
             data: "05".to_string(),
             extension: None,
@@ -1274,7 +1352,11 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 05 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         time::sleep(Duration::from_secs(1)).await;
@@ -1283,7 +1365,11 @@ pub fn uplink_route_on_off(context: &mut SpecContext<TestState>) -> Result<(), S
             Err(e) => return Err(format!("{} generate payload 06 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send twice error: {}", CASE, e));
         }
         for _ in 0..WAIT_COUNT {
@@ -1340,7 +1426,7 @@ pub fn uplink_route_profile(context: &mut SpecContext<TestState>) -> Result<(), 
         const CASE: &'static str = "case route";
 
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: ADDR.to_string(),
             data: "05".to_string(),
             extension: None,
@@ -1349,7 +1435,11 @@ pub fn uplink_route_profile(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("{} generate payload 05 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1384,7 +1474,7 @@ pub fn uplink_route_profile(context: &mut SpecContext<TestState>) -> Result<(), 
         time::sleep(Duration::from_secs(1)).await;
 
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: ADDR.to_string(),
             data: "06".to_string(),
             extension: None,
@@ -1393,7 +1483,11 @@ pub fn uplink_route_profile(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("{} generate payload 06 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1459,7 +1553,7 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
         const CASE: &'static str = "case route";
 
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: ADDR.to_string(),
             data: "07".to_string(),
             extension: None,
@@ -1468,7 +1562,11 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("{} generate payload 07 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1502,7 +1600,7 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
         time::sleep(Duration::from_secs(1)).await;
 
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: ADDR.to_string(),
             data: "08".to_string(),
             extension: None,
@@ -1511,7 +1609,11 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("{} generate payload 08 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1528,7 +1630,7 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
         }
 
         let data = NetUlData {
-            time: strings::time_str(&Utc::now()),
+            time: strings::time_str(&Timestamp::now()),
             network_addr: ADDR2.to_string(),
             data: "09".to_string(),
             extension: None,
@@ -1537,7 +1639,11 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("{} generate payload 09 error: {}", CASE, e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = rsc.owner_network_uldata.send_msg(payload).await {
+        if let Err(e) = rsc
+            .owner_network_uldata
+            .send_msg(payload, MsgProps::new())
+            .await
+        {
             return Err(format!("{} send error: {}", CASE, e));
         }
         let mut found = false;
@@ -1562,10 +1668,8 @@ pub fn uplink_route_change_addr(context: &mut SpecContext<TestState>) -> Result<
 /// Create connections, queues, handlers for routing test cases.
 fn create_connections(state: &mut TestState) -> Result<TestResources, String> {
     state.test_conns = Some(vec![]);
-    let mut amqp_conn = AmqpConnection::new(AmqpConnectionOptions {
-        uri: "amqp://localhost".to_string(),
-        ..Default::default()
-    })?;
+    let mut amqp_conn =
+        AmqpConnection::new(AmqpConnectionOptions::new("amqp://localhost".to_string()))?;
     if let Err(e) = amqp_conn.connect() {
         return Err(format!("new AMQP connection error: {}", e));
     }
@@ -1574,10 +1678,8 @@ fn create_connections(state: &mut TestState) -> Result<TestResources, String> {
         .as_mut()
         .unwrap()
         .push(Box::new(amqp_conn.clone()));
-    let mut mqtt_conn = MqttConnection::new(MqttConnectionOptions {
-        uri: "mqtt://localhost".to_string(),
-        ..Default::default()
-    })?;
+    let mut mqtt_conn =
+        MqttConnection::new(MqttConnectionOptions::new("mqtt://localhost".to_string()))?;
     if let Err(e) = mqtt_conn.connect() {
         return Err(format!("new MQTT connection error: {}", e));
     }
@@ -1785,47 +1887,45 @@ fn new_data_queues(
             };
 
             let uldata_opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: format!("{}.{}.{}.uldata", prefix, unit, opts.name.as_str()),
-                    is_recv: !is_network,
-                    reliable: true,
-                    broadcast: false,
-                    prefetch,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(format!("{}.{}.{}.uldata", prefix, unit, opts.name.as_str()))
+                    .is_recv(!is_network)
+                    .reliable(true)
+                    .broadcast(false)
+                    .prefetch(prefetch),
                 conn,
             );
             let dldata_opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: format!("{}.{}.{}.dldata", prefix, unit, opts.name.as_str()),
-                    is_recv: is_network,
-                    reliable: true,
-                    broadcast: false,
-                    prefetch,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(format!("{}.{}.{}.dldata", prefix, unit, opts.name.as_str()))
+                    .is_recv(is_network)
+                    .reliable(true)
+                    .broadcast(false)
+                    .prefetch(prefetch),
                 conn,
             );
             let dldata_resp_opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: format!("{}.{}.{}.dldata-resp", prefix, unit, opts.name.as_str()),
-                    is_recv: !is_network,
-                    reliable: true,
-                    broadcast: false,
-                    prefetch,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(format!(
+                    "{}.{}.{}.dldata-resp",
+                    prefix,
+                    unit,
+                    opts.name.as_str()
+                ))
+                .is_recv(!is_network)
+                .reliable(true)
+                .broadcast(false)
+                .prefetch(prefetch),
                 conn,
             );
             let dldata_result_opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: format!("{}.{}.{}.dldata-result", prefix, unit, opts.name.as_str()),
-                    is_recv: !is_network,
-                    reliable: true,
-                    broadcast: false,
-                    prefetch,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new(format!(
+                    "{}.{}.{}.dldata-result",
+                    prefix,
+                    unit,
+                    opts.name.as_str()
+                ))
+                .is_recv(!is_network)
+                .reliable(true)
+                .broadcast(false)
+                .prefetch(prefetch),
                 conn,
             );
             uldata = Queue::new(uldata_opts)?;
@@ -1838,47 +1938,45 @@ fn new_data_queues(
         }
         Connection::Mqtt(conn, _) => {
             let uldata_opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: format!("{}.{}.{}.uldata", prefix, unit, opts.name.as_str()),
-                    is_recv: !is_network,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: opts.shared_prefix.clone(),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(format!("{}.{}.{}.uldata", prefix, unit, opts.name.as_str()))
+                    .is_recv(!is_network)
+                    .reliable(true)
+                    .broadcast(false)
+                    .shared_prefix(opts.shared_prefix.clone()),
                 conn,
             );
             let dldata_opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: format!("{}.{}.{}.dldata", prefix, unit, opts.name.as_str()),
-                    is_recv: is_network,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: opts.shared_prefix.clone(),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(format!("{}.{}.{}.dldata", prefix, unit, opts.name.as_str()))
+                    .is_recv(is_network)
+                    .reliable(true)
+                    .broadcast(false)
+                    .shared_prefix(opts.shared_prefix.clone()),
                 conn,
             );
             let dldata_resp_opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: format!("{}.{}.{}.dldata-resp", prefix, unit, opts.name.as_str()),
-                    is_recv: !is_network,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: opts.shared_prefix.clone(),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(format!(
+                    "{}.{}.{}.dldata-resp",
+                    prefix,
+                    unit,
+                    opts.name.as_str()
+                ))
+                .is_recv(!is_network)
+                .reliable(true)
+                .broadcast(false)
+                .shared_prefix(opts.shared_prefix.clone()),
                 conn,
             );
             let dldata_result_opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: format!("{}.{}.{}.dldata-result", prefix, unit, opts.name.as_str()),
-                    is_recv: !is_network,
-                    reliable: true,
-                    broadcast: false,
-                    shared_prefix: opts.shared_prefix.clone(),
-                    ..Default::default()
-                },
+                MqttQueueOptions::new(format!(
+                    "{}.{}.{}.dldata-result",
+                    prefix,
+                    unit,
+                    opts.name.as_str()
+                ))
+                .is_recv(!is_network)
+                .reliable(true)
+                .broadcast(false)
+                .shared_prefix(opts.shared_prefix.clone()),
                 conn,
             );
             uldata = Queue::new(uldata_opts)?;

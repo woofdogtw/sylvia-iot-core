@@ -8,6 +8,7 @@ use crate::TestState;
 mod auth;
 mod client;
 mod libs;
+mod telemetry;
 mod user;
 
 use auth::api as authapi;
@@ -47,6 +48,7 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
                 "POST /user with invalid parameters",
                 userapi::post_admin_invalid_param,
             );
+            context.it("POST /user by services", userapi::post_admin_service);
             context.it(
                 "POST /user with invalid token",
                 userapi::post_admin_invalid_token,
@@ -111,6 +113,10 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
             context.it(
                 "PATCH /user/{userId} with invalid parameters",
                 userapi::patch_admin_invalid_param,
+            );
+            context.it(
+                "PATCH /user/{userId} by services",
+                userapi::patch_admin_service,
             );
             context.it(
                 "PATCH /user/{userId} with invalid token",
@@ -242,6 +248,14 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
                 .after_all(clientapi::after_all_fn)
                 .before_each(clientapi::before_each_fn)
                 .after_each(clientapi::after_each_fn);
+        });
+
+        context.describe("telemetry", |context| {
+            context.it("GET/PATCH /telemetry", telemetry::telemetry);
+
+            context
+                .before_each(userapi::before_each_fn)
+                .after_each(userapi::after_each_fn);
         });
 
         context

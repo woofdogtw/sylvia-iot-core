@@ -15,15 +15,16 @@ use axum::{
     http::{StatusCode, header},
     response::IntoResponse,
 };
-use chrono::Utc;
-use log::{debug, error, info, warn};
+use jiff::Timestamp;
+use rustls::ClientConfig;
 use serde::{Deserialize, Serialize};
 use serde_json::{self, Map};
 use tokio::time;
+use tracing::{debug, error, info, warn};
 use url::Url;
 
 use general_mq::{
-    Queue,
+    MsgProps, Queue,
     queue::{EventHandler as QueueEventHandler, GmqQueue, Message, MessageHandler, Status},
 };
 use sylvia_iot_corelib::{
@@ -32,6 +33,7 @@ use sylvia_iot_corelib::{
     http::{Json, Path, Query},
     role::Role,
     strings::{self, time_str},
+    telemetry,
 };
 
 use super::{
@@ -44,7 +46,10 @@ use super::{
 use crate::{
     libs::{
         config::BrokerCtrl as CfgCtrl,
-        mq::{self, Connection},
+        mq::{
+            self, Connection, control,
+            msg::{self, BrokerCtrlOp},
+        },
     },
     models::{
         Cache,
@@ -62,6 +67,7 @@ use crate::{
             Cursor, ListOptions, ListQueryCond, QueryCond, SortCond, SortKey, Unit,
             UpdateQueryCond, Updates,
         },
+        unit_invite,
     },
 };
 
@@ -70,12 +76,6 @@ use crate::{
 enum RecvCtrlMsg {
     #[serde(rename = "del-unit")]
     DelUnit { new: CtrlDelUnit },
-}
-
-#[derive(Serialize)]
-#[serde(untagged)]
-enum SendCtrlMsg {
-    DelUnit { operation: String, new: CtrlDelUnit },
 }
 
 struct CtrlMsgOp;
@@ -151,6 +151,7 @@ pub async fn init(state: &AppState, ctrl_conf: &CfgCtrl) -> Result<(), Box<dyn S
 /// Create control channel sender queue.
 pub fn new_ctrl_sender(
     conn_pool: &Arc<Mutex<HashMap<String, Connection>>>,
+    tls_config: Option<Arc<ClientConfig>>,
     config: &CfgCtrl,
 ) -> Result<Arc<Mutex<Queue>>, Box<dyn StdError>> {
     let url = match config.url.as_ref() {
@@ -169,6 +170,7 @@ pub fn new_ctrl_sender(
     match mq::control::new(
         conn_pool.clone(),
         &url,
+        tls_config,
         config.prefetch,
         CTRL_QUEUE_NAME,
         false,
@@ -200,6 +202,7 @@ pub fn new_ctrl_receiver(state: &AppState, config: &CfgCtrl) -> Result<Queue, Bo
     match mq::control::new(
         state.mq_conns.clone(),
         &url,
+        state.tls_config.clone(),
         config.prefetch,
         CTRL_QUEUE_NAME,
         true,
@@ -287,7 +290,7 @@ pub async fn post_unit(
         },
     }
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let unit = Unit {
         unit_id: strings::random_id(&now, ID_RAND_LEN),
         code,
@@ -568,7 +571,7 @@ pub async fn delete_unit(
     let unit = match check_unit(FN_NAME, user_id, roles, unit_id, true, &state).await {
         Err(e) => return Err(e), // XXX: not use "?" to solve E0282 error.
         Ok(unit) => match unit {
-            None => return Ok(StatusCode::NO_CONTENT),
+            None => return Err(ErrResp::ErrNotFound(None)),
             Some(unit) => unit,
         },
     };
@@ -632,27 +635,32 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
             let mut args = args.split(",");
             let mut sort_cond = vec![];
             while let Some(arg) = args.next() {
-                let mut cond = arg.split(":");
-                let key = match cond.next() {
-                    None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
-                    Some(field) => match field {
-                        "code" => SortKey::Code,
-                        "created" => SortKey::CreatedAt,
-                        "modified" => SortKey::ModifiedAt,
-                        "name" => SortKey::Name,
-                        _ => {
-                            return Err(ErrResp::ErrParam(Some(format!(
-                                "invalid sort key {}",
-                                field
-                            ))));
-                        }
-                    },
+                let (field, asc) = match arg.split_once(':') {
+                    None => (arg, None),
+                    Some((field, asc)) => (field, Some(asc)),
                 };
-                let asc = match cond.next() {
+                let key = match field {
+                    "code" => SortKey::Code,
+                    "created" => SortKey::CreatedAt,
+                    "modified" => SortKey::ModifiedAt,
+                    "name" => SortKey::Name,
+                    _ => {
+                        return Err(ErrResp::ErrParam(Some(format!(
+                            "invalid sort key {}",
+                            field
+                        ))));
+                    }
+                };
+                let asc = match asc {
                     None => return Err(ErrResp::ErrParam(Some("wrong sort argument".to_string()))),
                     Some(asc) => match asc {
                         "asc" => true,
                         "desc" => false,
+                        _ if asc.contains(':') => {
+                            return Err(ErrResp::ErrParam(Some(
+                                "invalid sort condition".to_string(),
+                            )));
+                        }
                         _ => {
                             return Err(ErrResp::ErrParam(Some(format!(
                                 "invalid sort asc {}",
@@ -661,11 +669,6 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
                         }
                     },
                 };
-                if cond.next().is_some() {
-                    return Err(ErrResp::ErrParam(Some(
-                        "invalid sort condition".to_string(),
-                    )));
-                }
                 sort_cond.push(SortCond { key, asc });
             }
             Ok(sort_cond)
@@ -755,7 +758,7 @@ async fn get_updates<'a>(
             "at least one parameter".to_string(),
         )));
     }
-    updates.modified_at = Some(Utc::now());
+    updates.modified_at = Some(Timestamp::now());
     Ok(updates)
 }
 
@@ -774,6 +777,7 @@ async fn check_user(
     let req = match state
         .client
         .request(reqwest::Method::GET, uri)
+        .headers(telemetry::http_headers())
         .header(reqwest::header::AUTHORIZATION, format!("Bearer {}", token))
         .build()
     {
@@ -1000,6 +1004,15 @@ async fn del_unit_rsc(
         return Err(ErrResp::ErrDb(Some(e.to_string())));
     }
 
+    let cond = unit_invite::QueryCond {
+        unit_id: Some(unit_id),
+        ..Default::default()
+    };
+    if let Err(e) = state.model.unit_invite().del(&cond).await {
+        error!("[{}] del unit_invite error: {}", fn_name, e);
+        return Err(ErrResp::ErrDb(Some(e.to_string())));
+    }
+
     let cond = device::QueryCond {
         unit_id: Some(unit_id),
         ..Default::default()
@@ -1042,30 +1055,16 @@ async fn del_unit_rsc(
 /// Send delete control message.
 async fn send_del_ctrl_message(fn_name: &str, unit: Unit, state: &AppState) -> Result<(), ErrResp> {
     if state.cache.is_some() {
-        let msg = SendCtrlMsg::DelUnit {
-            operation: CtrlMsgOp::DEL_UNIT.to_string(),
-            new: CtrlDelUnit {
-                unit_id: unit.unit_id,
-                unit_code: unit.code,
-            },
-        };
-        let payload = match serde_json::to_vec(&msg) {
-            Err(e) => {
-                error!(
-                    "[{}] marshal JSON for {} error: {}",
-                    fn_name,
-                    CtrlMsgOp::DEL_UNIT,
-                    e
-                );
-                return Err(ErrResp::ErrRsc(Some(format!(
-                    "marshal control message error: {}",
-                    e
-                ))));
-            }
-            Ok(payload) => payload,
-        };
+        let msg = BrokerCtrlOp::DelUnit(msg::CtrlDelUnit {
+            unit_id: unit.unit_id,
+            unit_code: unit.code,
+        });
+        let payload = control::encode(msg);
         let ctrl_sender = { state.ctrl_senders.unit.lock().unwrap().clone() };
-        if let Err(e) = ctrl_sender.send_msg(payload).await {
+        if let Err(e) = ctrl_sender
+            .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+            .await
+        {
             error!(
                 "[{}] send control message for {} error: {}",
                 fn_name,
@@ -1129,7 +1128,7 @@ impl MessageHandler for CtrlReceiverHandler {
         const FN_NAME: &'static str = "CtrlReceiverHandler::on_message";
         let queue_name = queue.name();
 
-        let ctrl_msg = match serde_json::from_slice::<RecvCtrlMsg>(msg.payload()) {
+        let ctrl_msg = match decode_ctrl(msg.as_ref()) {
             Err(e) => {
                 let src_str: String = String::from_utf8_lossy(msg.payload()).into();
                 warn!(
@@ -1144,7 +1143,7 @@ impl MessageHandler for CtrlReceiverHandler {
             Ok(msg) => msg,
         };
         match ctrl_msg {
-            RecvCtrlMsg::DelUnit { new } => {
+            BrokerCtrlOp::DelUnit(new) => {
                 if let Some(cache) = self.cache.as_ref() {
                     let cond = device_route::DelCacheQueryCond {
                         unit_code: new.unit_code.as_str(),
@@ -1176,6 +1175,26 @@ impl MessageHandler for CtrlReceiverHandler {
                     error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
                 }
             }
+            _ => {
+                warn!("[{}] {} unsupported operation", FN_NAME, queue_name);
+                if let Err(e) = msg.ack().await {
+                    error!("[{}] {} ACK error: {}", FN_NAME, queue_name, e);
+                }
+            }
         }
     }
+}
+
+/// To decode the control message in Protobuf or JSON.
+fn decode_ctrl(msg: &dyn Message) -> Result<BrokerCtrlOp, String> {
+    if let Some(op) = control::decode(msg)? {
+        return Ok(op);
+    }
+    let ctrl = serde_json::from_slice::<RecvCtrlMsg>(msg.payload()).map_err(|e| e.to_string())?;
+    Ok(match ctrl {
+        RecvCtrlMsg::DelUnit { new } => BrokerCtrlOp::DelUnit(msg::CtrlDelUnit {
+            unit_id: new.unit_id,
+            unit_code: new.unit_code,
+        }),
+    })
 }

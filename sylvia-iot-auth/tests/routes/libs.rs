@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
 
@@ -15,7 +15,7 @@ use sylvia_iot_corelib::{constants::DbEngine, strings};
 
 use crate::TestState;
 
-pub fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>) -> User {
+pub fn create_user(name: &str, time: Timestamp, roles: HashMap<String, bool>) -> User {
     User {
         user_id: name.to_string(),
         account: name.to_string(),
@@ -33,7 +33,7 @@ pub fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>
 }
 
 pub fn create_client(name: &str, user_id: &str, secret: Option<String>) -> Client {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Client {
         client_id: name.to_string(),
         created_at: now,

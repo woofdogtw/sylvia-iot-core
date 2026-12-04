@@ -4,19 +4,20 @@ use axum::{
     Router,
     body::Body,
     extract::{Path, Request, State},
-    http::{HeaderValue, header},
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing,
 };
 use bytes::{Bytes, BytesMut};
 use csv::WriterBuilder;
 use futures_util::StreamExt;
-use log::error;
+use reqwest::{self, Method};
 use serde::Deserialize;
 use serde_json::Deserializer;
+use tracing::error;
 use url::Url;
 
-use sylvia_iot_corelib::err::ErrResp;
+use sylvia_iot_corelib::{err::ErrResp, telemetry};
 
 use super::{
     super::{AmqpState, MqttState, State as AppState},
@@ -28,6 +29,23 @@ use crate::libs::mq::{self, QueueType, emqx, rabbitmq};
 #[derive(Deserialize)]
 struct UnitIdPath {
     unit_id: String,
+}
+
+#[derive(Deserialize)]
+struct InviteIdPath {
+    unit_id: String,
+    invite_id: String,
+}
+
+#[derive(Deserialize)]
+struct MemberIdPath {
+    unit_id: String,
+    user_id: String,
+}
+
+#[derive(Deserialize)]
+struct UserIdPath {
+    user_id: String,
 }
 
 #[derive(Deserialize)]
@@ -58,8 +76,108 @@ pub fn new_service(scope_path: &str, state: &AppState) -> Router {
                 "/{unit_id}",
                 routing::get(get_unit).patch(patch_unit).delete(delete_unit),
             )
+            .route("/join", routing::post(post_unit_join))
+            .route(
+                "/member/{user_id}",
+                routing::delete(delete_unit_member_user),
+            )
+            .route("/{unit_id}/invite", routing::post(post_unit_invite))
+            .route("/{unit_id}/invite/list", routing::get(get_unit_invite_list))
+            .route(
+                "/{unit_id}/invite/{invite_id}",
+                routing::delete(delete_unit_invite),
+            )
+            .route(
+                "/{unit_id}/member/{user_id}",
+                routing::delete(delete_unit_member),
+            )
             .with_state(state.clone()),
     )
+}
+
+/// Deletes all units owned by the user, including their resources in the broker and the message
+/// brokers, and removes the user from members of other units.
+pub(super) async fn delete_user_units(
+    fn_name: &str,
+    state: &AppState,
+    token: &HeaderValue,
+    user_id: &str,
+) -> Result<(), Response> {
+    let client = state.client.clone();
+    let query = match serde_urlencoded::to_string([("owner", user_id)]) {
+        Err(e) => {
+            let e = format!("encode query error: {}", e);
+            error!("[{}] {}", fn_name, e);
+            return Err(ErrResp::ErrRsc(Some(e)).into_response());
+        }
+        Ok(query) => query,
+    };
+    let uri = format!(
+        "{}/api/v1/unit/list?limit=0&format=array&{}",
+        state.broker_base, query
+    );
+    let units = match get_stream_resp(fn_name, token, &client, uri.as_str())
+        .await?
+        .json::<Vec<response::Unit>>()
+        .await
+    {
+        Err(e) => {
+            let e = format!("wrong response of unit list: {}", e);
+            error!("[{}] {}", fn_name, e);
+            return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
+        }
+        Ok(units) => units,
+    };
+    for unit in units.iter() {
+        let unit_id = unit.unit_id.as_str();
+        let unit_code = unit.code.as_str();
+        delete_application_resources(fn_name, token, state, unit_id, unit_code).await?;
+        delete_network_resources(fn_name, token, state, unit_id, unit_code).await?;
+    }
+
+    let uri = format!("{}/api/v1/unit/user/{}", state.broker_base, user_id);
+    let resp = match client
+        .request(Method::DELETE, uri)
+        .headers(telemetry::http_headers())
+        .header(reqwest::header::AUTHORIZATION, token)
+        .send()
+        .await
+    {
+        Err(e) => {
+            let e = format!("execute request error: {}", e);
+            error!("[{}] {}", fn_name, e);
+            return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
+        }
+        Ok(resp) => resp,
+    };
+    if resp.status() != StatusCode::NO_CONTENT {
+        let e = format!("delete user units error: {}", resp.status());
+        error!("[{}] {}", fn_name, e);
+        return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
+    }
+
+    // Remove the user from members of other units.
+    let uri = format!("{}/api/v1/unit/member/{}", state.broker_base, user_id);
+    let resp = match client
+        .request(Method::DELETE, uri)
+        .headers(telemetry::http_headers())
+        .header(reqwest::header::AUTHORIZATION, token)
+        .send()
+        .await
+    {
+        Err(e) => {
+            let e = format!("execute request error: {}", e);
+            error!("[{}] {}", fn_name, e);
+            return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
+        }
+        Ok(resp) => resp,
+    };
+    if resp.status() != StatusCode::NO_CONTENT {
+        let e = format!("delete user memberships error: {}", resp.status());
+        error!("[{}] {}", fn_name, e);
+        return Err(ErrResp::ErrIntMsg(Some(e)).into_response());
+    }
+    Ok(())
 }
 
 /// `POST /{base}/api/v1/unit`
@@ -247,6 +365,89 @@ async fn delete_unit(
             return e;
         }
     }
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `POST /{base}/api/v1/unit/join`
+async fn post_unit_join(state: State<AppState>, req: Request) -> impl IntoResponse {
+    const FN_NAME: &'static str = "post_unit_join";
+    let api_path = format!("{}/api/v1/unit/join", state.broker_base);
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `DELETE /{base}/api/v1/unit/member/{userId}`
+async fn delete_unit_member_user(
+    state: State<AppState>,
+    Path(param): Path<UserIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "delete_unit_member_user";
+    let api_path = format!("{}/api/v1/unit/member/{}", state.broker_base, param.user_id);
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `POST /{base}/api/v1/unit/{unitId}/invite`
+async fn post_unit_invite(
+    state: State<AppState>,
+    Path(param): Path<UnitIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "post_unit_invite";
+    let api_path = format!("{}/api/v1/unit/{}/invite", state.broker_base, param.unit_id);
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `GET /{base}/api/v1/unit/{unitId}/invite/list`
+async fn get_unit_invite_list(
+    state: State<AppState>,
+    Path(param): Path<UnitIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "get_unit_invite_list";
+    let api_path = format!(
+        "{}/api/v1/unit/{}/invite/list",
+        state.broker_base, param.unit_id
+    );
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `DELETE /{base}/api/v1/unit/{unitId}/invite/{inviteId}`
+async fn delete_unit_invite(
+    state: State<AppState>,
+    Path(param): Path<InviteIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "delete_unit_invite";
+    let api_path = format!(
+        "{}/api/v1/unit/{}/invite/{}",
+        state.broker_base, param.unit_id, param.invite_id
+    );
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `DELETE /{base}/api/v1/unit/{unitId}/member/{userId}`
+async fn delete_unit_member(
+    state: State<AppState>,
+    Path(param): Path<MemberIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "delete_unit_member";
+    let api_path = format!(
+        "{}/api/v1/unit/{}/member/{}",
+        state.broker_base, param.unit_id, param.user_id
+    );
+    let client = state.client.clone();
 
     api_bridge(FN_NAME, &client, req, api_path.as_str()).await
 }

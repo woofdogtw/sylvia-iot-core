@@ -8,6 +8,8 @@ API - Auth
 - [Roles](#roles)
 - [Service APIs](#service)
     - [`GET /version` Get service version](#get_version)
+    - [`GET /telemetry` Get telemetry settings](#get_telemetry)
+    - [`PATCH /telemetry` Update telemetry settings](#patch_telemetry)
 - [Auth APIs](#auth)
     - [`GET /auth/api/v1/auth/tokeninfo` Get token information](#get_auth_tokeninfo)
     - [`POST /auth/api/v1/auth/logout` Log-out the user](#post_auth_logout)
@@ -140,6 +142,68 @@ Get service name and version information.
         1.0.0
         ```
 
+
+## <a name="get_telemetry"></a>Get telemetry settings
+
+Get the log filter and the tracing settings of the process that receives the request. Only **admin** can use this API.
+
+    GET /telemetry
+
+#### Response
+
+- **200 OK**: The settings. Parameters are:
+
+    - *object* `data`:
+        - *string* `logFilter`: The log filter in the `EnvFilter` syntax.
+        - *number* `apiSampleRatio`: The sampling ratio (0.0 to 1.0) of HTTP request spans.
+        - *number* `mqSampleRatio`: The sampling ratio (0.0 to 1.0) of message queue spans.
+        - *boolean* `mqPropagation`: Propagate the trace context with message queue headers.
+
+    - **Example**
+
+        ```json
+        {
+            "data": {
+                "logFilter": "info",
+                "apiSampleRatio": 1.0,
+                "mqSampleRatio": 0.01,
+                "mqPropagation": true
+            }
+        }
+        ```
+
+- **401, 403, 500, 503**: See [Notes](#notes).
+
+## <a name="patch_telemetry"></a>Update telemetry settings
+
+Change the log filter and the tracing settings of the process that receives the request. The changes are lost after restarting, and other processes (such as other replicas) are not changed. Only **admin** can use this API.
+
+    PATCH /telemetry
+
+#### Parameters
+
+- *object* `data`: At least one of the following parameters.
+    - *string* `logFilter`: (**optional**) The log filter in the `EnvFilter` syntax such as `info,sylvia_iot_broker::libs::mq=debug`.
+    - *number* `apiSampleRatio`: (**optional**) The sampling ratio (0.0 to 1.0) of HTTP request spans.
+    - *number* `mqSampleRatio`: (**optional**) The sampling ratio (0.0 to 1.0) of message queue spans.
+    - *boolean* `mqPropagation`: (**optional**) Propagate the trace context with message queue headers.
+
+- **Example**
+
+    ```json
+    {
+        "data": {
+            "logFilter": "info,sylvia_iot_broker::libs::mq=debug",
+            "mqSampleRatio": 0.1
+        }
+    }
+    ```
+
+#### Response
+
+- **204 No Content**
+- **400, 401, 403, 500, 503**: See [Notes](#notes).
+
 # <a name="auth"></a>Auth APIs
 
 These APIs can be used by all users.
@@ -267,6 +331,19 @@ These APIs can be used by system administrators only, for managers except:
 - `GET /auth/api/v1/user/{userId}`
 - `PATCH /auth/api/v1/user/{userId}`: (limited)
 
+and for services except:
+
+- `POST /auth/api/v1/user`: (limited) Services can only create unverified users.
+- `PATCH /auth/api/v1/user/{userId}`: (limited) Services can only verify unverified users.
+
+Services can register users with verification (such as email verification) by these APIs:
+
+1. Create an unverified user with `expiredAt`.
+2. Send the verification link to the user by the service itself.
+3. Verify the user by `PATCH /auth/api/v1/user/{userId}` with `verifiedAt`.
+
+Unverified users cannot log in. Unverified users that are expired for a retention period are deleted periodically (see the configuration `auth.unverifiedUser`).
+
 ## <a name="post_admin_user"></a>Create user
 
 Create a user.
@@ -284,7 +361,7 @@ Create a user.
     - *string* `password`: Password.
     - *string* `name`: (**optional**) Display name.
     - *object* `info`: (**optional**) Other information.
-- *string* `expiredAt`: (**optional**) Set the expiration time in RFC 3339 format. Without this value means this user is never expired and is verified immediately.
+- *string* `expiredAt`: (**optional**) The verification deadline in RFC 3339 format. The user is unverified until verified by `PATCH /auth/api/v1/user/{userId}`. Without this value means this user is verified immediately. This is **required** for services.
 
 - **Example**
 
@@ -491,7 +568,7 @@ Update the specified user information.
 #### Parameters
 
 - *object* `data`: (**optional**)
-    - *string* `verifiedAt`: (**optional for admin**) The validation date time in RFC 3339 format. The **expiredAt** field will be set to **null**.
+    - *string* `verifiedAt`: (**optional for admin and service**) The validation date time in RFC 3339 format. The **expiredAt** field will be set to **null**. Services can only verify unverified users.
     - *object* `roles`: (**optional**) Roles. The content must be booleans. Only administrators can set to roles **admin** and **service**.
     - *string* `password`: (**optional for admin**) User password.
     - *string* `name`: (**optional for admin**) The display name.
@@ -529,7 +606,7 @@ Update the specified user information.
 
 ## <a name="delete_admin_user"></a>Delete user
 
-Delete a user. One cannot delete himself/herself.
+Delete a user and the user's clients, tokens, authorization codes and login sessions. One cannot delete himself/herself.
 
     DELETE /auth/api/v1/user/{userId}
 

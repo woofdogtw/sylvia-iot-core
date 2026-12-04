@@ -1,17 +1,18 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use chrono::{TimeZone, Utc};
-use laboratory::SpecContext;
+use jiff::{SignedDuration, Timestamp};
+use laboratory::{SpecContext, expect};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tokio::time;
 
 use general_mq::{
     AmqpConnection, AmqpConnectionOptions, AmqpQueueOptions, MqttConnection, MqttConnectionOptions,
-    MqttQueueOptions, Queue, QueueOptions,
+    MqttQueueOptions, MsgProps, Queue, QueueOptions,
     connection::GmqConnection,
     queue::{GmqQueue, Status},
 };
+use sylvia_iot_broker::libs::mq::msg::{self, DataKind, DataMsg, Message as _};
 use sylvia_iot_corelib::{constants::MqEngine, strings};
 use sylvia_iot_data::{
     libs::{config::DataData as DataMqConfig, mq::broker},
@@ -149,10 +150,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
 
     let mut queue = match mq_engine.as_str() {
         MqEngine::RABBITMQ => {
-            let opts = AmqpConnectionOptions {
-                uri: crate::TEST_AMQP_HOST_URI.to_string(),
-                ..Default::default()
-            };
+            let opts = AmqpConnectionOptions::new(crate::TEST_AMQP_HOST_URI.to_string());
             let mut conn = match AmqpConnection::new(opts) {
                 Err(e) => panic!("create AMQP connection error: {}", e),
                 Ok(conn) => conn,
@@ -161,13 +159,10 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             state.mq_conn = Some(Box::new(conn.clone()));
 
             let opts = QueueOptions::Amqp(
-                AmqpQueueOptions {
-                    name: "broker.data".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                AmqpQueueOptions::new("broker.data".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 &conn,
             );
             match Queue::new(opts) {
@@ -176,10 +171,7 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             }
         }
         MqEngine::EMQX => {
-            let opts = MqttConnectionOptions {
-                uri: crate::TEST_MQTT_HOST_URI.to_string(),
-                ..Default::default()
-            };
+            let opts = MqttConnectionOptions::new(crate::TEST_MQTT_HOST_URI.to_string());
             let mut conn = match MqttConnection::new(opts) {
                 Err(e) => panic!("create MQTT connection error: {}", e),
                 Ok(conn) => conn,
@@ -188,13 +180,10 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             state.mq_conn = Some(Box::new(conn.clone()));
 
             let opts = QueueOptions::Mqtt(
-                MqttQueueOptions {
-                    name: "broker.data".to_string(),
-                    is_recv: false,
-                    reliable: true,
-                    broadcast: false,
-                    ..Default::default()
-                },
+                MqttQueueOptions::new("broker.data".to_string())
+                    .is_recv(false)
+                    .reliable(true)
+                    .broadcast(false),
                 &conn,
             );
             match Queue::new(opts) {
@@ -210,11 +199,15 @@ pub fn before_all_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     state.data_queue = Some(queue.clone());
 
     runtime.block_on(async {
-        for _ in 0..WAIT_COUNT {
-            if queue.status() == Status::Connected {
-                return;
-            }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        if matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                queue.status_watch().wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        ) {
+            return;
         }
         panic!("cannot connect to send queue");
     });
@@ -261,7 +254,7 @@ pub fn new_manual(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 prefetch: Some(1),
                 ..Default::default()
             };
-            match broker::new(model, mq_conns, &conf) {
+            match broker::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -272,19 +265,27 @@ pub fn new_manual(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 shared_prefix: Some("$share/sylvia-iot-data/".to_string()),
                 ..Default::default()
             };
-            match broker::new(model, mq_conns, &conf) {
+            match broker::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
         }
         _ => return Err(format!("unsupport MQ engine {}", mq_engine)),
     };
-    for _ in 0..WAIT_COUNT {
-        if queue.status() == Status::Connected {
-            state.recv_queue = Some(queue);
-            return Ok(());
-        }
-        runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
+    let mut status = queue.status_watch();
+    let connected = runtime.block_on(async {
+        matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                status.wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    });
+    if connected {
+        state.recv_queue = Some(queue);
+        return Ok(());
     }
     state.recv_queue = Some(queue);
     Err("queue is not connected".to_string())
@@ -306,7 +307,7 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
                 prefetch: Some(1),
                 ..Default::default()
             };
-            match broker::new(model, mq_conns, &conf) {
+            match broker::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -317,7 +318,7 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
                 shared_prefix: Some("$share/sylvia-iot-data/".to_string()),
                 ..Default::default()
             };
-            match broker::new(model, mq_conns, &conf) {
+            match broker::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -325,14 +326,18 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
         _ => return Err(format!("unsupport MQ engine {}", mq_engine)),
     };
     runtime.block_on(async move {
-        for _ in 0..WAIT_COUNT {
-            if queue.status() == Status::Connected {
-                if let Err(e) = queue.close().await {
-                    return Err(format!("close queue error: {}", e));
-                }
-                return Ok(());
+        if matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                queue.status_watch().wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        ) {
+            if let Err(e) = queue.close().await {
+                return Err(format!("close queue error: {}", e));
             }
-            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+            return Ok(());
         }
         if let Err(e) = queue.close().await {
             return Err(format!("close queue error: {}", e));
@@ -348,7 +353,7 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
                 prefetch: Some(1),
                 ..Default::default()
             };
-            match broker::new(model, mq_conns, &conf) {
+            match broker::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -359,19 +364,27 @@ pub fn new_same_host(context: &mut SpecContext<TestState>) -> Result<(), String>
                 shared_prefix: Some("$share/sylvia-iot-data/".to_string()),
                 ..Default::default()
             };
-            match broker::new(model, mq_conns, &conf) {
+            match broker::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
         }
         _ => return Err(format!("unsupport MQ engine {}", mq_engine)),
     };
-    for _ in 0..WAIT_COUNT {
-        if queue.status() == Status::Connected {
-            state.recv_queue = Some(queue);
-            return Ok(());
-        }
-        runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
+    let mut status = queue.status_watch();
+    let connected = runtime.block_on(async {
+        matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                status.wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    });
+    if connected {
+        state.recv_queue = Some(queue);
+        return Ok(());
     }
     state.recv_queue = Some(queue);
 
@@ -390,7 +403,7 @@ pub fn new_wrong_opts(context: &mut SpecContext<TestState>) -> Result<(), String
         prefetch: Some(1),
         ..Default::default()
     };
-    if let Ok(q) = broker::new(Arc::new(model.clone()), mq_conns, &conf) {
+    if let Ok(q) = broker::new(Arc::new(model.clone()), mq_conns, None, &conf) {
         state.recv_queue = Some(q);
         return Err("data queue should not be created".to_string());
     }
@@ -400,7 +413,7 @@ pub fn new_wrong_opts(context: &mut SpecContext<TestState>) -> Result<(), String
         prefetch: Some(1),
         ..Default::default()
     };
-    if let Ok(q) = broker::new(Arc::new(model.clone()), mq_conns, &conf) {
+    if let Ok(q) = broker::new(Arc::new(model.clone()), mq_conns, None, &conf) {
         state.recv_queue = Some(q);
         return Err("data queue should not be created".to_string());
     }
@@ -410,7 +423,7 @@ pub fn new_wrong_opts(context: &mut SpecContext<TestState>) -> Result<(), String
         prefetch: Some(1),
         ..Default::default()
     };
-    if let Ok(q) = broker::new(Arc::new(model.clone()), mq_conns, &conf) {
+    if let Ok(q) = broker::new(Arc::new(model.clone()), mq_conns, None, &conf) {
         state.recv_queue = Some(q);
         return Err("data queue should not be created".to_string());
     }
@@ -429,23 +442,19 @@ pub fn application_uldata(context: &mut SpecContext<TestState>) -> Result<(), St
     let model = state.sqlite.as_ref().unwrap();
 
     runtime.block_on(async {
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data = SendDataMsg::AppUlData {
             kind: "application-uldata".to_string(),
             data: AppUlData {
                 data_id: "data_id1".to_string(),
                 proc: strings::time_str(&now),
-                publish: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                publish: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 unit_code: None,
                 network_code: "network_code1".to_string(),
                 network_addr: "network_addr1".to_string(),
                 unit_id: "unit_id1".to_string(),
                 device_id: "device_id1".to_string(),
-                time: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 2000000))),
+                time: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
                 profile: "profile1".to_string(),
                 data: "01".to_string(),
                 extension: None,
@@ -455,7 +464,7 @@ pub fn application_uldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 error: {}", e));
         }
 
@@ -464,13 +473,13 @@ pub fn application_uldata(context: &mut SpecContext<TestState>) -> Result<(), St
             data: AppUlData {
                 data_id: "data_id2".to_string(),
                 proc: strings::time_str(&now),
-                publish: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                publish: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 unit_code: Some("unit_code2".to_string()),
                 network_code: "network_code2".to_string(),
                 network_addr: "network_addr2".to_string(),
                 unit_id: "unit_id2".to_string(),
                 device_id: "device_id2".to_string(),
-                time: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 2000000))),
+                time: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
                 profile: "profile2".to_string(),
                 data: "02".to_string(),
                 extension: Some(Map::new()),
@@ -480,7 +489,7 @@ pub fn application_uldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 error: {}", e));
         }
 
@@ -520,11 +529,11 @@ pub fn application_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async {
-        if let Err(e) = send_queue.send_msg(vec![]).await {
+        if let Err(e) = send_queue.send_msg(vec![], MsgProps::new()).await {
             return Err(format!("send kind error: {}", e));
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut content = AppUlData {
             data_id: "data_id".to_string(),
             proc: "2022-20-28T00:00:00Z".to_string(),
@@ -547,7 +556,7 @@ pub fn application_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("marshal wrong proc error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong proc error: {}", e));
         }
 
@@ -561,7 +570,7 @@ pub fn application_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("marshal wrong publish error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong publish error: {}", e));
         }
 
@@ -575,7 +584,7 @@ pub fn application_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("marshal wrong time error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong time error: {}", e));
         }
 
@@ -594,11 +603,7 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
     let model = state.sqlite.as_ref().unwrap();
 
     runtime.block_on(async {
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data = SendDataMsg::AppDlData {
             kind: "application-dldata".to_string(),
             data: AppDlData {
@@ -618,14 +623,14 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 error: {}", e));
         }
         let data = SendDataMsg::AppDlDataResult {
             kind: "application-dldata-result".to_string(),
             data: AppDlDataResult {
                 data_id: "data_id1".to_string(),
-                resp: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                resp: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: 0,
             },
         };
@@ -633,7 +638,7 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data1 result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 result error: {}", e));
         }
 
@@ -656,14 +661,14 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 error: {}", e));
         }
         let data = SendDataMsg::AppDlDataResult {
             kind: "application-dldata-result".to_string(),
             data: AppDlDataResult {
                 data_id: "data_id2".to_string(),
-                resp: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                resp: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: -1,
             },
         };
@@ -671,7 +676,7 @@ pub fn application_dldata(context: &mut SpecContext<TestState>) -> Result<(), St
             Err(e) => return Err(format!("marshal data2 result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 result error: {}", e));
         }
 
@@ -711,7 +716,7 @@ pub fn application_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async {
-        if let Err(e) = send_queue.send_msg(vec![]).await {
+        if let Err(e) = send_queue.send_msg(vec![], MsgProps::new()).await {
             return Err(format!("send kind error: {}", e));
         }
 
@@ -734,7 +739,7 @@ pub fn application_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("marshal wrong proc error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong proc error: {}", e));
         }
 
@@ -750,7 +755,7 @@ pub fn application_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<
             Err(e) => return Err(format!("marshal wrong resp result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong resp result error: {}", e));
         }
 
@@ -769,11 +774,7 @@ pub fn network_uldata(context: &mut SpecContext<TestState>) -> Result<(), String
     let model = state.sqlite.as_ref().unwrap();
 
     runtime.block_on(async {
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data = SendDataMsg::NetUlData {
             kind: "network-uldata".to_string(),
             data: NetUlData {
@@ -784,7 +785,7 @@ pub fn network_uldata(context: &mut SpecContext<TestState>) -> Result<(), String
                 network_addr: "network_addr1".to_string(),
                 unit_id: None,
                 device_id: None,
-                time: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 2000000))),
+                time: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
                 profile: "profile1".to_string(),
                 data: "01".to_string(),
                 extension: None,
@@ -794,7 +795,7 @@ pub fn network_uldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 error: {}", e));
         }
 
@@ -808,7 +809,7 @@ pub fn network_uldata(context: &mut SpecContext<TestState>) -> Result<(), String
                 network_addr: "network_addr2".to_string(),
                 unit_id: Some("unit_id2".to_string()),
                 device_id: Some("device_id2".to_string()),
-                time: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 2000000))),
+                time: strings::time_str(&(now + SignedDuration::from_nanos(2000000))),
                 profile: "profile2".to_string(),
                 data: "02".to_string(),
                 extension: Some(Map::new()),
@@ -818,7 +819,7 @@ pub fn network_uldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 error: {}", e));
         }
 
@@ -858,11 +859,11 @@ pub fn network_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async {
-        if let Err(e) = send_queue.send_msg(vec![]).await {
+        if let Err(e) = send_queue.send_msg(vec![], MsgProps::new()).await {
             return Err(format!("send kind error: {}", e));
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut content = NetUlData {
             data_id: "data_id".to_string(),
             proc: "2022-20-28T00:00:00Z".to_string(),
@@ -884,7 +885,7 @@ pub fn network_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("marshal wrong proc error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong proc error: {}", e));
         }
 
@@ -892,14 +893,28 @@ pub fn network_uldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
         content.time = "2022-20-28T00:00:00Z".to_string();
         let data = SendDataMsg::NetUlData {
             kind: "network-uldata".to_string(),
-            data: content,
+            data: content.clone(),
         };
         let payload = match serde_json::to_vec(&data) {
             Err(e) => return Err(format!("marshal wrong time error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong time error: {}", e));
+        }
+
+        content.time = strings::time_str(&now);
+        content.network_addr = "a\0b".to_string();
+        let data = SendDataMsg::NetUlData {
+            kind: "network-uldata".to_string(),
+            data: content,
+        };
+        let payload = match serde_json::to_vec(&data) {
+            Err(e) => return Err(format!("marshal NUL error: {}", e)),
+            Ok(payload) => payload,
+        };
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
+            return Err(format!("send NUL error: {}", e));
         }
 
         Ok(())
@@ -917,17 +932,13 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
     let model = state.sqlite.as_ref().unwrap();
 
     runtime.block_on(async {
-        let now = Utc::now();
-        let ts_nanos = match now.timestamp_nanos_opt() {
-            None => i64::MAX,
-            Some(ts) => ts,
-        };
+        let now = Timestamp::now();
         let data = SendDataMsg::NetDlData {
             kind: "network-dldata".to_string(),
             data: NetDlData {
                 data_id: "data_id1".to_string(),
                 proc: strings::time_str(&now),
-                publish: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                publish: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: -1,
                 unit_id: "unit_id1".to_string(),
                 device_id: "device_id1".to_string(),
@@ -942,14 +953,14 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data1 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 error: {}", e));
         }
         let data = SendDataMsg::NetDlDataResult {
             kind: "network-dldata-result".to_string(),
             data: NetDlDataResult {
                 data_id: "data_id1".to_string(),
-                resp: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                resp: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: 0,
             },
         };
@@ -957,7 +968,7 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data1 result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data1 result error: {}", e));
         }
 
@@ -966,7 +977,7 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             data: NetDlData {
                 data_id: "data_id2".to_string(),
                 proc: strings::time_str(&now),
-                publish: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                publish: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: -2,
                 unit_id: "unit_id2".to_string(),
                 device_id: "device_id2".to_string(),
@@ -981,14 +992,14 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data2 error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 error: {}", e));
         }
         let data = SendDataMsg::NetDlDataResult {
             kind: "network-dldata-result".to_string(),
             data: NetDlDataResult {
                 data_id: "data_id2".to_string(),
-                resp: strings::time_str(&(Utc.timestamp_nanos(ts_nanos + 1000000))),
+                resp: strings::time_str(&(now + SignedDuration::from_nanos(1000000))),
                 status: 0,
             },
         };
@@ -996,7 +1007,7 @@ pub fn network_dldata(context: &mut SpecContext<TestState>) -> Result<(), String
             Err(e) => return Err(format!("marshal data2 result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send data2 result error: {}", e));
         }
 
@@ -1036,11 +1047,11 @@ pub fn network_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
     let runtime = state.runtime.as_ref().unwrap();
 
     runtime.block_on(async {
-        if let Err(e) = send_queue.send_msg(vec![]).await {
+        if let Err(e) = send_queue.send_msg(vec![], MsgProps::new()).await {
             return Err(format!("send kind error: {}", e));
         }
 
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut content = NetDlData {
             data_id: "data_id".to_string(),
             proc: "2022-20-28T00:00:00Z".to_string(),
@@ -1062,7 +1073,7 @@ pub fn network_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("marshal wrong proc error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong proc error: {}", e));
         }
 
@@ -1076,7 +1087,7 @@ pub fn network_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("marshal wrong publish error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong publish error: {}", e));
         }
 
@@ -1092,11 +1103,278 @@ pub fn network_dldata_wrong(context: &mut SpecContext<TestState>) -> Result<(), 
             Err(e) => return Err(format!("marshal wrong resp result error: {}", e)),
             Ok(payload) => payload,
         };
-        if let Err(e) = send_queue.send_msg(payload).await {
+        if let Err(e) = send_queue.send_msg(payload, MsgProps::new()).await {
             return Err(format!("send wrong resp result error: {}", e));
         }
 
         Ok(())
+    })
+}
+
+/// Test all kinds of data in protobuf, and results before the data.
+pub fn protobuf(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    create_default_queue(state)?;
+    let send_queue = state.data_queue.as_mut().unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.sqlite.as_ref().unwrap();
+
+    runtime.block_on(async {
+        let app_dl_cond = AppDlDataCond::default();
+        let net_dl_cond = NetDlDataCond::default();
+        let app_ul_cond = AppUlDataCond::default();
+        let net_ul_cond = NetUlDataCond::default();
+        let now = Timestamp::now().as_millisecond();
+        let mut ext = Map::new();
+        ext.insert("key".to_string(), Value::String("value".to_string()));
+        let ext = Some(msg::json_to_bytes(&ext));
+        let kinds = vec![
+            // Results before the data.
+            DataKind::ApplicationDlDataResult(msg::DataDlDataResult {
+                data_id: "app_dl".to_string(),
+                resp: now + 3,
+                status: 0,
+            }),
+            DataKind::NetworkDlDataResult(msg::DataDlDataResult {
+                data_id: "net_dl".to_string(),
+                resp: now + 3,
+                status: 1,
+            }),
+            DataKind::ApplicationUlData(msg::DataApplicationUlData {
+                data_id: "app_ul".to_string(),
+                proc: now,
+                publish: now + 1,
+                unit_code: Some("unit_code".to_string()),
+                network_code: "network_code".to_string(),
+                network_addr: "network_addr".to_string(),
+                unit_id: "unit_id".to_string(),
+                device_id: "device_id".to_string(),
+                time: now + 2,
+                profile: "profile".to_string(),
+                data: vec![0x01],
+                extension: ext.clone(),
+            }),
+            DataKind::ApplicationDlData(msg::DataApplicationDlData {
+                data_id: "app_dl".to_string(),
+                proc: now,
+                status: -1,
+                unit_id: "unit_id".to_string(),
+                device_id: Some("device_id".to_string()),
+                network_code: None,
+                network_addr: None,
+                profile: "profile".to_string(),
+                data: vec![0x02],
+                extension: ext.clone(),
+            }),
+            DataKind::NetworkUlData(msg::DataNetworkUlData {
+                data_id: "net_ul".to_string(),
+                proc: now,
+                unit_code: None,
+                network_code: "network_code".to_string(),
+                network_addr: "network_addr".to_string(),
+                unit_id: None,
+                device_id: None,
+                time: now + 2,
+                profile: "".to_string(),
+                data: vec![0x03],
+                extension: None,
+            }),
+            DataKind::NetworkDlData(msg::DataNetworkDlData {
+                data_id: "net_dl".to_string(),
+                proc: now,
+                publish: now + 1,
+                status: -1,
+                unit_id: "unit_id".to_string(),
+                device_id: "device_id".to_string(),
+                network_code: "network_code".to_string(),
+                network_addr: "network_addr".to_string(),
+                profile: "profile".to_string(),
+                data: vec![0x04],
+                extension: ext.clone(),
+            }),
+        ];
+        for (i, kind) in kinds.into_iter().enumerate() {
+            let payload = DataMsg { kind: Some(kind) }.encode_to_vec();
+            if let Err(e) = send_queue
+                .send_msg(payload, MsgProps::new().content_type(Some(msg::PROTOBUF)))
+                .await
+            {
+                return Err(format!("send data {} error: {}", i, e));
+            }
+        }
+
+        for _ in 0..WAIT_COUNT {
+            let app_dl = model
+                .application_dldata()
+                .list(
+                    &AppDlDataOpts {
+                        cond: &app_dl_cond,
+                        offset: None,
+                        limit: None,
+                        sort: None,
+                        cursor_max: None,
+                    },
+                    None,
+                )
+                .await
+                .map_err(|e| e.to_string())?
+                .0;
+            let net_dl = model
+                .network_dldata()
+                .list(
+                    &NetDlDataOpts {
+                        cond: &net_dl_cond,
+                        offset: None,
+                        limit: None,
+                        sort: None,
+                        cursor_max: None,
+                    },
+                    None,
+                )
+                .await
+                .map_err(|e| e.to_string())?
+                .0;
+            // Wait for both the results and the data.
+            if app_dl.len() == 1
+                && net_dl.len() == 1
+                && app_dl[0].resp.is_some()
+                && net_dl[0].resp.is_some()
+                && app_dl[0].unit_id.len() > 0
+                && net_dl[0].unit_id.len() > 0
+            {
+                expect(app_dl[0].status).to_equal(0)?;
+                expect(app_dl[0].data.as_str()).to_equal("02")?;
+                expect(app_dl[0].extension.is_some()).to_equal(true)?;
+                expect(net_dl[0].status).to_equal(1)?;
+                expect(net_dl[0].data.as_str()).to_equal("04")?;
+                break;
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+
+        let app_ul = model
+            .application_uldata()
+            .list(
+                &AppUlDataOpts {
+                    cond: &app_ul_cond,
+                    offset: None,
+                    limit: None,
+                    sort: None,
+                    cursor_max: None,
+                },
+                None,
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .0;
+        expect(app_ul.len()).to_equal(1)?;
+        expect(app_ul[0].data.as_str()).to_equal("01")?;
+        expect(app_ul[0].time.as_millisecond()).to_equal(now + 2)?;
+        expect(app_ul[0].extension.is_some()).to_equal(true)?;
+        let net_ul = model
+            .network_uldata()
+            .list(
+                &NetUlDataOpts {
+                    cond: &net_ul_cond,
+                    offset: None,
+                    limit: None,
+                    sort: None,
+                    cursor_max: None,
+                },
+                None,
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .0;
+        expect(net_ul.len()).to_equal(1)?;
+        expect(net_ul[0].data.as_str()).to_equal("03")?;
+        let app_dl = model
+            .application_dldata()
+            .list(
+                &AppDlDataOpts {
+                    cond: &app_dl_cond,
+                    offset: None,
+                    limit: None,
+                    sort: None,
+                    cursor_max: None,
+                },
+                None,
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .0;
+        expect(app_dl.len()).to_equal(1)?;
+        expect(app_dl[0].data.as_str()).to_equal("02")?;
+        expect(app_dl[0].resp.map(|t| t.as_millisecond())).to_equal(Some(now + 3))
+    })
+}
+
+/// Test protobuf data with wrong content or unknown content type.
+pub fn protobuf_wrong(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+
+    create_default_queue(state)?;
+    let send_queue = state.data_queue.as_mut().unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.sqlite.as_ref().unwrap();
+
+    runtime.block_on(async {
+        let net_ul_cond = NetUlDataCond::default();
+        let data = msg::DataNetworkUlData {
+            data_id: "data_id".to_string(),
+            network_code: "network_code".to_string(),
+            network_addr: "network_addr".to_string(),
+            ..Default::default()
+        };
+        let encode = |data: &msg::DataNetworkUlData| {
+            DataMsg {
+                kind: Some(DataKind::NetworkUlData(data.clone())),
+            }
+            .encode_to_vec()
+        };
+        let mut nul_id = data.clone();
+        nul_id.data_id = "a\0b".to_string();
+        let mut nul_ext = data.clone();
+        nul_ext.extension = Some(b"{\"key\":\"a\\u0000b\"}".to_vec());
+        let mut wrong_ext = data.clone();
+        wrong_ext.extension = Some(b"[]".to_vec());
+        let payloads = vec![
+            (encode(&data), Some("text/plain")),
+            (vec![0xff, 0xff], Some(msg::PROTOBUF)),
+            (DataMsg { kind: None }.encode_to_vec(), Some(msg::PROTOBUF)),
+            (encode(&nul_id), Some(msg::PROTOBUF)),
+            (encode(&nul_ext), Some(msg::PROTOBUF)),
+            (encode(&wrong_ext), Some(msg::PROTOBUF)),
+        ];
+        for (i, (payload, content_type)) in payloads.into_iter().enumerate() {
+            if let Err(e) = send_queue
+                .send_msg(payload, MsgProps::new().content_type(content_type))
+                .await
+            {
+                return Err(format!("send data {} error: {}", i, e));
+            }
+        }
+        time::sleep(Duration::from_secs(1)).await;
+
+        let net_ul = model
+            .network_uldata()
+            .list(
+                &NetUlDataOpts {
+                    cond: &net_ul_cond,
+                    offset: None,
+                    limit: None,
+                    sort: None,
+                    cursor_max: None,
+                },
+                None,
+            )
+            .await
+            .map_err(|e| e.to_string())?
+            .0;
+        expect(net_ul.len()).to_equal(0)
     })
 }
 
@@ -1113,7 +1391,7 @@ fn create_default_queue(state: &mut TestState) -> Result<(), String> {
                 url: Some(crate::TEST_AMQP_HOST_URI.to_string()),
                 ..Default::default()
             };
-            match broker::new(model, mq_conns, &conf) {
+            match broker::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
@@ -1124,19 +1402,27 @@ fn create_default_queue(state: &mut TestState) -> Result<(), String> {
                 shared_prefix: Some("$share/sylvia-iot-data/".to_string()),
                 ..Default::default()
             };
-            match broker::new(model, mq_conns, &conf) {
+            match broker::new(model, mq_conns, None, &conf) {
                 Err(e) => return Err(e.to_string()),
                 Ok(q) => q,
             }
         }
         _ => return Err(format!("unsupport MQ engine {}", mq_engine)),
     };
-    for _ in 0..WAIT_COUNT {
-        if queue.status() == Status::Connected {
-            state.recv_queue = Some(queue);
-            return Ok(());
-        }
-        runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
+    let mut status = queue.status_watch();
+    let connected = runtime.block_on(async {
+        matches!(
+            time::timeout(
+                Duration::from_millis(WAIT_COUNT as u64 * WAIT_TICK as u64),
+                status.wait_for(|s| *s == Status::Connected)
+            )
+            .await,
+            Ok(Ok(_))
+        )
+    });
+    if connected {
+        state.recv_queue = Some(queue);
+        return Ok(());
     }
     state.recv_queue = Some(queue);
     Err("queue is not connected".to_string())

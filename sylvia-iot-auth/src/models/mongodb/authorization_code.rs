@@ -1,19 +1,18 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::TimeDelta;
 use futures::TryStreamExt;
+use jiff::SignedDuration;
 use mongodb::{
     Database,
     bson::{DateTime, Document, doc},
 };
 use serde::{Deserialize, Serialize};
 
-use sylvia_iot_corelib::err::E_UNKNOWN;
-
 use super::super::authorization_code::{
     AuthorizationCode, AuthorizationCodeModel, EXPIRES, QueryCond,
 };
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -34,6 +33,7 @@ struct Schema {
     client_id: String,
     #[serde(rename = "userId")]
     user_id: String,
+    pkce: Option<String>,
     #[serde(rename = "createdAt")]
     created_at: DateTime,
 }
@@ -75,11 +75,12 @@ impl AuthorizationCodeModel for Model {
         if let Some(item) = cursor.try_next().await? {
             return Ok(Some(AuthorizationCode {
                 code: item.code,
-                expires_at: item.expires_at.into(),
+                expires_at: from_bson_time(&item.expires_at),
                 redirect_uri: item.redirect_uri,
                 scope: item.scope,
                 client_id: item.client_id,
                 user_id: item.user_id,
+                pkce: item.pkce,
             }));
         }
         Ok(None)
@@ -88,15 +89,13 @@ impl AuthorizationCodeModel for Model {
     async fn add(&self, code: &AuthorizationCode) -> Result<(), Box<dyn StdError>> {
         let item = Schema {
             code: code.code.clone(),
-            expires_at: code.expires_at.into(),
+            expires_at: to_bson_time(&code.expires_at),
             redirect_uri: code.redirect_uri.clone(),
             scope: code.scope.clone(),
             client_id: code.client_id.clone(),
             user_id: code.user_id.clone(),
-            created_at: match TimeDelta::try_seconds(EXPIRES) {
-                None => panic!("{}", E_UNKNOWN),
-                Some(t) => (code.expires_at - t).into(),
-            },
+            pkce: code.pkce.clone(),
+            created_at: to_bson_time(&(code.expires_at - SignedDuration::from_secs(EXPIRES))),
         };
         self.conn
             .collection::<Schema>(COL_NAME)

@@ -3,11 +3,11 @@ use axum::{
     http::HeaderValue,
     response::{IntoResponse, Response},
 };
-use log::error;
 use reqwest::{self, Client, Method, StatusCode};
 use serde::Deserialize;
+use tracing::error;
 
-use sylvia_iot_corelib::{err::ErrResp, role::Role};
+use sylvia_iot_corelib::{err::ErrResp, role::Role, telemetry};
 
 use super::{ErrReq, State, middleware::GetTokenInfoData};
 
@@ -142,6 +142,7 @@ async fn get_stream_resp(
 ) -> Result<reqwest::Response, Response> {
     match client
         .request(Method::GET, uri)
+        .headers(telemetry::http_headers())
         .header(reqwest::header::AUTHORIZATION, token)
         .build()
     {

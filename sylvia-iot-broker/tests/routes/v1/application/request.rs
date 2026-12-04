@@ -14,6 +14,8 @@ pub struct PostApplicationData {
     #[serde(rename = "hostUri")]
     pub host_uri: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub info: Option<Map<String, Value>>,
@@ -58,6 +60,8 @@ pub struct PatchApplication {
 pub struct PatchApplicationData {
     #[serde(rename = "hostUri", skip_serializing_if = "Option::is_none")]
     pub host_uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

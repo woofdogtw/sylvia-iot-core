@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{DateTime, SubsecRound, TimeDelta, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
@@ -24,6 +24,7 @@ use super::{
     },
     request, response,
 };
+use sylvia_iot_corelib::timestamp;
 
 pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
@@ -1092,7 +1093,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_network_route_model(runtime, &routes_state, "route1", true)?;
     let _ = get_network_route_model(runtime, &routes_state, "route2", true)?;
 
@@ -1103,7 +1104,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
             HeaderValue::from_str(format!("Bearer {}", TOKEN_OWNER).as_str()).unwrap(),
         );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_network_route_model(runtime, &routes_state, "route1", true)?;
     let _ = get_network_route_model(runtime, &routes_state, "route2", true)?;
 
@@ -1145,7 +1146,7 @@ fn test_post(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let req = server
         .post("/broker/api/v1/network-route")
         .add_header(
@@ -1154,7 +1155,7 @@ fn test_post(
         )
         .json(param);
     let resp = runtime.block_on(async { req.await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let status = resp.status_code();
     if status != StatusCode::OK {
         let body: ApiError = resp.json();
@@ -1272,7 +1273,7 @@ fn test_get_list(
     let body: response::GetNetworkRouteList = resp.json();
     expect(body.data.len()).to_equal(expect_count)?;
 
-    let now = Utc::now();
+    let now = Timestamp::now();
     let mut code_min = "";
     let mut created_at = now;
     for info in body.data.iter() {
@@ -1284,12 +1285,9 @@ fn test_get_list(
                 info.application_code.as_str(),
             ));
         }
-        let info_created_at = match DateTime::parse_from_rfc3339(info.created_at.as_str()) {
+        let info_created_at = match info.created_at.parse::<Timestamp>() {
             Err(e) => return Err(format!("created_at not RFC3339: {}", e)),
-            Ok(dt) => Utc.timestamp_nanos(match dt.timestamp_nanos_opt() {
-                None => i64::MAX,
-                Some(ts) => ts,
-            }),
+            Ok(dt) => dt,
         };
         if let Err(_) = expect(info_created_at.le(&created_at)).to_equal(true) {
             return Err(format!(
@@ -1439,7 +1437,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
     add_network_model(runtime, state, "owner1", "owner1-1", "amqp://host")?;
     add_network_model(runtime, state, "owner1", "owner1-2", "amqp://host")?;
     add_network_model(runtime, state, "owner2", "owner2", "amqp://host")?;
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let mut route = create_network_route("public-manager", "manager", "manager", "public");
     route.created_at = now;
@@ -1451,7 +1449,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
     })?;
 
     let mut route = create_network_route("manager-manager", "manager", "manager", "manager");
-    route.created_at = now + TimeDelta::try_milliseconds(1).unwrap();
+    route.created_at = now + SignedDuration::from_millis(1);
     runtime.block_on(async {
         if let Err(e) = state.model.network_route().add(&route).await {
             return Err(format!("add network route {} error: {}", route.route_id, e));
@@ -1460,7 +1458,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
     })?;
 
     let mut route = create_network_route("owner1-1-owner1-1", "owner1", "owner1-1", "owner1-1");
-    route.created_at = now + TimeDelta::try_milliseconds(2).unwrap();
+    route.created_at = now + SignedDuration::from_millis(2);
     runtime.block_on(async {
         if let Err(e) = state.model.network_route().add(&route).await {
             return Err(format!("add network route {} error: {}", route.route_id, e));
@@ -1469,7 +1467,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
     })?;
 
     let mut route = create_network_route("owner1-2-owner1-1", "owner1", "owner1-1", "owner1-2");
-    route.created_at = now + TimeDelta::try_milliseconds(3).unwrap();
+    route.created_at = now + SignedDuration::from_millis(3);
     runtime.block_on(async {
         if let Err(e) = state.model.network_route().add(&route).await {
             return Err(format!("add network route {} error: {}", route.route_id, e));
@@ -1478,7 +1476,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
     })?;
 
     let mut route = create_network_route("owner1-2-owner1-2", "owner1", "owner1-2", "owner1-2");
-    route.created_at = now + TimeDelta::try_milliseconds(4).unwrap();
+    route.created_at = now + SignedDuration::from_millis(4);
     runtime.block_on(async {
         if let Err(e) = state.model.network_route().add(&route).await {
             return Err(format!("add network route {} error: {}", route.route_id, e));
@@ -1487,7 +1485,7 @@ fn count_list_dataset(runtime: &Runtime, state: &routes::State) -> Result<(), St
     })?;
 
     let mut route = create_network_route("owner2-owner2", "owner2", "owner2", "owner2");
-    route.created_at = now + TimeDelta::try_milliseconds(5).unwrap();
+    route.created_at = now + SignedDuration::from_millis(5);
     runtime.block_on(async {
         if let Err(e) = state.model.network_route().add(&route).await {
             return Err(format!("add network route {} error: {}", route.route_id, e));

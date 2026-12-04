@@ -32,6 +32,16 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(db_conf.path.as_ref().unwrap().as_str()).to_equal(config::DEF_SQLITE_PATH)?;
     expect(conf.api_scopes.as_ref()).to_equal(Some(&HashMap::new()))?;
     expect(conf.templates.as_ref()).to_equal(Some(&HashMap::new()))?;
+    expect_extra(
+        &conf,
+        config::DEF_UNVERIFIED_USER_RETENTION,
+        config::DEF_UNVERIFIED_USER_INTERVAL,
+        &[],
+        (
+            config::DEF_LOGIN_ACCOUNT_MAX_FAILURES,
+            config::DEF_LOGIN_IP_MAX_ATTEMPTS,
+        ),
+    )?;
 
     // Modified default by command-line arguments.
     let args = vec![
@@ -50,6 +60,16 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         "{\"key11\":[\"value11\"]}",
         "--auth.templates",
         "{\"key12\":\"value12\"}",
+        "--auth.unverified-user.retention",
+        "100",
+        "--auth.unverified-user.interval",
+        "10",
+        "--auth.login.trusted-proxies",
+        "[\"10.0.0.1\"]",
+        "--auth.login.account-max-failures",
+        "1",
+        "--auth.login.ip-max-attempts",
+        "11",
     ];
     let args = config::reg_args(Command::new("test")).get_matches_from(args);
     let conf = config::read_args(&args);
@@ -70,6 +90,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut map: HashMap<String, String> = HashMap::new();
     map.insert("key12".to_string(), "value12".to_string());
     expect(conf.templates.as_ref()).to_equal(Some(&map))?;
+    expect_extra(&conf, 100, 10, &["10.0.0.1"], (1, 11))?;
 
     let args = vec![
         "test",
@@ -89,11 +110,29 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(conf.templates.as_ref()).to_equal(Some(&HashMap::new()))?;
 
     // Test wrong command-line arguments.
-    let args = vec!["test", "--auth.api-scopes", "{", "--auth.templates", "}"];
+    let args = vec![
+        "test",
+        "--auth.api-scopes",
+        "{",
+        "--auth.templates",
+        "}",
+        "--auth.login.trusted-proxies",
+        "[",
+    ];
     let args = config::reg_args(Command::new("test")).get_matches_from(args);
     let conf = config::read_args(&args);
     expect(conf.api_scopes.as_ref()).to_equal(Some(&HashMap::new()))?;
     expect(conf.templates.as_ref()).to_equal(Some(&HashMap::new()))?;
+    expect_extra(
+        &conf,
+        config::DEF_UNVERIFIED_USER_RETENTION,
+        config::DEF_UNVERIFIED_USER_INTERVAL,
+        &[],
+        (
+            config::DEF_LOGIN_ACCOUNT_MAX_FAILURES,
+            config::DEF_LOGIN_IP_MAX_ATTEMPTS,
+        ),
+    )?;
 
     // Clear command-line arguments.
     let args = config::reg_args(Command::new("test")).get_matches_from(vec!["test"]);
@@ -106,6 +145,11 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     set_env_var("AUTH_DB_SQLITE_PATH", "path2");
     set_env_var("AUTH_API_SCOPES", "{\"key21\":[\"value21\"]}");
     set_env_var("AUTH_TEMPLATES", "{\"key22\":\"value22\"}");
+    set_env_var("AUTH_UNVERIFIED_USER_RETENTION", "200");
+    set_env_var("AUTH_UNVERIFIED_USER_INTERVAL", "20");
+    set_env_var("AUTH_LOGIN_TRUSTED_PROXIES", "[\"10.0.0.2\"]");
+    set_env_var("AUTH_LOGIN_ACCOUNT_MAX_FAILURES", "2");
+    set_env_var("AUTH_LOGIN_IP_MAX_ATTEMPTS", "12");
     let conf = config::read_args(&args);
     expect(conf.db.is_some()).to_equal(true)?;
     expect(conf.db.as_ref().unwrap().engine.as_ref().unwrap().as_str())
@@ -124,6 +168,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut map: HashMap<String, String> = HashMap::new();
     map.insert("key22".to_string(), "value22".to_string());
     expect(conf.templates.as_ref()).to_equal(Some(&map))?;
+    expect_extra(&conf, 200, 20, &["10.0.0.2"], (2, 12))?;
 
     set_env_var("AUTH_DB_ENGINE", "sqlite");
     set_env_var("AUTH_API_SCOPES", "");
@@ -140,6 +185,11 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     set_env_var("AUTH_DB_MONGODB_POOLSIZE", "12_000");
     set_env_var("AUTH_API_SCOPES", "}");
     set_env_var("AUTH_TEMPLATES", "{");
+    set_env_var("AUTH_UNVERIFIED_USER_RETENTION", "x");
+    set_env_var("AUTH_UNVERIFIED_USER_INTERVAL", "0");
+    set_env_var("AUTH_LOGIN_TRUSTED_PROXIES", "[");
+    set_env_var("AUTH_LOGIN_ACCOUNT_MAX_FAILURES", "x");
+    set_env_var("AUTH_LOGIN_IP_MAX_ATTEMPTS", "-1");
     let args = config::reg_args(Command::new("test")).get_matches_from(vec!["test"]);
     let conf = config::read_args(&args);
     expect(conf.db.is_some()).to_equal(true)?;
@@ -151,6 +201,16 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(db_conf.pool_size).to_equal(None)?;
     expect(conf.api_scopes.as_ref()).to_equal(Some(&HashMap::new()))?;
     expect(conf.templates.as_ref()).to_equal(Some(&HashMap::new()))?;
+    expect_extra(
+        &conf,
+        config::DEF_UNVERIFIED_USER_RETENTION,
+        config::DEF_UNVERIFIED_USER_INTERVAL,
+        &[],
+        (
+            config::DEF_LOGIN_ACCOUNT_MAX_FAILURES,
+            config::DEF_LOGIN_IP_MAX_ATTEMPTS,
+        ),
+    )?;
 
     // Test command-line arguments overwrite environment variables.
     let args = vec![
@@ -169,6 +229,16 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         "{\"key31\":[\"value31\"]}",
         "--auth.templates",
         "{\"key32\":\"value32\"}",
+        "--auth.unverified-user.retention",
+        "300",
+        "--auth.unverified-user.interval",
+        "30",
+        "--auth.login.trusted-proxies",
+        "[\"10.0.0.3\"]",
+        "--auth.login.account-max-failures",
+        "3",
+        "--auth.login.ip-max-attempts",
+        "13",
     ];
     set_env_var("AUTH_DB_ENGINE", "sqlite");
     set_env_var("AUTH_DB_MONGODB_URL", "url4");
@@ -177,6 +247,11 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     set_env_var("AUTH_DB_SQLITE_PATH", "path4");
     set_env_var("AUTH_API_SCOPES", "{\"key41\":[\"value41\"]}");
     set_env_var("AUTH_TEMPLATES", "{\"key42\":\"value42\"}");
+    set_env_var("AUTH_UNVERIFIED_USER_RETENTION", "400");
+    set_env_var("AUTH_UNVERIFIED_USER_INTERVAL", "40");
+    set_env_var("AUTH_LOGIN_TRUSTED_PROXIES", "[\"10.0.0.4\"]");
+    set_env_var("AUTH_LOGIN_ACCOUNT_MAX_FAILURES", "4");
+    set_env_var("AUTH_LOGIN_IP_MAX_ATTEMPTS", "14");
     let args = config::reg_args(Command::new("test")).get_matches_from(args);
     let conf = config::read_args(&args);
     expect(conf.db.is_some()).to_equal(true)?;
@@ -195,7 +270,8 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(conf.api_scopes.as_ref()).to_equal(Some(&map))?;
     let mut map: HashMap<String, String> = HashMap::new();
     map.insert("key32".to_string(), "value32".to_string());
-    expect(conf.templates.as_ref()).to_equal(Some(&map))
+    expect(conf.templates.as_ref()).to_equal(Some(&map))?;
+    expect_extra(&conf, 300, 30, &["10.0.0.3"], (3, 13))
 }
 
 /// Test [`config::apply_default`].
@@ -204,6 +280,16 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
         ..Default::default()
     };
     let conf = config::apply_default(&conf);
+    expect_extra(
+        &conf,
+        config::DEF_UNVERIFIED_USER_RETENTION,
+        config::DEF_UNVERIFIED_USER_INTERVAL,
+        &[],
+        (
+            config::DEF_LOGIN_ACCOUNT_MAX_FAILURES,
+            config::DEF_LOGIN_IP_MAX_ATTEMPTS,
+        ),
+    )?;
     expect(conf.db.is_some()).to_equal(true)?;
     expect(conf.db.as_ref().unwrap().engine.as_ref().unwrap().as_str())
         .to_equal(config::DEF_ENGINE)?;
@@ -269,6 +355,15 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
         }),
         api_scopes: Some(api_scopes.clone()),
         templates: Some(templates.clone()),
+        unverified_user: Some(config::UnverifiedUser {
+            retention: Some(0),
+            interval: Some(0),
+        }),
+        login: Some(config::Login {
+            trusted_proxies: Some(vec!["10.0.0.5".to_string()]),
+            account_max_failures: Some(0),
+            ip_max_attempts: Some(0),
+        }),
     };
     let conf = config::apply_default(&conf);
     expect(conf.db.is_some()).to_equal(true)?;
@@ -283,7 +378,32 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
     let db_conf = conf.db.as_ref().unwrap().sqlite.as_ref().unwrap();
     expect(db_conf.path.as_ref().unwrap().as_str()).to_equal("path")?;
     expect(conf.api_scopes.as_ref()).to_equal(Some(&api_scopes))?;
-    expect(conf.templates.as_ref()).to_equal(Some(&templates))
+    expect(conf.templates.as_ref()).to_equal(Some(&templates))?;
+    expect_extra(
+        &conf,
+        0,
+        config::DEF_UNVERIFIED_USER_INTERVAL,
+        &["10.0.0.5"],
+        (0, 0),
+    )
+}
+
+/// To check the unverified user and login configurations.
+fn expect_extra(
+    conf: &Config,
+    retention: u64,
+    interval: u64,
+    proxies: &[&str],
+    limits: (u32, u32),
+) -> Result<(), String> {
+    let unverified_user = conf.unverified_user.as_ref().unwrap();
+    expect(unverified_user.retention).to_equal(Some(retention))?;
+    expect(unverified_user.interval).to_equal(Some(interval))?;
+    let proxies: Vec<String> = proxies.iter().map(|p| p.to_string()).collect();
+    let login = conf.login.as_ref().unwrap();
+    expect(login.trusted_proxies.as_ref()).to_equal(Some(&proxies))?;
+    expect(login.account_max_failures).to_equal(Some(limits.0))?;
+    expect(login.ip_max_attempts).to_equal(Some(limits.1))
 }
 
 fn set_env_var(key: &str, val: &str) {

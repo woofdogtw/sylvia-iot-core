@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
@@ -25,7 +25,7 @@ pub struct PatchUserData {
 pub struct PostAdminUserBody {
     pub data: PostAdminUserData,
     #[serde(rename = "expiredAt")]
-    pub expired_at: Option<DateTime<Utc>>,
+    pub expired_at: Option<Timestamp>,
 }
 
 #[derive(Deserialize)]

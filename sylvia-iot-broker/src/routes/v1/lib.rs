@@ -1,11 +1,11 @@
 use std::collections::HashMap;
 
-use log::error;
+use tracing::error;
 use url::Url;
 
 use sylvia_iot_corelib::{err::ErrResp, role::Role};
 
-use super::super::State as AppState;
+use super::super::{ErrReq, State as AppState};
 use crate::models::{
     application::{Application, QueryCond as ApplicationQueryCond},
     device::{Device, QueryCond as DeviceQueryCond},
@@ -18,7 +18,8 @@ use crate::models::{
 ///
 /// # Errors
 ///
-/// Returns Ok if the unit is found or not. Otherwise errors will be returned.
+/// Returns Ok if the unit is found or not. Returns `err_broker_not_unit_owner` if `only_owner` is
+/// set and the user is a member but not the owner. Otherwise errors will be returned.
 pub async fn check_unit(
     fn_name: &str,
     user_id: &str,
@@ -32,18 +33,20 @@ pub async fn check_unit(
         ..Default::default()
     };
     if !Role::is_role(roles, Role::ADMIN) && !Role::is_role(roles, Role::MANAGER) {
-        if only_owner {
-            cond.owner_id = Some(user_id);
-        } else {
-            cond.member_id = Some(user_id);
-        }
+        cond.member_id = Some(user_id);
     }
-    match state.model.unit().get(&cond).await {
+    let unit = match state.model.unit().get(&cond).await {
         Err(e) => {
             error!("[{}] check unit error: {}", fn_name, e);
             return Err(ErrResp::ErrDb(Some(format!("check unit error: {}", e))));
         }
-        Ok(unit) => Ok(unit),
+        Ok(unit) => unit,
+    };
+    match unit {
+        Some(unit) if only_owner && cond.member_id.is_some() && unit.owner_id != user_id => Err(
+            ErrResp::Custom(ErrReq::NOT_UNIT_OWNER.0, ErrReq::NOT_UNIT_OWNER.1, None),
+        ),
+        _ => Ok(unit),
     }
 }
 

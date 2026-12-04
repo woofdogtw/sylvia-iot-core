@@ -1,12 +1,12 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::SignedDuration;
 use laboratory::expect;
 use serde_json::{Map, Value};
 use tokio::runtime::Runtime;
 
-use sylvia_iot_corelib::strings;
+use sylvia_iot_corelib::{strings, timestamp};
 use sylvia_iot_data::models::application_uldata::{
     ApplicationUlData, ApplicationUlDataModel, ListOptions, ListQueryCond, QueryCond, SortCond,
     SortKey,
@@ -25,19 +25,19 @@ pub fn add(
     model: &dyn ApplicationUlDataModel,
     db: &dyn Db,
 ) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut extension = Map::<String, Value>::new();
     extension.insert("key".to_string(), Value::String("value".to_string()));
     let data = ApplicationUlData {
         data_id: strings::random_id(&now, 8),
         proc: now,
-        publish: now + TimeDelta::try_milliseconds(1).unwrap(),
+        publish: now + SignedDuration::from_millis(1),
         unit_code: Some("unit_code1".to_string()),
         network_code: "network_code1".to_string(),
         network_addr: "network_addr1".to_string(),
         unit_id: "unit_id1".to_string(),
         device_id: "device_id1".to_string(),
-        time: now + TimeDelta::try_milliseconds(2).unwrap(),
+        time: now + SignedDuration::from_millis(2),
         profile: "profile1".to_string(),
         data: "data1".to_string(),
         extension: Some(extension),
@@ -54,17 +54,17 @@ pub fn add(
     };
     expect(get_data).to_equal(data)?;
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let data = ApplicationUlData {
         data_id: strings::random_id(&now, 8),
-        proc: now + TimeDelta::try_milliseconds(1).unwrap(),
-        publish: now + TimeDelta::try_milliseconds(1).unwrap(),
+        proc: now + SignedDuration::from_millis(1),
+        publish: now + SignedDuration::from_millis(1),
         unit_code: None,
         network_code: "public_code".to_string(),
         network_addr: "public_addr".to_string(),
         unit_id: "unit_id2".to_string(),
         device_id: "device_public".to_string(),
-        time: now + TimeDelta::try_milliseconds(2).unwrap(),
+        time: now + SignedDuration::from_millis(2),
         profile: "profile2".to_string(),
         data: "data2".to_string(),
         extension: None,
@@ -84,7 +84,7 @@ pub fn add(
 
 /// Test `add()` with duplicate key.
 pub fn add_dup(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let data = ApplicationUlData {
         data_id: strings::random_id(&now, 8),
         proc: now,
@@ -114,7 +114,7 @@ pub fn del_by_unit(
     model: &dyn ApplicationUlDataModel,
     db: &dyn Db,
 ) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = ApplicationUlData {
         data_id: "data_id1_1".to_string(),
         proc: now,
@@ -172,7 +172,7 @@ pub fn del_by_unit(
 
 /// Test `del()` twice.
 pub fn del_twice(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let data = ApplicationUlData {
         data_id: "data_id1_1".to_string(),
         proc: now,
@@ -207,7 +207,7 @@ pub fn del_by_device_id(
     model: &dyn ApplicationUlDataModel,
     db: &dyn Db,
 ) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = ApplicationUlData {
         data_id: "data_id1_1".to_string(),
         proc: now,
@@ -266,7 +266,7 @@ pub fn del_by_proc(
     model: &dyn ApplicationUlDataModel,
     db: &dyn Db,
 ) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = ApplicationUlData {
         data_id: "data_id1".to_string(),
         proc: now,
@@ -282,20 +282,20 @@ pub fn del_by_proc(
         extension: None,
     };
     let cond = QueryCond {
-        proc_gte: Some(now + TimeDelta::try_milliseconds(1).unwrap()),
-        proc_lte: Some(now + TimeDelta::try_milliseconds(2).unwrap()),
+        proc_gte: Some(now + SignedDuration::from_millis(1)),
+        proc_lte: Some(now + SignedDuration::from_millis(2)),
         ..Default::default()
     };
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(1).unwrap();
+        data.proc = now + SignedDuration::from_millis(1);
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(2).unwrap();
+        data.proc = now + SignedDuration::from_millis(2);
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(3).unwrap();
+        data.proc = now + SignedDuration::from_millis(3);
         model.add(&data).await?;
         model.del(&cond).await
     }) {
@@ -333,17 +333,17 @@ pub fn del_by_proc(
 
 /// Test `count()`.
 pub fn count(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = ApplicationUlData {
         data_id: "data_id1".to_string(),
         proc: now,
-        publish: now + TimeDelta::try_milliseconds(6).unwrap(),
+        publish: now + SignedDuration::from_millis(6),
         unit_code: Some("unit_code1".to_string()),
         device_id: "device_id1_1".to_string(),
         unit_id: "unit_id1".to_string(),
         network_code: "network_code1_1".to_string(),
         network_addr: "network_addr1_1".to_string(),
-        time: now + TimeDelta::try_milliseconds(5).unwrap(),
+        time: now + SignedDuration::from_millis(5),
         profile: "profile1".to_string(),
         data: "data".to_string(),
         extension: None,
@@ -351,21 +351,21 @@ pub fn count(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<()
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(4).unwrap();
+        data.proc = now + SignedDuration::from_millis(1);
+        data.publish = now + SignedDuration::from_millis(7);
+        data.time = now + SignedDuration::from_millis(4);
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(3).unwrap();
+        data.proc = now + SignedDuration::from_millis(2);
+        data.publish = now + SignedDuration::from_millis(8);
+        data.time = now + SignedDuration::from_millis(3);
         data.device_id = "device_id1_2".to_string();
         data.network_addr = "network_addr1_2".to_string();
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(2).unwrap();
+        data.proc = now + SignedDuration::from_millis(3);
+        data.publish = now + SignedDuration::from_millis(9);
+        data.time = now + SignedDuration::from_millis(2);
         data.device_id = "device_id2".to_string();
         data.network_code = "network_code2".to_string();
         data.network_addr = "network_addr2".to_string();
@@ -374,9 +374,9 @@ pub fn count(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<()
         data.data_id = "data_id5".to_string();
         data.unit_code = None;
         data.unit_id = "unit_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(10).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(1).unwrap();
+        data.proc = now + SignedDuration::from_millis(4);
+        data.publish = now + SignedDuration::from_millis(10);
+        data.time = now + SignedDuration::from_millis(1);
         data.device_id = "device_id3".to_string();
         data.network_code = "network_code3".to_string();
         data.network_addr = "network_addr3".to_string();
@@ -438,8 +438,8 @@ pub fn count(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<()
     expect(count).to_equal(3)?;
 
     let cond = ListQueryCond {
-        proc_gte: Some(now + TimeDelta::try_milliseconds(1).unwrap()),
-        proc_lte: Some(now + TimeDelta::try_milliseconds(3).unwrap()),
+        proc_gte: Some(now + SignedDuration::from_millis(1)),
+        proc_lte: Some(now + SignedDuration::from_millis(3)),
         ..Default::default()
     };
     let count = match runtime.block_on(async { model.count(&cond).await }) {
@@ -449,8 +449,8 @@ pub fn count(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<()
     expect(count).to_equal(3)?;
 
     let cond = ListQueryCond {
-        pub_gte: Some(now + TimeDelta::try_milliseconds(5).unwrap()),
-        pub_lte: Some(now + TimeDelta::try_milliseconds(9).unwrap()),
+        pub_gte: Some(now + SignedDuration::from_millis(5)),
+        pub_lte: Some(now + SignedDuration::from_millis(9)),
         ..Default::default()
     };
     let count = match runtime.block_on(async { model.count(&cond).await }) {
@@ -460,8 +460,8 @@ pub fn count(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<()
     expect(count).to_equal(4)?;
 
     let cond = ListQueryCond {
-        time_gte: Some(now + TimeDelta::try_milliseconds(2).unwrap()),
-        time_lte: Some(now + TimeDelta::try_milliseconds(3).unwrap()),
+        time_gte: Some(now + SignedDuration::from_millis(2)),
+        time_lte: Some(now + SignedDuration::from_millis(3)),
         ..Default::default()
     };
     let count = match runtime.block_on(async { model.count(&cond).await }) {
@@ -484,17 +484,17 @@ pub fn count(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<()
 
 /// Test `list()`.
 pub fn list(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = ApplicationUlData {
         data_id: "data_id1".to_string(),
         proc: now,
-        publish: now + TimeDelta::try_milliseconds(6).unwrap(),
+        publish: now + SignedDuration::from_millis(6),
         unit_code: Some("unit_code1".to_string()),
         device_id: "device_id1_1".to_string(),
         unit_id: "unit_id1".to_string(),
         network_code: "network_code1_1".to_string(),
         network_addr: "network_addr1_1".to_string(),
-        time: now + TimeDelta::try_milliseconds(5).unwrap(),
+        time: now + SignedDuration::from_millis(5),
         profile: "profile1".to_string(),
         data: "data".to_string(),
         extension: None,
@@ -502,21 +502,21 @@ pub fn list(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(),
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(4).unwrap();
+        data.proc = now + SignedDuration::from_millis(1);
+        data.publish = now + SignedDuration::from_millis(7);
+        data.time = now + SignedDuration::from_millis(4);
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(3).unwrap();
+        data.proc = now + SignedDuration::from_millis(2);
+        data.publish = now + SignedDuration::from_millis(8);
+        data.time = now + SignedDuration::from_millis(3);
         data.device_id = "device_id1_2".to_string();
         data.network_addr = "network_addr1_2".to_string();
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(2).unwrap();
+        data.proc = now + SignedDuration::from_millis(3);
+        data.publish = now + SignedDuration::from_millis(9);
+        data.time = now + SignedDuration::from_millis(2);
         data.device_id = "device_id2".to_string();
         data.network_code = "network_code2".to_string();
         data.network_addr = "network_addr2".to_string();
@@ -525,9 +525,9 @@ pub fn list(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(),
         data.data_id = "data_id5".to_string();
         data.unit_code = None;
         data.unit_id = "unit_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(10).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(1).unwrap();
+        data.proc = now + SignedDuration::from_millis(4);
+        data.publish = now + SignedDuration::from_millis(10);
+        data.time = now + SignedDuration::from_millis(1);
         data.device_id = "device_id3".to_string();
         data.network_code = "network_code3".to_string();
         data.network_addr = "network_addr3".to_string();
@@ -600,8 +600,8 @@ pub fn list(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(),
     expect(list.len()).to_equal(3)?;
 
     let cond = ListQueryCond {
-        proc_gte: Some(now + TimeDelta::try_milliseconds(1).unwrap()),
-        proc_lte: Some(now + TimeDelta::try_milliseconds(3).unwrap()),
+        proc_gte: Some(now + SignedDuration::from_millis(1)),
+        proc_lte: Some(now + SignedDuration::from_millis(3)),
         ..Default::default()
     };
     opts.cond = &cond;
@@ -612,8 +612,8 @@ pub fn list(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(),
     expect(list.len()).to_equal(3)?;
 
     let cond = ListQueryCond {
-        pub_gte: Some(now + TimeDelta::try_milliseconds(5).unwrap()),
-        pub_lte: Some(now + TimeDelta::try_milliseconds(9).unwrap()),
+        pub_gte: Some(now + SignedDuration::from_millis(5)),
+        pub_lte: Some(now + SignedDuration::from_millis(9)),
         ..Default::default()
     };
     opts.cond = &cond;
@@ -624,8 +624,8 @@ pub fn list(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(),
     expect(list.len()).to_equal(4)?;
 
     let cond = ListQueryCond {
-        time_gte: Some(now + TimeDelta::try_milliseconds(2).unwrap()),
-        time_lte: Some(now + TimeDelta::try_milliseconds(3).unwrap()),
+        time_gte: Some(now + SignedDuration::from_millis(2)),
+        time_lte: Some(now + SignedDuration::from_millis(3)),
         ..Default::default()
     };
     opts.cond = &cond;
@@ -650,17 +650,17 @@ pub fn list(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(),
 
 /// Test `list()` with sorting.
 pub fn list_sort(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = ApplicationUlData {
         data_id: "data_id1".to_string(),
         proc: now,
-        publish: now + TimeDelta::try_milliseconds(6).unwrap(),
+        publish: now + SignedDuration::from_millis(6),
         unit_code: Some("unit_code1".to_string()),
         device_id: "device_id1_1".to_string(),
         unit_id: "unit_id1".to_string(),
         network_code: "network_code1_1".to_string(),
         network_addr: "network_addr1_1".to_string(),
-        time: now + TimeDelta::try_milliseconds(5).unwrap(),
+        time: now + SignedDuration::from_millis(5),
         profile: "profile".to_string(),
         data: "data".to_string(),
         extension: None,
@@ -668,21 +668,21 @@ pub fn list_sort(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Resul
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(4).unwrap();
+        data.proc = now + SignedDuration::from_millis(1);
+        data.publish = now + SignedDuration::from_millis(7);
+        data.time = now + SignedDuration::from_millis(4);
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(3).unwrap();
+        data.proc = now + SignedDuration::from_millis(2);
+        data.publish = now + SignedDuration::from_millis(8);
+        data.time = now + SignedDuration::from_millis(3);
         data.device_id = "device_id1_2".to_string();
         data.network_addr = "network_addr1_2".to_string();
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(2).unwrap();
+        data.proc = now + SignedDuration::from_millis(3);
+        data.publish = now + SignedDuration::from_millis(9);
+        data.time = now + SignedDuration::from_millis(2);
         data.device_id = "device_id2".to_string();
         data.network_code = "network_code2".to_string();
         data.network_addr = "network_addr2".to_string();
@@ -690,9 +690,9 @@ pub fn list_sort(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Resul
         data.data_id = "data_id5".to_string();
         data.unit_code = None;
         data.unit_id = "unit_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(10).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(1).unwrap();
+        data.proc = now + SignedDuration::from_millis(4);
+        data.publish = now + SignedDuration::from_millis(10);
+        data.time = now + SignedDuration::from_millis(1);
         data.device_id = "device_id3".to_string();
         data.network_code = "network_code3".to_string();
         data.network_addr = "network_addr3".to_string();
@@ -939,17 +939,17 @@ pub fn list_offset_limit(
     runtime: &Runtime,
     model: &dyn ApplicationUlDataModel,
 ) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = ApplicationUlData {
         data_id: "data_id1".to_string(),
         proc: now,
-        publish: now + TimeDelta::try_milliseconds(6).unwrap(),
+        publish: now + SignedDuration::from_millis(6),
         unit_code: Some("unit_code1".to_string()),
         device_id: "device_id1_1".to_string(),
         unit_id: "unit_id1".to_string(),
         network_code: "network_code1_1".to_string(),
         network_addr: "network_addr1_1".to_string(),
-        time: now + TimeDelta::try_milliseconds(5).unwrap(),
+        time: now + SignedDuration::from_millis(5),
         profile: "profile".to_string(),
         data: "data".to_string(),
         extension: None,
@@ -957,21 +957,21 @@ pub fn list_offset_limit(
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(4).unwrap();
+        data.proc = now + SignedDuration::from_millis(1);
+        data.publish = now + SignedDuration::from_millis(7);
+        data.time = now + SignedDuration::from_millis(4);
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(3).unwrap();
+        data.proc = now + SignedDuration::from_millis(2);
+        data.publish = now + SignedDuration::from_millis(8);
+        data.time = now + SignedDuration::from_millis(3);
         data.device_id = "device_id1_2".to_string();
         data.network_addr = "network_addr1_2".to_string();
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(2).unwrap();
+        data.proc = now + SignedDuration::from_millis(3);
+        data.publish = now + SignedDuration::from_millis(9);
+        data.time = now + SignedDuration::from_millis(2);
         data.device_id = "device_id2".to_string();
         data.network_code = "network_code2".to_string();
         data.network_addr = "network_addr2".to_string();
@@ -979,9 +979,9 @@ pub fn list_offset_limit(
         data.data_id = "data_id5".to_string();
         data.unit_code = None;
         data.unit_id = "unit_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(10).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(1).unwrap();
+        data.proc = now + SignedDuration::from_millis(4);
+        data.publish = now + SignedDuration::from_millis(10);
+        data.time = now + SignedDuration::from_millis(1);
         data.device_id = "device_id3".to_string();
         data.network_code = "network_code3".to_string();
         data.network_addr = "network_addr3".to_string();
@@ -1063,17 +1063,17 @@ pub fn list_offset_limit(
 
 /// Test `list()` with cursors.
 pub fn list_cursor(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut data = ApplicationUlData {
         data_id: "data_id1".to_string(),
         proc: now,
-        publish: now + TimeDelta::try_milliseconds(6).unwrap(),
+        publish: now + SignedDuration::from_millis(6),
         unit_code: Some("unit_code1".to_string()),
         device_id: "device_id1_1".to_string(),
         unit_id: "unit_id1".to_string(),
         network_code: "network_code1_1".to_string(),
         network_addr: "network_addr1_1".to_string(),
-        time: now + TimeDelta::try_milliseconds(5).unwrap(),
+        time: now + SignedDuration::from_millis(5),
         profile: "profile".to_string(),
         data: "data".to_string(),
         extension: None,
@@ -1081,21 +1081,21 @@ pub fn list_cursor(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Res
     if let Err(e) = runtime.block_on(async {
         model.add(&data).await?;
         data.data_id = "data_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(1).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(7).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(4).unwrap();
+        data.proc = now + SignedDuration::from_millis(1);
+        data.publish = now + SignedDuration::from_millis(7);
+        data.time = now + SignedDuration::from_millis(4);
         model.add(&data).await?;
         data.data_id = "data_id3".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(2).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(8).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(3).unwrap();
+        data.proc = now + SignedDuration::from_millis(2);
+        data.publish = now + SignedDuration::from_millis(8);
+        data.time = now + SignedDuration::from_millis(3);
         data.device_id = "device_id1_2".to_string();
         data.network_addr = "network_addr1_2".to_string();
         model.add(&data).await?;
         data.data_id = "data_id4".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(3).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(9).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(2).unwrap();
+        data.proc = now + SignedDuration::from_millis(3);
+        data.publish = now + SignedDuration::from_millis(9);
+        data.time = now + SignedDuration::from_millis(2);
         data.device_id = "device_id2".to_string();
         data.network_code = "network_code2".to_string();
         data.network_addr = "network_addr2".to_string();
@@ -1103,9 +1103,9 @@ pub fn list_cursor(runtime: &Runtime, model: &dyn ApplicationUlDataModel) -> Res
         data.data_id = "data_id5".to_string();
         data.unit_code = None;
         data.unit_id = "unit_id2".to_string();
-        data.proc = now + TimeDelta::try_milliseconds(4).unwrap();
-        data.publish = now + TimeDelta::try_milliseconds(10).unwrap();
-        data.time = now + TimeDelta::try_milliseconds(1).unwrap();
+        data.proc = now + SignedDuration::from_millis(4);
+        data.publish = now + SignedDuration::from_millis(10);
+        data.time = now + SignedDuration::from_millis(1);
         data.device_id = "device_id3".to_string();
         data.network_code = "network_code3".to_string();
         data.network_addr = "network_addr3".to_string();

@@ -9,15 +9,20 @@
 //!     response::{IntoResponse, Response},
 //!     routing, Extension, Router,
 //! };
-//! use reqwest;
-//! use sylvia_iot_sdk::middlewares::auth::{AuthService, GetTokenInfoData};
+//! use sylvia_iot_sdk::{
+//!     middlewares::auth::{AuthService, GetTokenInfoData},
+//!     util::client_config,
+//! };
 //!
-//! fn new_service() -> Router {
+//! fn new_service() -> Result<Router, String> {
 //!     let auth_uri = "http://localhost:1080/auth/api/v1/auth/tokeninfo";
-//!     let client = reqwest::Client::new();
-//!     Router::new()
+//!     // Use `cacert_file` or `insecure` of the configuration for self-signed certificates.
+//!     let conf = client_config::apply_default(&client_config::Config::default());
+//!     let tls_config = client_config::tls_config(&conf)?;
+//!     let client = client_config::http_client(&conf, tls_config.as_deref())?;
+//!     Ok(Router::new()
 //!         .route("/api", routing::get(api))
-//!         .layer(AuthService::new(client, auth_uri.clone()))
+//!         .layer(AuthService::new(client, auth_uri.to_string())))
 //! }
 //!
 //! async fn api(Extension(token_info): Extension<GetTokenInfoData>) -> impl IntoResponse {
@@ -38,6 +43,8 @@ use std::{
     task::{Context, Poll},
 };
 use tower::{Layer, Service};
+
+use sylvia_iot_corelib::telemetry;
 
 use crate::util::err::ErrResp;
 
@@ -132,8 +139,16 @@ where
                 },
             };
 
+            let mut split = token.split_whitespace();
+            split.next(); // skip "Bearer".
+            let bearer = match split.next() {
+                None => return Ok(ErrResp::ErrAuth(None).into_response()),
+                Some(bearer) => bearer.to_string(),
+            };
+
             let token_req = match client
                 .request(reqwest::Method::GET, auth_uri.as_str())
+                .headers(telemetry::http_headers())
                 .header(reqwest::header::AUTHORIZATION, token.as_str())
                 .build()
             {
@@ -170,18 +185,8 @@ where
                 Ok(info) => info,
             };
 
-            let mut split = token.split_whitespace();
-            split.next(); // skip "Bearer".
-            let token = match split.next() {
-                None => {
-                    let e = ErrResp::ErrUnknown(Some("parse token error".to_string()));
-                    return Ok(e.into_response());
-                }
-                Some(token) => token.to_string(),
-            };
-
             req.extensions_mut().insert(GetTokenInfoData {
-                token,
+                token: bearer,
                 user_id: token_info.data.user_id,
                 account: token_info.data.account,
                 roles: token_info.data.roles,

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::{DateTime, Document, doc};
 use serde::{Deserialize, Serialize};
@@ -9,6 +8,7 @@ use serde_json::{Map, Value};
 use sylvia_iot_auth::models::{Model, user::QueryCond};
 
 use super::{super::common::user as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Schema {
@@ -64,12 +64,12 @@ pub fn get_by_user_id(context: &mut SpecContext<TestState>) -> Result<(), String
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().user();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         user_id: "user_id_get_none".to_string(),
         account: "account_get_none".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         verified_at: None,
         expired_at: None,
         disabled_at: None,
@@ -127,11 +127,11 @@ pub fn get_by_user_id(context: &mut SpecContext<TestState>) -> Result<(), String
     let item = Schema {
         user_id: "user_id_get_some".to_string(),
         account: "account_get_some".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
-        verified_at: Some(now.into()),
-        expired_at: Some(now.into()),
-        disabled_at: Some(now.into()),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
+        verified_at: Some(DateTime::from_millis(now.as_millisecond())),
+        expired_at: Some(DateTime::from_millis(now.as_millisecond())),
+        disabled_at: Some(DateTime::from_millis(now.as_millisecond())),
         roles: roles.clone(),
         password: "password_get".to_string(),
         salt: "salt_get".to_string(),
@@ -229,12 +229,12 @@ pub fn get_by_account(context: &mut SpecContext<TestState>) -> Result<(), String
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().user();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         user_id: "user_id_get".to_string(),
         account: "account_get".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         verified_at: None,
         expired_at: None,
         disabled_at: None,
@@ -305,6 +305,16 @@ pub fn add_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let model = state.mongodb.as_ref().unwrap().user();
 
     common_test::add_dup(runtime, model)
+}
+
+/// Test `add()`, `get()`, `list()`, `update()` and `del()` with special characters.
+pub fn add_special(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let model = state.mongodb.as_ref().unwrap().user();
+
+    common_test::add_special(runtime, model)
 }
 
 /// Test `del()`.

@@ -10,9 +10,9 @@ use axum::{
 use bytes::{Bytes, BytesMut};
 use csv::WriterBuilder;
 use futures_util::StreamExt;
-use log::error;
 use serde::{Deserialize, Serialize};
 use serde_json::Deserializer;
+use tracing::error;
 
 use sylvia_iot_corelib::err::ErrResp;
 

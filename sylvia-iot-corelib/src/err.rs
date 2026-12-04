@@ -2,9 +2,13 @@
 //!
 //! ```
 //! use sylvia_iot_corelib::err::ErrResp;
-//! // To generate HTTP request body format error.
-//! if format_error(body) {
-//!     return Err(ErrResp::ErrParam(Some("input format error".to_string())));
+//!
+//! fn check_name(name: &str) -> Result<(), ErrResp> {
+//!     // To generate HTTP request parameter error.
+//!     if name.is_empty() {
+//!         return Err(ErrResp::ErrParam(Some("empty name".to_string())));
+//!     }
+//!     Ok(())
 //! }
 //! ```
 

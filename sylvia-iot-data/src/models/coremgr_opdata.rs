@@ -3,15 +3,15 @@
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use serde_json::{Map, Value};
 
 /// The item content.
 #[derive(Debug, PartialEq)]
 pub struct CoremgrOpData {
     pub data_id: String,
-    pub req_time: DateTime<Utc>,
-    pub res_time: DateTime<Utc>,
+    pub req_time: Timestamp,
+    pub res_time: Timestamp,
     pub latency_ms: i64,
     pub status: i32,
     pub source_ip: String,
@@ -58,8 +58,8 @@ pub struct ListOptions<'a> {
 pub struct QueryCond<'a> {
     pub user_id: Option<&'a str>,
     pub client_id: Option<&'a str>,
-    pub req_gte: Option<DateTime<Utc>>,
-    pub req_lte: Option<DateTime<Utc>>,
+    pub req_gte: Option<Timestamp>,
+    pub req_lte: Option<Timestamp>,
 }
 
 /// The query condition for the list operation.
@@ -70,13 +70,13 @@ pub struct ListQueryCond<'a> {
     /// To get the specified client.
     pub client_id: Option<&'a str>,
     /// To get data greater than and equal to the specified `req_time` time.
-    pub req_gte: Option<DateTime<Utc>>,
+    pub req_gte: Option<Timestamp>,
     /// To get data less than and equal to the specified `req_time` time.
-    pub req_lte: Option<DateTime<Utc>>,
+    pub req_lte: Option<Timestamp>,
     /// To get data greater than and equal to the specified `res_time` time.
-    pub res_gte: Option<DateTime<Utc>>,
+    pub res_gte: Option<Timestamp>,
     /// To get data less than and equal to the specified `res_time` time.
-    pub res_lte: Option<DateTime<Utc>>,
+    pub res_lte: Option<Timestamp>,
 }
 
 /// Model operations.

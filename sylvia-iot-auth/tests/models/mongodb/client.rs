@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::{DateTime, Document};
 use serde::{Deserialize, Serialize};
@@ -8,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sylvia_iot_auth::models::{Model, client::QueryCond};
 
 use super::{super::common::client as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Schema {
@@ -61,11 +61,11 @@ pub fn get_by_client_id(context: &mut SpecContext<TestState>) -> Result<(), Stri
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().client();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         client_id: "client_id_get_none".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         client_secret: None,
         redirect_uris: vec![],
         scopes: vec![],
@@ -114,8 +114,8 @@ pub fn get_by_client_id(context: &mut SpecContext<TestState>) -> Result<(), Stri
 
     let item = Schema {
         client_id: "client_id_get_some".to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         client_secret: Some("secret_get".to_string()),
         redirect_uris: vec!["uri1".to_string(), "uri2".to_string()],
         scopes: vec!["scope1".to_string(), "scope2".to_string()],
@@ -159,14 +159,14 @@ pub fn get_by_user_client(context: &mut SpecContext<TestState>) -> Result<(), St
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().client();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let client_id_get = "client_id_get";
     let client_id_not_get = "client_id_not_get";
     let client_id_get_other = "client_id_get_other";
     let item = Schema {
         client_id: client_id_get.to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         client_secret: None,
         redirect_uris: vec![],
         scopes: vec![],
@@ -181,8 +181,8 @@ pub fn get_by_user_client(context: &mut SpecContext<TestState>) -> Result<(), St
     }
     let item = Schema {
         client_id: client_id_not_get.to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         client_secret: None,
         redirect_uris: vec![],
         scopes: vec![],
@@ -197,8 +197,8 @@ pub fn get_by_user_client(context: &mut SpecContext<TestState>) -> Result<(), St
     }
     let item = Schema {
         client_id: client_id_get_other.to_string(),
-        created_at: now.into(),
-        modified_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
+        modified_at: DateTime::from_millis(now.as_millisecond()),
         client_secret: None,
         redirect_uris: vec![],
         scopes: vec![],

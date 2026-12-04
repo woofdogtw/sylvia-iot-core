@@ -1,4 +1,4 @@
-use chrono::{TimeZone, Utc};
+use jiff::Timestamp;
 use laboratory::{SpecContext, expect};
 
 use sylvia_iot_corelib::strings;
@@ -47,6 +47,19 @@ const PASSWORD_HASH: &'static str =
 /// The legacy password hash (10000 rounds) of `password` with salt `salt`.
 const PASSWORD_HASH_LEGACY: &'static str =
     "5ec02b91a4b59c6f59dd5fbe4ca649ece4fa8568cdb8ba36cf41426e8805522b";
+
+/// Test [`strings::json_has_nul`].
+pub fn json_has_nul(_context: &mut SpecContext<TestState>) -> Result<(), String> {
+    expect(strings::json_has_nul(br#"{"a":"b"}"#)).to_equal(false)?;
+    expect(strings::json_has_nul(br#"{"a":"\u0000"}"#)).to_equal(true)?;
+    expect(strings::json_has_nul(br#"{"\u0000":"b"}"#)).to_equal(true)?;
+    expect(strings::json_has_nul(br#"{"a":"\\u0000"}"#)).to_equal(false)?;
+    expect(strings::json_has_nul(br#"{"a":"\\\u0000"}"#)).to_equal(true)?;
+    expect(strings::json_has_nul(br#"{"a":"\u00001"}"#)).to_equal(true)?;
+    expect(strings::json_has_nul(br#"{"a":"\u0001"}"#)).to_equal(false)?;
+    expect(strings::json_has_nul(b"\\")).to_equal(false)?;
+    expect(strings::json_has_nul(b"")).to_equal(false)
+}
 
 /// Test [`strings::password_hash`].
 pub fn password_hash(_context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -107,13 +120,13 @@ pub fn password_need_rehash(_context: &mut SpecContext<TestState>) -> Result<(),
 
 /// Test [`strings::random_id`].
 pub fn random_id(_context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     expect(strings::random_id(&now, 10)).to_not_equal(strings::random_id(&now, 10))
 }
 
 /// Test [`strings::random_id_sha`].
 pub fn random_id_sha(_context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let now = Utc::now();
+    let now = Timestamp::now();
     expect(strings::random_id_sha(&now, 10)).to_not_equal(strings::random_id_sha(&now, 10))
 }
 
@@ -122,9 +135,15 @@ pub fn randomstring(_context: &mut SpecContext<TestState>) -> Result<(), String>
     expect(strings::randomstring(10)).to_not_equal(strings::randomstring(10))
 }
 
+/// Test [`strings::sha256_hex`].
+pub fn sha256_hex(_context: &mut SpecContext<TestState>) -> Result<(), String> {
+    expect(strings::sha256_hex("abc"))
+        .to_equal("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_string())
+}
+
 /// Test [`strings::time_str`].
 pub fn time_str(_context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let time = Utc.timestamp_nanos(1629469195228_000000);
+    let time = Timestamp::from_millisecond(1629469195228).unwrap();
     expect(strings::time_str(&time)).to_equal("2021-08-20T14:19:55.228Z".to_string())
 }
 

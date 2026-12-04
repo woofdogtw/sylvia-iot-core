@@ -7,7 +7,7 @@ use axum::{
     routing,
 };
 use axum_test::TestServer;
-use chrono::{DateTime, TimeZone, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, Suite, describe, expect};
 use serde_json::{Map, Value};
 use tokio::{net::TcpListener, runtime::Runtime, time};
@@ -50,7 +50,7 @@ fn test_200(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let client = state.client.as_ref().unwrap();
 
     let result: Result<(), Box<dyn StdError>> = runtime.block_on(async move {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut roles = HashMap::<String, bool>::new();
         roles.insert("user".to_string(), true);
         let user = create_user("user", now, roles);
@@ -115,6 +115,14 @@ fn test_401(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str("Bearer test").unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::UNAUTHORIZED)?;
+
+    // Without the token.
+    let req = server.get("/").add_header(
+        header::AUTHORIZATION,
+        HeaderValue::from_str("Bearer").unwrap(),
+    );
+    let resp = runtime.block_on(async { req.await });
     expect(resp.status_code()).to_equal(StatusCode::UNAUTHORIZED)
 }
 
@@ -135,7 +143,32 @@ fn test_503(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str("Bearer test").unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::SERVICE_UNAVAILABLE)
+    expect(resp.status_code()).to_equal(StatusCode::SERVICE_UNAVAILABLE)?;
+
+    // An invalid URI, and the unexpected status code from the auth service.
+    let auth_uris = [
+        "http://[::1".to_string(),
+        state
+            .auth_uri
+            .as_ref()
+            .unwrap()
+            .replace("tokeninfo", "not-exist"),
+    ];
+    for auth_uri in auth_uris {
+        let app = Router::new()
+            .route("/", routing::get(dummy_handler))
+            .layer(AuthService::new(client.clone(), auth_uri.clone()));
+        let server = TestServer::new(app);
+        let req = server.get("/").add_header(
+            header::AUTHORIZATION,
+            HeaderValue::from_str("Bearer test").unwrap(),
+        );
+        let resp = runtime.block_on(async { req.await });
+        if resp.status_code() != StatusCode::SERVICE_UNAVAILABLE {
+            return Err(format!("{} status {}", auth_uri, resp.status_code()));
+        }
+    }
+    Ok(())
 }
 
 async fn test_200_handler(Extension(token_info): Extension<GetTokenInfoData>) -> impl IntoResponse {
@@ -286,7 +319,7 @@ fn stop_core_svc(state: &TestState) {
     remove_sqlite(path.to_str().unwrap());
 }
 
-fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>) -> User {
+fn create_user(name: &str, time: Timestamp, roles: HashMap<String, bool>) -> User {
     User {
         user_id: name.to_string(),
         account: name.to_string(),
@@ -304,7 +337,7 @@ fn create_user(name: &str, time: DateTime<Utc>, roles: HashMap<String, bool>) ->
 }
 
 fn create_client(name: &str, user_id: &str, secret: Option<String>) -> Client {
-    let now = Utc::now();
+    let now = Timestamp::now();
     Client {
         client_id: name.to_string(),
         created_at: now,
@@ -319,7 +352,7 @@ fn create_client(name: &str, user_id: &str, secret: Option<String>) -> Client {
 }
 
 fn create_token(token: &str, user_id: &str, client_id: &str) -> AccessToken {
-    let expires_at = Utc.timestamp_nanos((Utc::now().timestamp() + 3600) * 1000000000);
+    let expires_at = Timestamp::now() + SignedDuration::from_hours(1);
     AccessToken {
         access_token: token.to_string(),
         refresh_token: None,

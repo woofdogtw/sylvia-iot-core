@@ -48,3 +48,49 @@ pub struct GetUnitData {
     pub name: String,
     pub info: Map<String, Value>,
 }
+
+#[derive(Serialize)]
+pub struct PostUnitInvite {
+    pub data: PostUnitInviteData,
+}
+
+#[derive(Serialize)]
+pub struct PostUnitInviteData {
+    #[serde(rename = "inviteId")]
+    pub invite_id: String,
+    pub code: String,
+    #[serde(rename = "expiredAt")]
+    pub expired_at: String,
+}
+
+#[derive(Serialize)]
+pub struct GetUnitInviteList {
+    pub data: Vec<GetUnitInviteData>,
+}
+
+#[derive(Serialize)]
+pub struct GetUnitInviteData {
+    #[serde(rename = "inviteId")]
+    pub invite_id: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+    #[serde(rename = "expiredAt")]
+    pub expired_at: String,
+    #[serde(rename = "createdBy")]
+    pub created_by: String,
+    #[serde(rename = "maxUses")]
+    pub max_uses: u64,
+    #[serde(rename = "remainingUses")]
+    pub remaining_uses: u64,
+}
+
+#[derive(Serialize)]
+pub struct PostUnitJoin {
+    pub data: PostUnitJoinData,
+}
+
+#[derive(Serialize)]
+pub struct PostUnitJoinData {
+    #[serde(rename = "unitId")]
+    pub unit_id: String,
+}

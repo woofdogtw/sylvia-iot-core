@@ -1,25 +1,30 @@
 use std::{
     collections::HashMap,
     error::Error as StdError,
-    str::FromStr,
-    sync::{Arc, Mutex},
+    str::{self, FromStr},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
 use async_trait::async_trait;
 use regex::Regex;
 use rumqttc::{
-    AsyncClient as RumqttConnection, ClientError, Event as RumqttEvent,
-    MqttOptions as RumqttOption, NetworkOptions, Packet, Publish, TlsConfiguration, Transport,
+    AckMode, AsyncClient as RumqttConnection, Broker, ClientError, Event as RumqttEvent, EventLoop,
+    MqttOptions as RumqttOption, Packet, Publish, SessionMode, TlsConfiguration, Transport,
 };
+use rustls::ClientConfig;
 use tokio::{
+    sync::{broadcast, watch},
     task::{self, JoinHandle},
     time,
 };
 
 use super::uri::{MQTTScheme, MQTTUri};
 use crate::{
-    ID_SIZE,
+    ERROR_CAPACITY, ID_SIZE, StatusCell,
     connection::{EventHandler, GmqConnection, Status},
     randomstring,
 };
@@ -30,11 +35,17 @@ pub struct MqttConnection {
     /// Options of the connection.
     pub(super) opts: InnerOptions,
     /// Connection status.
-    status: Arc<Mutex<Status>>,
+    status: StatusCell<Status>,
+    /// The sender of connection errors.
+    errors: broadcast::Sender<Arc<dyn StdError + Send + Sync>>,
     /// Hold the connection instance.
     conn: Arc<Mutex<Option<RumqttConnection>>>,
     /// Event handlers.
     handlers: Arc<Mutex<HashMap<String, Arc<dyn EventHandler>>>>,
+    /// Maximum outgoing packet size in bytes, the smaller one of the option and the broker limit.
+    max_outgoing_size: Arc<Mutex<usize>>,
+    /// The generation of the broker session. It changes when the broker starts a new session.
+    session_gen: Arc<AtomicU64>,
     /// Publish packet handlers. The key is **the queue name**.
     ///
     /// Because MQTT is connection-driven, the receiver [`crate::MqttQueue`] queues must register a
@@ -45,12 +56,13 @@ pub struct MqttConnection {
 }
 
 /// The connection options.
+#[non_exhaustive]
 pub struct MqttConnectionOptions {
     /// Connection URI. Use `mqtt|mqtts://username:password@host:port` format.
     ///
     /// Default is `mqtt://localhost`.
     pub uri: String,
-    /// Connection timeout in milliseconds. The value is rounded up to seconds.
+    /// Connection timeout in milliseconds.
     ///
     /// Default or zero value is `3000`.
     pub connect_timeout_millis: u64,
@@ -60,21 +72,30 @@ pub struct MqttConnectionOptions {
     pub reconnect_millis: u64,
     /// Client identifier. Use `None` to generate a random client identifier.
     pub client_id: Option<String>,
-    /// Clean session flag.
+    /// Clean session flag. `false` keeps the session in the broker for reconnection. The first
+    /// connection always starts a new session because the local session state is in memory.
     ///
     /// **Note**: this is not stable.
     pub clean_session: bool,
     /// Maximum packet size in bytes for both incoming and outgoing packets. Packets exceeding this
-    /// limit will cause the connection to be closed and reconnected.
+    /// limit will cause the connection to be closed and reconnected. The outgoing limit is also
+    /// limited by the broker.
     ///
     /// Default or zero value is `1048576` (1 MiB).
     pub max_packet_size: usize,
+    /// The maximum number of received QoS 1 messages that are not acknowledged. The broker stops
+    /// sending messages until the receivers call [`crate::queue::Message::ack`].
+    ///
+    /// Default or zero value uses the broker limit.
+    pub receive_maximum: u16,
+    /// TLS configuration for `mqtts`. Use `None` for the default configuration.
+    pub tls_config: Option<Arc<ClientConfig>>,
 }
 
 /// Packet handler definitions.
 pub(super) trait PacketHandler: Send + Sync {
-    /// For **Publish** packets.
-    fn on_publish(&self, packet: Publish);
+    /// For **Publish** packets. Use the `client` to acknowledge the packet.
+    fn on_publish(&self, client: RumqttConnection, packet: Publish);
 }
 
 /// The validated options for management.
@@ -91,7 +112,11 @@ pub(super) struct InnerOptions {
     /// Clean session flag.
     clean_session: bool,
     /// Maximum packet size in bytes.
-    pub(super) max_packet_size: usize,
+    max_packet_size: usize,
+    /// The maximum number of received QoS 1 messages that are not acknowledged.
+    receive_maximum: u16,
+    /// TLS configuration.
+    tls_config: Option<Arc<ClientConfig>>,
 }
 
 /// Default connect timeout in milliseconds.
@@ -107,6 +132,10 @@ impl MqttConnection {
     /// Create a connection instance.
     pub fn new(opts: MqttConnectionOptions) -> Result<MqttConnection, String> {
         let uri = MQTTUri::from_str(opts.uri.as_str())?;
+        let max_packet_size = match opts.max_packet_size {
+            0 => DEF_MAX_PACKET_SIZE,
+            _ => opts.max_packet_size,
+        };
 
         Ok(MqttConnection {
             opts: InnerOptions {
@@ -130,13 +159,15 @@ impl MqttConnection {
                     }
                 },
                 clean_session: opts.clean_session,
-                max_packet_size: match opts.max_packet_size {
-                    0 => DEF_MAX_PACKET_SIZE,
-                    _ => opts.max_packet_size,
-                },
+                max_packet_size,
+                receive_maximum: opts.receive_maximum,
+                tls_config: opts.tls_config,
             },
-            status: Arc::new(Mutex::new(Status::Closed)),
+            status: StatusCell::new(Status::Closed),
+            errors: broadcast::channel(ERROR_CAPACITY).0,
             conn: Arc::new(Mutex::new(None)),
+            max_outgoing_size: Arc::new(Mutex::new(max_packet_size)),
+            session_gen: Arc::new(AtomicU64::new(0)),
             handlers: Arc::new(Mutex::new(HashMap::<String, Arc<dyn EventHandler>>::new())),
             packet_handlers: Arc::new(Mutex::new(HashMap::<String, Arc<dyn PacketHandler>>::new())),
             ev_loop: Arc::new(Mutex::new(None)),
@@ -144,7 +175,7 @@ impl MqttConnection {
     }
 
     /// To add a packet handler for [`crate::MqttQueue`]. The `name` is **the queue name**.
-    pub(super) fn add_packet_handler(&mut self, name: &str, handler: Arc<dyn PacketHandler>) {
+    pub(super) fn add_packet_handler(&self, name: &str, handler: Arc<dyn PacketHandler>) {
         self.packet_handlers
             .lock()
             .unwrap()
@@ -152,8 +183,23 @@ impl MqttConnection {
     }
 
     /// To remove a packet handler. The `name` is **the queue name**.
-    pub(super) fn remove_packet_handler(&mut self, name: &str) {
+    pub(super) fn remove_packet_handler(&self, name: &str) {
         self.packet_handlers.lock().unwrap().remove(name);
+    }
+
+    /// To get the maximum outgoing packet size in bytes.
+    pub(super) fn max_outgoing_size(&self) -> usize {
+        *self.max_outgoing_size.lock().unwrap()
+    }
+
+    /// To get the generation of the broker session.
+    pub(super) fn session_gen(&self) -> u64 {
+        self.session_gen.load(Ordering::Relaxed)
+    }
+
+    /// To get the connection timeout in milliseconds.
+    pub(super) fn connect_timeout_millis(&self) -> u64 {
+        self.opts.connect_timeout_millis
     }
 
     /// To get the raw MQTT connection instance for topic operations such as subscribe or publish.
@@ -168,7 +214,15 @@ impl MqttConnection {
 #[async_trait]
 impl GmqConnection for MqttConnection {
     fn status(&self) -> Status {
-        *self.status.lock().unwrap()
+        self.status.get()
+    }
+
+    fn status_watch(&self) -> watch::Receiver<Status> {
+        self.status.subscribe()
+    }
+
+    fn subscribe_errors(&self) -> broadcast::Receiver<Arc<dyn StdError + Send + Sync>> {
+        self.errors.subscribe()
     }
 
     fn add_handler(&mut self, handler: Arc<dyn EventHandler>) -> String {
@@ -187,8 +241,12 @@ impl GmqConnection for MqttConnection {
             if (*task_handle_mutex).is_some() {
                 return Ok(());
             }
-            *self.status.lock().unwrap() = Status::Connecting;
-            *task_handle_mutex = Some(create_event_loop(self));
+            // Keep one event loop for reconnection, which keeps the local session state.
+            let (client, event_loop) = RumqttConnection::builder(rumqtt_options(&self.opts))
+                .capacity(10)
+                .try_build()?;
+            self.status.set(Status::Connecting);
+            *task_handle_mutex = Some(create_event_loop(self, client, event_loop));
         }
         Ok(())
     }
@@ -198,9 +256,7 @@ impl GmqConnection for MqttConnection {
             None => return Ok(()),
             Some(handle) => handle,
         };
-        {
-            *self.status.lock().unwrap() = Status::Closing;
-        }
+        self.status.set(Status::Closing);
 
         // Enqueue a clean DISCONNECT so the broker deregisters this client (including shared
         // subscriptions) immediately, then let the event loop actually put it on the wire before
@@ -224,9 +280,7 @@ impl GmqConnection for MqttConnection {
             handle.abort();
         }
 
-        {
-            *self.status.lock().unwrap() = Status::Closed;
-        }
+        self.status.set(Status::Closed);
         let handlers = { (*self.handlers.lock().unwrap()).clone() };
         for (id, handler) in handlers {
             let conn = Arc::new(self.clone());
@@ -240,6 +294,58 @@ impl GmqConnection for MqttConnection {
     }
 }
 
+impl MqttConnectionOptions {
+    /// Create options with the connection URI.
+    pub fn new(uri: impl Into<String>) -> Self {
+        MqttConnectionOptions {
+            uri: uri.into(),
+            ..Default::default()
+        }
+    }
+
+    /// Set the connection timeout in milliseconds.
+    pub fn connect_timeout_millis(mut self, value: u64) -> Self {
+        self.connect_timeout_millis = value;
+        self
+    }
+
+    /// Set the time in milliseconds from disconnection to reconnection.
+    pub fn reconnect_millis(mut self, value: u64) -> Self {
+        self.reconnect_millis = value;
+        self
+    }
+
+    /// Set the client identifier.
+    pub fn client_id(mut self, value: Option<String>) -> Self {
+        self.client_id = value;
+        self
+    }
+
+    /// Set the clean session flag.
+    pub fn clean_session(mut self, value: bool) -> Self {
+        self.clean_session = value;
+        self
+    }
+
+    /// Set the maximum packet size in bytes.
+    pub fn max_packet_size(mut self, value: usize) -> Self {
+        self.max_packet_size = value;
+        self
+    }
+
+    /// Set the maximum number of received QoS 1 messages that are not acknowledged.
+    pub fn receive_maximum(mut self, value: u16) -> Self {
+        self.receive_maximum = value;
+        self
+    }
+
+    /// Set the TLS configuration.
+    pub fn tls_config(mut self, value: Option<Arc<ClientConfig>>) -> Self {
+        self.tls_config = value;
+        self
+    }
+}
+
 impl Default for MqttConnectionOptions {
     fn default() -> Self {
         MqttConnectionOptions {
@@ -249,45 +355,34 @@ impl Default for MqttConnectionOptions {
             client_id: None,
             clean_session: true,
             max_packet_size: DEF_MAX_PACKET_SIZE,
+            receive_maximum: 0,
+            tls_config: None,
         }
     }
 }
 
 /// To create an event loop runtime task.
-fn create_event_loop(conn: &MqttConnection) -> JoinHandle<()> {
+fn create_event_loop(
+    conn: &MqttConnection,
+    client: RumqttConnection,
+    mut event_loop: EventLoop,
+) -> JoinHandle<()> {
     let this = Arc::new(conn.clone());
     task::spawn(async move {
         loop {
             match this.status() {
                 Status::Closing | Status::Closed => break,
                 Status::Connecting | Status::Connected => {
-                    let mut opts = RumqttOption::new(
-                        this.opts.client_id.as_str(),
-                        this.opts.uri.host.as_str(),
-                        this.opts.uri.port,
-                    );
-                    opts.set_clean_session(this.opts.clean_session)
-                        .set_credentials(
-                            this.opts.uri.username.as_str(),
-                            this.opts.uri.password.as_str(),
-                        )
-                        .set_max_packet_size(this.opts.max_packet_size, this.opts.max_packet_size);
-                    if this.opts.uri.scheme == MQTTScheme::MQTTS {
-                        opts.set_transport(Transport::Tls(TlsConfiguration::default()));
-                    }
-
                     let mut to_disconnected = false;
-                    let (client, mut event_loop) = RumqttConnection::new(opts, 10);
-                    let mut net_opts = NetworkOptions::new();
-                    // rumqttc uses seconds for the connection timeout.
-                    net_opts
-                        .set_connection_timeout(this.opts.connect_timeout_millis.div_ceil(1000));
-                    event_loop.set_network_options(net_opts);
                     loop {
                         match event_loop.poll().await {
-                            Err(_) => {
-                                if this.status() == Status::Connected {
-                                    to_disconnected = true;
+                            Err(e) => {
+                                match this.status() {
+                                    Status::Closing | Status::Closed => {}
+                                    status => {
+                                        to_disconnected = status == Status::Connected;
+                                        let _ = this.errors.send(Arc::new(e));
+                                    }
                                 }
                                 break;
                             }
@@ -298,31 +393,57 @@ fn create_event_loop(conn: &MqttConnection) -> JoinHandle<()> {
                                 };
                                 match packet {
                                     Packet::Publish(packet) => {
-                                        if this.status() != Status::Connected {
-                                            continue;
-                                        }
-                                        let handler = {
-                                            let topic = packet.topic.as_str();
-                                            match this.packet_handlers.lock().unwrap().get(topic) {
-                                                None => continue,
-                                                Some(handler) => handler.clone(),
+                                        let handler = match this.status() {
+                                            Status::Connected => {
+                                                let handlers = this.packet_handlers.lock().unwrap();
+                                                str::from_utf8(&packet.topic)
+                                                    .ok()
+                                                    .and_then(|topic| handlers.get(topic))
+                                                    .cloned()
                                             }
+                                            _ => None,
                                         };
-                                        handler.on_publish(packet);
-                                    }
-                                    Packet::ConnAck(_) => {
-                                        let mut to_connected = false;
-                                        {
-                                            let mut status_mutex = this.status.lock().unwrap();
-                                            let status = *status_mutex;
-                                            if status == Status::Closing || status == Status::Closed
-                                            {
-                                                break;
-                                            } else if status != Status::Connected {
-                                                *this.conn.lock().unwrap() = Some(client.clone());
-                                                *status_mutex = Status::Connected;
-                                                to_connected = true;
+                                        match handler {
+                                            // Acknowledge to drop the message, or the broker stops
+                                            // sending messages after reaching the receive maximum.
+                                            None => {
+                                                let _ = client.try_ack(&packet);
                                             }
+                                            Some(handler) => {
+                                                handler.on_publish(client.clone(), packet)
+                                            }
+                                        }
+                                    }
+                                    Packet::ConnAck(connack) => {
+                                        if !connack.session_present {
+                                            this.session_gen.fetch_add(1, Ordering::Relaxed);
+                                        }
+                                        if !this.opts.clean_session {
+                                            event_loop.options.set_clean_start(false);
+                                        }
+                                        let broker_max = connack
+                                            .properties
+                                            .and_then(|props| props.max_packet_size)
+                                            .and_then(|size| usize::try_from(size).ok());
+                                        *this.max_outgoing_size.lock().unwrap() = match broker_max {
+                                            Some(size) if size < this.opts.max_packet_size => size,
+                                            _ => this.opts.max_packet_size,
+                                        };
+                                        let status = this.status();
+                                        if status == Status::Closing || status == Status::Closed {
+                                            break;
+                                        }
+                                        let mut to_connected = false;
+                                        if status != Status::Connected {
+                                            // Keep the client before notifying the status for
+                                            // queues to subscribe topics.
+                                            *this.conn.lock().unwrap() = Some(client.clone());
+                                            if !this.status.set_if(Status::Connected, |s| {
+                                                s != Status::Closing && s != Status::Closed
+                                            }) {
+                                                break;
+                                            }
+                                            to_connected = true;
                                         }
 
                                         if to_connected {
@@ -342,21 +463,18 @@ fn create_event_loop(conn: &MqttConnection) -> JoinHandle<()> {
                                             }
                                         }
                                     }
-                                    // TODO: handle PubAck and SubAck after rumqttc adds pkid.
                                     _ => {}
                                 }
                             }
                         }
                     }
 
-                    {
-                        let mut status_mutex = this.status.lock().unwrap();
-                        if *status_mutex == Status::Closing || *status_mutex == Status::Closed {
-                            continue;
-                        }
-                        let _ = this.conn.lock().unwrap().take();
-                        *status_mutex = Status::Disconnected;
+                    if !this.status.set_if(Status::Disconnected, |s| {
+                        s != Status::Closing && s != Status::Closed
+                    }) {
+                        continue;
                     }
+                    let _ = this.conn.lock().unwrap().take();
 
                     if to_disconnected {
                         let handlers = { (*this.handlers.lock().unwrap()).clone() };
@@ -370,12 +488,10 @@ fn create_event_loop(conn: &MqttConnection) -> JoinHandle<()> {
                         }
                     }
                     time::sleep(Duration::from_millis(this.opts.reconnect_millis)).await;
-                    {
-                        let mut status_mutex = this.status.lock().unwrap();
-                        if *status_mutex == Status::Closing || *status_mutex == Status::Closed {
-                            continue;
-                        }
-                        *status_mutex = Status::Connecting;
+                    if !this.status.set_if(Status::Connecting, |s| {
+                        s != Status::Closing && s != Status::Closed
+                    }) {
+                        continue;
                     }
                     if to_disconnected {
                         let handlers = { (*this.handlers.lock().unwrap()).clone() };
@@ -390,9 +506,41 @@ fn create_event_loop(conn: &MqttConnection) -> JoinHandle<()> {
                     }
                 }
                 Status::Disconnected => {
-                    *this.status.lock().unwrap() = Status::Connecting;
+                    this.status.set(Status::Connecting);
                 }
             }
         }
     })
+}
+
+/// To build rumqttc options.
+fn rumqtt_options(opts: &InnerOptions) -> RumqttOption {
+    let broker = Broker::tcp(opts.uri.host.as_str(), opts.uri.port);
+    let mut rumqtt_opts = RumqttOption::new(opts.client_id.as_str(), broker);
+    rumqtt_opts
+        .set_credentials(opts.uri.username.as_str(), opts.uri.password.clone())
+        .set_max_packet_size(Some(
+            u32::try_from(opts.max_packet_size).unwrap_or(u32::MAX),
+        ))
+        .set_ack_mode(AckMode::Manual)
+        .set_connect_timeout(Duration::from_millis(opts.connect_timeout_millis));
+    match opts.clean_session {
+        true => rumqtt_opts.set_session_mode(SessionMode::Clean),
+        // Start a new persistent session because the local session state is empty. Reconnections
+        // resume the session after the first CONNACK.
+        false => rumqtt_opts
+            .set_session_mode(SessionMode::Persistent)
+            .set_clean_start(true),
+    };
+    if opts.receive_maximum > 0 {
+        rumqtt_opts.set_receive_maximum(Some(opts.receive_maximum));
+    }
+    if opts.uri.scheme == MQTTScheme::MQTTS {
+        let tls = match opts.tls_config.as_ref() {
+            None => TlsConfiguration::default(),
+            Some(config) => TlsConfiguration::Rustls(config.clone()),
+        };
+        rumqtt_opts.set_transport(Transport::Tls(tls));
+    }
+    rumqtt_opts
 }

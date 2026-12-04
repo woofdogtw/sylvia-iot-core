@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use bytes::Bytes;
-use chrono::{DateTime, Utc};
+use jiff::Timestamp;
 use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -15,11 +15,11 @@ pub struct GetResData {
     pub user_id: Option<String>,
     pub account: String,
     #[serde(rename = "createdAt")]
-    pub created_at: DateTime<Utc>,
+    pub created_at: Timestamp,
     #[serde(rename = "modifiedAt")]
-    pub modified_at: DateTime<Utc>,
+    pub modified_at: Timestamp,
     #[serde(rename = "verifiedAt")]
-    pub verified_at: Option<DateTime<Utc>>,
+    pub verified_at: Option<Timestamp>,
     pub roles: HashMap<String, bool>,
     pub name: String,
     pub info: Map<String, Value>,

@@ -1,14 +1,16 @@
+use std::time::Duration;
+
 use axum::{
     Router,
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
-use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use serde_json::{Map, Value};
-use tokio::runtime::Runtime;
+use tokio::{runtime::Runtime, time};
 
-use sylvia_iot_broker::{models::network::QueryCond, routes};
+use sylvia_iot_broker::{libs::mq::msg::Format, models::network::QueryCond, routes};
 use sylvia_iot_corelib::err;
 
 use super::{
@@ -23,6 +25,8 @@ use super::{
     },
     request, response,
 };
+use crate::{WAIT_COUNT, WAIT_TICK};
+use sylvia_iot_corelib::timestamp;
 
 pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
@@ -42,6 +46,7 @@ pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: Some("manager".to_string()),
             info: Some(info),
+            format: None,
         },
     };
     test_post(runtime, routes_state, TOKEN_MANAGER, &param, "")?;
@@ -53,6 +58,7 @@ pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: None,
             info: Some(Map::<String, Value>::new()),
+            format: None,
         },
     };
     test_post(runtime, routes_state, TOKEN_MANAGER, &param, "")?;
@@ -64,6 +70,7 @@ pub fn post(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: Some("protobuf".to_string()),
         },
     };
     test_post(runtime, routes_state, TOKEN_OWNER, &param, "")
@@ -84,6 +91,7 @@ pub fn post_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post(runtime, routes_state, TOKEN_MANAGER, &param, "")?;
@@ -95,6 +103,7 @@ pub fn post_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post(
@@ -112,6 +121,7 @@ pub fn post_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post(runtime, routes_state, TOKEN_MANAGER, &param, "")?;
@@ -123,6 +133,7 @@ pub fn post_dup(context: &mut SpecContext<TestState>) -> Result<(), String> {
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post(
@@ -149,6 +160,7 @@ pub fn post_not_exist_unit(context: &mut SpecContext<TestState>) -> Result<(), S
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post(
@@ -166,6 +178,7 @@ pub fn post_not_exist_unit(context: &mut SpecContext<TestState>) -> Result<(), S
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post(
@@ -173,7 +186,7 @@ pub fn post_not_exist_unit(context: &mut SpecContext<TestState>) -> Result<(), S
         routes_state,
         TOKEN_MEMBER,
         &param,
-        "err_broker_unit_not_exist",
+        "err_broker_not_unit_owner",
     )
 }
 
@@ -195,6 +208,7 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
@@ -206,6 +220,7 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
@@ -217,6 +232,7 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "amqp://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_OWNER, Some(&param))?;
@@ -228,6 +244,7 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
@@ -239,6 +256,7 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "http://host".to_string(),
             name: None,
             info: None,
+            format: None,
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
@@ -252,6 +270,31 @@ pub fn post_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), St
             host_uri: "amqp://host".to_string(),
             name: None,
             info: Some(info),
+            format: None,
+        },
+    };
+    test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
+
+    let param = request::PostNetwork {
+        data: request::PostNetworkData {
+            code: "code".to_string(),
+            unit_id: Some("manager".to_string()),
+            host_uri: "amqp://host".to_string(),
+            name: None,
+            info: None,
+            format: Some("xml".to_string()),
+        },
+    };
+    test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))?;
+
+    let param = request::PostNetwork {
+        data: request::PostNetworkData {
+            code: "code".to_string(),
+            unit_id: Some("manager".to_string()),
+            host_uri: "amqp://host".to_string(),
+            name: Some("a\0b".to_string()),
+            info: None,
+            format: None,
         },
     };
     test_post_invalid_param(runtime, &routes_state, TOKEN_MANAGER, Some(&param))
@@ -414,7 +457,11 @@ pub fn get_count_invalid_param(context: &mut SpecContext<TestState>) -> Result<(
 
     let mut query = Map::<String, Value>::new();
     query.insert("unit".to_string(), Value::String("".to_string()));
-    test_get_400(runtime, routes_state, TOKEN_OWNER, uri, &query, code)
+    test_get_400(runtime, routes_state, TOKEN_OWNER, uri, &query, code)?;
+
+    let mut query = Map::<String, Value>::new();
+    query.insert("contains".to_string(), Value::String("\0".to_string()));
+    test_get_400(runtime, routes_state, TOKEN_MANAGER, uri, &query, code)
 }
 
 pub fn get_count_invalid_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -894,6 +941,10 @@ pub fn get_list_invalid_param(context: &mut SpecContext<TestState>) -> Result<()
 
     let mut query = Map::<String, Value>::new();
     query.insert("sort".to_string(), Value::String("a:asc".to_string()));
+    test_get_400(runtime, &routes_state, TOKEN_MANAGER, uri, &query, code)?;
+
+    let mut query = Map::<String, Value>::new();
+    query.insert("contains".to_string(), Value::String("\0".to_string()));
     test_get_400(runtime, &routes_state, TOKEN_MANAGER, uri, &query, code)
 }
 
@@ -1050,6 +1101,20 @@ pub fn patch_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), S
 
     let param = request::PatchNetwork {
         data: request::PatchNetworkData {
+            format: Some("xml".to_string()),
+            ..Default::default()
+        },
+    };
+    test_patch_invalid_param(
+        runtime,
+        routes_state,
+        TOKEN_MANAGER,
+        "manager",
+        Some(&param),
+    )?;
+
+    let param = request::PatchNetwork {
+        data: request::PatchNetworkData {
             host_uri: Some(":://".to_string()),
             ..Default::default()
         },
@@ -1128,7 +1193,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_network_model(runtime, &routes_state, "manager", true)?;
 
     let req = server.delete("/broker/api/v1/network/manager").add_header(
@@ -1136,7 +1201,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_OWNER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_network_model(runtime, &routes_state, "manager", true)?;
 
     let req = server.delete("/broker/api/v1/network/manager").add_header(
@@ -1144,7 +1209,8 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     let _ = get_network_model(runtime, &routes_state, "manager", true)?;
 
     let req = server.delete("/broker/api/v1/network/public").add_header(
@@ -1152,7 +1218,7 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
     let _ = get_network_model(runtime, &routes_state, "public", true)?;
 
     let req = server.delete("/broker/api/v1/network/owner").add_header(
@@ -1160,7 +1226,8 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         HeaderValue::from_str(format!("Bearer {}", TOKEN_MEMBER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(resp.status_code()).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(resp.text().contains("err_broker_not_unit_owner")).to_equal(true)?;
     let _ = get_network_model(runtime, &routes_state, "owner", true)?;
 
     let req = server.delete("/broker/api/v1/network/manager").add_header(
@@ -1422,7 +1489,7 @@ fn test_post(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let req = server
         .post("/broker/api/v1/network")
         .add_header(
@@ -1431,7 +1498,7 @@ fn test_post(
         )
         .json(param);
     let resp = runtime.block_on(async { req.await });
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let status = resp.status_code();
     if status != StatusCode::OK {
         let body: ApiError = resp.json();
@@ -1473,6 +1540,8 @@ fn test_post(
     expect(network_info.modified_at.ge(&time_before)).to_equal(true)?;
     expect(network_info.modified_at.le(&time_after)).to_equal(true)?;
     expect(network_info.host_uri.as_str()).to_equal(param.data.host_uri.as_str())?;
+    expect(network_info.format.as_str())
+        .to_equal(param.data.format.as_deref().unwrap_or("json"))?;
     match param.data.name.as_ref() {
         None => expect(network_info.name.len()).to_equal(0)?,
         Some(name) => expect(network_info.name.as_str()).to_equal(name.as_str())?,
@@ -1715,18 +1784,23 @@ fn test_get(
     expect(body.data.unit_id.as_ref()).to_equal(network_info.unit_id.as_ref())?;
     expect(body.data.unit_code.as_ref()).to_equal(network_info.unit_id.as_ref())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.created_at.as_str())
+        body.data
+            .created_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(network_info.created_at.timestamp_millis())?;
+    .to_equal(network_info.created_at.as_millisecond())?;
     expect(
-        DateTime::parse_from_rfc3339(body.data.modified_at.as_str())
+        body.data
+            .modified_at
+            .parse::<Timestamp>()
             .unwrap()
-            .timestamp_millis(),
+            .as_millisecond(),
     )
-    .to_equal(network_info.modified_at.timestamp_millis())?;
+    .to_equal(network_info.modified_at.as_millisecond())?;
     expect(body.data.host_uri.as_str()).to_equal(network_info.host_uri.as_str())?;
+    expect(body.data.format.as_str()).to_equal(network_info.format.as_str())?;
     expect(body.data.name.as_str()).to_equal(network_info.name.as_str())?;
     expect(body.data.info).to_equal(network_info.info)
 }
@@ -1764,7 +1838,7 @@ fn test_patch(
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
 
-    let time_before = Utc::now().trunc_subsecs(3);
+    let time_before = timestamp::now_ms();
     let mut info = Map::<String, Value>::new();
     info.insert(
         "key_update".to_string(),
@@ -1775,6 +1849,7 @@ fn test_patch(
             host_uri: Some("amqp://newhost".to_string()),
             name: Some("name changes".to_string()),
             info: Some(info.clone()),
+            format: Some("protobuf".to_string()),
         },
     };
     let req = server
@@ -1787,13 +1862,32 @@ fn test_patch(
     let resp = runtime.block_on(async { req.await });
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
 
-    let time_after = Utc::now().trunc_subsecs(3);
+    let time_after = timestamp::now_ms();
     let network_info = get_network_model(runtime, state, network_id, true)?.unwrap();
     expect(network_info.modified_at.ge(&time_before)).to_equal(true)?;
     expect(network_info.modified_at.le(&time_after)).to_equal(true)?;
     expect(network_info.host_uri.as_str()).to_equal("amqp://newhost")?;
+    expect(network_info.format.as_str()).to_equal("protobuf")?;
     expect(network_info.name.as_str()).to_equal("name changes")?;
     expect(network_info.info).to_equal(info)?;
+    // The manager is recreated with the new format.
+    let key = format!("{}.{}", unit_id, network_id);
+    let mut mgr_format = None;
+    for _ in 0..WAIT_COUNT {
+        mgr_format = {
+            state
+                .network_mgrs
+                .lock()
+                .unwrap()
+                .get(&key)
+                .map(|m| m.format())
+        };
+        if mgr_format == Some(Format::Protobuf) {
+            break;
+        }
+        runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
+    }
+    expect(mgr_format).to_equal(Some(Format::Protobuf))?;
 
     let body = request::PatchNetwork {
         data: request::PatchNetworkData {
@@ -1814,8 +1908,49 @@ fn test_patch(
 
     let network_info = get_network_model(runtime, state, network_id, true)?.unwrap();
     expect(network_info.host_uri.as_str()).to_equal("amqp://newhost")?;
+    expect(network_info.format.as_str()).to_equal("protobuf")?;
     expect(network_info.name.as_str()).to_equal("")?;
-    expect(network_info.info).to_equal(Map::<String, Value>::new())
+    expect(network_info.info).to_equal(Map::<String, Value>::new())?;
+
+    // Changing only the format updates the current manager (the clone before PATCH) instead of
+    // recreating it.
+    let mgr = match { state.network_mgrs.lock().unwrap().get(&key).cloned() } {
+        None => return Err(format!("no manager {}", key)),
+        Some(mgr) => mgr,
+    };
+    let body = request::PatchNetwork {
+        data: request::PatchNetworkData {
+            format: Some("json".to_string()),
+            ..Default::default()
+        },
+    };
+    let req = server
+        .patch(format!("/broker/api/v1/network/{}", network_id).as_str())
+        .add_header(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(format!("Bearer {}", token).as_str()).unwrap(),
+        )
+        .json(&body);
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    let network_info = get_network_model(runtime, state, network_id, true)?.unwrap();
+    expect(network_info.format.as_str()).to_equal("json")?;
+    for _ in 0..WAIT_COUNT {
+        if mgr.format() == Format::Json {
+            break;
+        }
+        runtime.block_on(async { time::sleep(Duration::from_millis(WAIT_TICK)).await });
+    }
+    expect(mgr.format()).to_equal(Format::Json)?;
+    let same_mgr = {
+        state
+            .network_mgrs
+            .lock()
+            .unwrap()
+            .get(&key)
+            .is_some_and(|m| m.format() == Format::Json)
+    };
+    expect(same_mgr).to_equal(true)
 }
 
 fn test_patch_wrong_id(
@@ -1881,11 +2016,11 @@ fn count_list_dataset(
     add_unit_model(runtime, state, "manager", vec!["member"], "manager")?;
     add_unit_model(runtime, state, "owner1", vec![], "owner")?;
     add_unit_model(runtime, state, "owner2", vec!["member"], "owner")?;
-    let now = Utc::now();
+    let now = Timestamp::now();
 
     let mut network = create_network("public", "amqp://host", "");
-    network.created_at = now - TimeDelta::try_milliseconds(1).unwrap();
-    network.modified_at = now - TimeDelta::try_milliseconds(1).unwrap();
+    network.created_at = now - SignedDuration::from_millis(1);
+    network.modified_at = now - SignedDuration::from_millis(1);
     runtime.block_on(async {
         if let Err(e) = state.model.network().add(&network).await {
             return Err(format!("add network {} error: {}", network.network_id, e));
@@ -1904,8 +2039,8 @@ fn count_list_dataset(
     })?;
 
     let mut network = create_network("owner1-1", "amqp://host", "owner1");
-    network.created_at = now + TimeDelta::try_milliseconds(1).unwrap();
-    network.modified_at = now + TimeDelta::try_milliseconds(5).unwrap();
+    network.created_at = now + SignedDuration::from_millis(1);
+    network.modified_at = now + SignedDuration::from_millis(5);
     runtime.block_on(async {
         if let Err(e) = state.model.network().add(&network).await {
             return Err(format!("add network {} error: {}", network.network_id, e));
@@ -1914,8 +2049,8 @@ fn count_list_dataset(
     })?;
 
     let mut network = create_network("owner1-2", "amqp://host", "owner1");
-    network.created_at = now + TimeDelta::try_milliseconds(2).unwrap();
-    network.modified_at = now + TimeDelta::try_milliseconds(4).unwrap();
+    network.created_at = now + SignedDuration::from_millis(2);
+    network.modified_at = now + SignedDuration::from_millis(4);
     runtime.block_on(async {
         if let Err(e) = state.model.network().add(&network).await {
             return Err(format!("add network {} error: {}", network.network_id, e));
@@ -1924,8 +2059,8 @@ fn count_list_dataset(
     })?;
 
     let mut network = create_network("owner1-3", "amqp://host", "owner1");
-    network.created_at = now + TimeDelta::try_milliseconds(3).unwrap();
-    network.modified_at = now + TimeDelta::try_milliseconds(3).unwrap();
+    network.created_at = now + SignedDuration::from_millis(3);
+    network.modified_at = now + SignedDuration::from_millis(3);
     runtime.block_on(async {
         if let Err(e) = state.model.network().add(&network).await {
             return Err(format!("add network {} error: {}", network.network_id, e));
@@ -1934,8 +2069,8 @@ fn count_list_dataset(
     })?;
 
     let mut network = create_network("owner2-1", "amqp://host", "owner2");
-    network.created_at = now + TimeDelta::try_milliseconds(4).unwrap();
-    network.modified_at = now + TimeDelta::try_milliseconds(2).unwrap();
+    network.created_at = now + SignedDuration::from_millis(4);
+    network.modified_at = now + SignedDuration::from_millis(2);
     network.name = "owner2-2".to_string();
     runtime.block_on(async {
         if let Err(e) = state.model.network().add(&network).await {
@@ -1945,8 +2080,8 @@ fn count_list_dataset(
     })?;
 
     let mut network = create_network("owner2-2", "amqp://host", "owner2");
-    network.created_at = now + TimeDelta::try_milliseconds(5).unwrap();
-    network.modified_at = now + TimeDelta::try_milliseconds(1).unwrap();
+    network.created_at = now + SignedDuration::from_millis(5);
+    network.modified_at = now + SignedDuration::from_millis(1);
     network.name = "owner2-1".to_string();
     runtime.block_on(async {
         if let Err(e) = state.model.network().add(&network).await {

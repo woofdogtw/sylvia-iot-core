@@ -1,17 +1,16 @@
 use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
-use chrono::TimeDelta;
 use futures::TryStreamExt;
+use jiff::SignedDuration;
 use mongodb::{
     Database,
     bson::{DateTime, Document, doc},
 };
 use serde::{Deserialize, Serialize};
 
-use sylvia_iot_corelib::err::E_UNKNOWN;
-
 use super::super::access_token::{AccessToken, AccessTokenModel, EXPIRES, QueryCond};
+use super::{from_bson_time, to_bson_time};
 
 /// Model instance.
 pub struct Model {
@@ -78,7 +77,7 @@ impl AccessTokenModel for Model {
             return Ok(Some(AccessToken {
                 access_token: item.access_token,
                 refresh_token: item.refresh_token,
-                expires_at: item.expires_at.into(),
+                expires_at: from_bson_time(&item.expires_at),
                 scope: item.scope,
                 client_id: item.client_id,
                 redirect_uri: item.redirect_uri,
@@ -92,15 +91,12 @@ impl AccessTokenModel for Model {
         let item = Schema {
             access_token: token.access_token.clone(),
             refresh_token: token.refresh_token.clone(),
-            expires_at: token.expires_at.into(),
+            expires_at: to_bson_time(&token.expires_at),
             scope: token.scope.clone(),
             client_id: token.client_id.clone(),
             redirect_uri: token.redirect_uri.clone(),
             user_id: token.user_id.clone(),
-            created_at: match TimeDelta::try_seconds(EXPIRES) {
-                None => panic!("{}", E_UNKNOWN),
-                Some(t) => (token.expires_at - t).into(),
-            },
+            created_at: to_bson_time(&(token.expires_at - SignedDuration::from_secs(EXPIRES))),
         };
         self.conn
             .collection::<Schema>(COL_NAME)

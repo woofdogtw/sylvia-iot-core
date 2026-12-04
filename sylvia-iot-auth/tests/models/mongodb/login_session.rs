@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::{SubsecRound, Utc};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::{DateTime, Document};
 use serde::{Deserialize, Serialize};
@@ -8,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use sylvia_iot_auth::models::Model;
 
 use super::{super::common::login_session as common_test, STATE, TestState};
+use sylvia_iot_corelib::timestamp;
 
 #[derive(Debug, Deserialize, Serialize)]
 struct Schema {
@@ -57,14 +57,14 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let conn = state.mongodb.as_ref().unwrap().get_connection();
     let model = state.mongodb.as_ref().unwrap().login_session();
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let item = Schema {
         session_id: "session_id_get_none".to_string(),
-        expires_at: now.into(),
+        expires_at: DateTime::from_millis(now.as_millisecond()),
         user_id: "user_id_get".to_string(),
         client_id: None,
         redirect_uri: None,
-        created_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
     };
     if let Err(e) =
         runtime.block_on(async { conn.collection::<Schema>(COL_NAME).insert_one(item).await })
@@ -96,11 +96,11 @@ pub fn get(context: &mut SpecContext<TestState>) -> Result<(), String> {
 
     let item = Schema {
         session_id: "session_id_get_some".to_string(),
-        expires_at: now.into(),
+        expires_at: DateTime::from_millis(now.as_millisecond()),
         user_id: "user_id_get".to_string(),
         client_id: Some("client_id_get".to_string()),
         redirect_uri: Some("http://localhost/redirect".to_string()),
-        created_at: now.into(),
+        created_at: DateTime::from_millis(now.as_millisecond()),
     };
     if let Err(e) =
         runtime.block_on(async { conn.collection::<Schema>(COL_NAME).insert_one(item).await })

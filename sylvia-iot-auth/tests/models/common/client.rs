@@ -1,4 +1,4 @@
-use chrono::{SubsecRound, TimeDelta, Utc};
+use jiff::{SignedDuration, Timestamp};
 use laboratory::expect;
 use tokio::runtime::Runtime;
 
@@ -6,10 +6,11 @@ use sylvia_iot_auth::models::client::{
     Client, ClientModel, ListOptions, ListQueryCond, QueryCond, SortCond, SortKey, UpdateQueryCond,
     Updates,
 };
+use sylvia_iot_corelib::timestamp;
 
 /// Test `add()`.
 pub fn add(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let client = Client {
         client_id: "client_id_add_none".to_string(),
         created_at: now,
@@ -38,7 +39,7 @@ pub fn add(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
     };
     expect(get_client).to_equal(client)?;
 
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let client = Client {
         client_id: "client_id_add_some".to_string(),
         created_at: now,
@@ -70,7 +71,7 @@ pub fn add(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
 
 /// Test `add()` with duplicate key.
 pub fn add_dup(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let client = Client {
         client_id: "client_id_add".to_string(),
         created_at: now,
@@ -93,7 +94,7 @@ pub fn add_dup(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String>
 
 /// Test `del()` by specifying a client ID.
 pub fn del_by_client_id(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let client_id_del = "client_id_del";
     let client_id_not_del = "client_id_not_del";
     let mut client = Client {
@@ -138,7 +139,7 @@ pub fn del_by_client_id(runtime: &Runtime, model: &dyn ClientModel) -> Result<()
 
 /// Test `del()` twice.
 pub fn del_twice(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let client_id_del = "client_id_del";
     let client = Client {
         client_id: client_id_del.to_string(),
@@ -167,7 +168,7 @@ pub fn del_twice(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), Strin
 
 /// Test `del()` by specifying a user ID.
 pub fn del_by_user_id(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let client_id_del1 = "client_id_del1";
     let client_id_del2 = "client_id_del2";
     let client_id_not_del = "client_id_not_del";
@@ -228,7 +229,7 @@ pub fn del_by_user_id(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), 
 
 /// Test `del()` by specifying a pair of user ID and client ID.
 pub fn del_by_user_client(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let client_id_del = "client_id_del";
     let client_id_not_del = "client_id_not_del";
     let mut client = Client {
@@ -278,7 +279,7 @@ pub fn del_by_user_client(runtime: &Runtime, model: &dyn ClientModel) -> Result<
 
 /// Test `update()`.
 pub fn update(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let client_id_update = "client_id_update";
     let user_id_update = "user_id_update";
     let client = Client {
@@ -306,7 +307,7 @@ pub fn update(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> 
     };
 
     // Update only one field.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let updates = Updates {
         modified_at: Some(now),
         ..Default::default()
@@ -332,7 +333,7 @@ pub fn update(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> 
     expect(get_client.image_url.as_ref()).to_equal(client.image_url.as_ref())?;
 
     // Update all fields.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let redirect_uris = vec!["url_update_all1".to_string(), "url_update_all2".to_string()];
     let scopes = vec!["scope_update1".to_string(), "scope_update2".to_string()];
     let updates = Updates {
@@ -364,7 +365,7 @@ pub fn update(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> 
     expect(get_client.image_url).to_equal(Some("image_update_all".to_string()))?;
 
     // Update all fields back to None.
-    let now = now + TimeDelta::try_milliseconds(1).unwrap();
+    let now = now + SignedDuration::from_millis(1);
     let redirect_uris = vec![];
     let scopes = vec![];
     let updates = Updates {
@@ -403,7 +404,7 @@ pub fn update_not_exist(runtime: &Runtime, model: &dyn ClientModel) -> Result<()
         ..Default::default()
     };
     let updates = Updates {
-        modified_at: Some(Utc::now()),
+        modified_at: Some(Timestamp::now()),
         ..Default::default()
     };
     if let Err(e) = runtime.block_on(async { model.update(&cond, &updates).await }) {
@@ -434,7 +435,7 @@ pub fn update_invalid(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), 
 
 /// Test `count()`.
 pub fn count(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut client = Client {
         client_id: "client_id_count1_1".to_string(),
         created_at: now,
@@ -526,7 +527,7 @@ pub fn count(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
 
 /// Test `list()`.
 pub fn list(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut client = Client {
         client_id: "client_id_list1_1".to_string(),
         created_at: now,
@@ -652,7 +653,7 @@ pub fn list(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
 
 /// Test `list()` with sorting.
 pub fn list_sort(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut client = Client {
         client_id: "client_id_list1_1".to_string(),
         created_at: now,
@@ -667,19 +668,19 @@ pub fn list_sort(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), Strin
     if let Err(e) = runtime.block_on(async {
         model.add(&client).await?;
         client.client_id = "client_id_list1_2".to_string();
-        client.created_at = now + TimeDelta::try_seconds(2).unwrap();
-        client.modified_at = now - TimeDelta::try_seconds(2).unwrap();
+        client.created_at = now + SignedDuration::from_secs(2);
+        client.modified_at = now - SignedDuration::from_secs(2);
         client.name = "name_list1_2".to_string();
         model.add(&client).await?;
         client.client_id = "client_id_list2_1".to_string();
-        client.created_at = now + TimeDelta::try_seconds(1).unwrap();
-        client.modified_at = now - TimeDelta::try_seconds(1).unwrap();
+        client.created_at = now + SignedDuration::from_secs(1);
+        client.modified_at = now - SignedDuration::from_secs(1);
         client.user_id = "user_id_list2".to_string();
         client.name = "name_list2_1".to_string();
         model.add(&client).await?;
         client.client_id = "client_id_list2_2".to_string();
-        client.created_at = now + TimeDelta::try_seconds(3).unwrap();
-        client.modified_at = now - TimeDelta::try_seconds(3).unwrap();
+        client.created_at = now + SignedDuration::from_secs(3);
+        client.modified_at = now - SignedDuration::from_secs(3);
         client.name = "name_list2_1".to_string(); // for sort testing
         model.add(&client).await
     }) {
@@ -838,7 +839,7 @@ pub fn list_sort(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), Strin
 
 /// Test `list()` with offset/limit.
 pub fn list_offset_limit(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut client = Client {
         client_id: "client_id_list1_1".to_string(),
         created_at: now,
@@ -940,7 +941,7 @@ pub fn list_offset_limit(runtime: &Runtime, model: &dyn ClientModel) -> Result<(
 
 /// Test `list()` with cursors.
 pub fn list_cursor(runtime: &Runtime, model: &dyn ClientModel) -> Result<(), String> {
-    let now = Utc::now().trunc_subsecs(3);
+    let now = timestamp::now_ms();
     let mut client = Client {
         client_id: "client_id_list1_1".to_string(),
         created_at: now,

@@ -3,8 +3,8 @@
 use std::{num::NonZeroU32, sync::LazyLock};
 
 use aws_lc_rs::pbkdf2;
-use chrono::{DateTime, SecondsFormat, Utc};
 use hex;
+use jiff::Timestamp;
 use rand::{RngExt, distr::Alphanumeric};
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -60,6 +60,22 @@ pub fn is_scope(scope: &str) -> bool {
 /// To check if the (redirect) URI is valid.
 pub fn is_uri(uri: &str) -> bool {
     Url::parse(uri).is_ok()
+}
+
+/// To check if the JSON contains the `\u0000` escape of a NUL character.
+pub fn json_has_nul(json: &[u8]) -> bool {
+    let mut i = 0;
+    while i < json.len() {
+        if json[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        if json[i + 1..].starts_with(b"u0000") {
+            return true;
+        }
+        i += 2;
+    }
+    false
 }
 
 /// To hash the password with PBKDF2-HMAC-SHA256 in `$pbkdf2-sha256$i=[rounds]$[hex]` format.
@@ -125,15 +141,15 @@ pub fn password_need_rehash(hash: &str) -> bool {
 }
 
 /// To generate item ID in `[timestamp-milliseconds]-[random-alphanumeric]` format.
-pub fn random_id(time: &DateTime<Utc>, len: usize) -> String {
-    format!("{}-{}", time.timestamp_millis(), randomstring(len))
+pub fn random_id(time: &Timestamp, len: usize) -> String {
+    format!("{}-{}", time.as_millisecond(), randomstring(len))
 }
 
 /// To generate hex-string item ID using [`random_id`] and additional hash.
 ///
 /// **Note**: the result only has the entropy of the `len` random characters (the timestamp is
 /// predictable), so do not use this for secrets such as tokens. Use [`randomstring`] instead.
-pub fn random_id_sha(time: &DateTime<Utc>, len: usize) -> String {
+pub fn random_id_sha(time: &Timestamp, len: usize) -> String {
     let str = random_id(time, len);
     let mut hasher = Sha256::new();
     hasher.update(str.as_bytes());
@@ -152,9 +168,16 @@ pub fn randomstring(len: usize) -> String {
         .collect()
 }
 
+/// To hash the value with SHA-256 in lowercase hex string format.
+pub fn sha256_hex(value: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(value.as_bytes());
+    hex::encode(hasher.finalize())
+}
+
 /// To convert time to RFC 3339 format with milliseconds precision (`YYYY-MM-DDThh:mm:ss.SSSZ`).
-pub fn time_str(time: &DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Millis, true)
+pub fn time_str(time: &Timestamp) -> String {
+    format!("{:.3}", time)
 }
 
 /// Escapes regex special characters in a string so it can be used as a literal match pattern.
