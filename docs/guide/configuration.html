@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "rust";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-5039d29c.js";
+            window.path_to_searchindex_js = "../searchindex-3047b89b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-1b1d87f7.js"></script>
@@ -222,12 +222,21 @@ the CLI <strong>help</strong> command to view the supported options.</p>
 <tbody>
 <tr><td>log.level</td><td>log.level</td><td>LOG_LEVEL</td><td>info</td><td>Log level. Refer to example</td></tr>
 <tr><td>log.style</td><td>log.style</td><td>LOG_STYLE</td><td>json</td><td>Log style. Refer to example</td></tr>
+<tr><td>log.filter</td><td>log.filter</td><td>LOG_FILTER</td><td></td><td>Log filter. Replaces <code>log.level</code></td></tr>
 <tr><td>server.httpPort</td><td>log.httpport</td><td>SERVER_HTTP_PORT</td><td>1080</td><td>HTTP listening port</td></tr>
 <tr><td>server.httpsPort</td><td>log.httpsport</td><td>SERVER_HTTPS_PORT</td><td>1443</td><td>HTTPS listening port</td></tr>
 <tr><td>server.cacertFile</td><td>log.cacertfile</td><td>SERVER_CACERT_FILE</td><td></td><td>HTTPS root certificate file location</td></tr>
 <tr><td>server.certFile</td><td>log.certfile</td><td>SERVER_CERT_FILE</td><td></td><td>HTTPS certificate file location</td></tr>
 <tr><td>server.keyFile</td><td>log.keyfile</td><td>SERVER_KEY_FILE</td><td></td><td>HTTPS private key file location</td></tr>
 <tr><td>server.staticPath</td><td>log.static</td><td>SERVER_STATIC_PATH</td><td></td><td>Static files directory location</td></tr>
+<tr><td>client.connectTimeout</td><td>client.connecttimeout</td><td>CLIENT_CONNECT_TIMEOUT</td><td>10000</td><td>Connection timeout (milliseconds) of HTTP and message queue clients</td></tr>
+<tr><td>client.readTimeout</td><td>client.readtimeout</td><td>CLIENT_READ_TIMEOUT</td><td>30000</td><td>Idle timeout (milliseconds) between two reads of HTTP clients</td></tr>
+<tr><td>client.cacertFile</td><td>client.cacertfile</td><td>CLIENT_CACERT_FILE</td><td></td><td>CA certificate file location trusted by HTTP and message queue clients</td></tr>
+<tr><td>client.insecure</td><td>client.insecure</td><td>CLIENT_INSECURE</td><td>false</td><td>Skip server certificate verification of HTTP and message queue clients</td></tr>
+<tr><td>telemetry.endpoint</td><td>telemetry.endpoint</td><td>TELEMETRY_ENDPOINT</td><td></td><td>OTLP HTTP endpoint to export spans</td></tr>
+<tr><td>telemetry.apiSampleRatio</td><td>telemetry.apisampleratio</td><td>TELEMETRY_API_SAMPLE_RATIO</td><td>1.0</td><td>Sampling ratio of HTTP request spans</td></tr>
+<tr><td>telemetry.mqSampleRatio</td><td>telemetry.mqsampleratio</td><td>TELEMETRY_MQ_SAMPLE_RATIO</td><td>0.01</td><td>Sampling ratio of message queue spans</td></tr>
+<tr><td>telemetry.mqPropagation</td><td>telemetry.mqpropagation</td><td>TELEMETRY_MQ_PROPAGATION</td><td>true</td><td>Propagate the trace context with message queue headers</td></tr>
 </tbody>
 </table>
 </div>
@@ -235,6 +244,22 @@ the CLI <strong>help</strong> command to view the supported options.</p>
 <ul>
 <li>Root certificate is not currently used.</li>
 <li>Both certificate and private key must be used simultaneously to enable HTTPS service.</li>
+<li><code>client</code> applies to the HTTP clients (such as calling auth and broker APIs) and the message queue connections (<code>amqps</code> and <code>mqtts</code>) of all services.
+<ul>
+<li><code>client.cacertFile</code> is a PEM file. The certificates are trusted in addition to the system CA certificates. Use this for self-signed certificates.</li>
+<li><code>client.insecure</code> skips all server certificate verification. <strong>Use this for development and testing only</strong>.</li>
+<li>Without <code>client.cacertFile</code> and <code>client.insecure</code>, the clients use their default certificate verification.</li>
+</ul>
+</li>
+<li><code>log.filter</code> uses the <a href="https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html"><code>EnvFilter</code> syntax</a> such as <code>info,sylvia_iot_broker::libs::mq=debug</code>. Logs of third-party crates are printed only when <code>log.filter</code> is set.</li>
+<li>Logs contain <code>traceId</code> and <code>spanId</code> (<code>json</code>) or <code> trace=...</code> (<code>log4j</code>) in spans, so Grafana can link Loki logs and Tempo traces.</li>
+<li><code>telemetry</code> exports spans with OTLP over HTTP (such as Grafana Alloy or Tempo on port 4318). Spans are not exported without <code>telemetry.endpoint</code>.
+<ul>
+<li>HTTP requests and message queue messages use separate sampling ratios (0.0 to 1.0). Spans continue the sampling decisions of the traces from other services.</li>
+<li><code>telemetry.mqPropagation</code> adds the W3C <code>traceparent</code> header to messages (AMQP headers or MQTT 5 user properties) so traces continue across services.</li>
+</ul>
+</li>
+<li>Administrators can read and change <code>logFilter</code>, <code>apiSampleRatio</code>, <code>mqSampleRatio</code> and <code>mqPropagation</code> of a running process with <code>GET/PATCH /telemetry</code>. Like <code>/metrics</code>, there is one per process, so all services of a composite binary (<code>sylvia-iot-core</code>, router) share the same settings. Changes apply only to the process that receives the request and are lost after restarting.</li>
 </ul>
 <h2 id="api-scopes"><a class="header" href="#api-scopes">API Scopes</a></h2>
 <p>All APIs require access through registered clients and access tokens. Each token is associated with
@@ -260,9 +285,14 @@ provided in the <strong>Authentication Service</strong> section for more details
 <tr><td>auth.db.mongodb.database</td><td>auth.db.mongodb.database</td><td>AUTH_DB_MONGODB_DATABASE</td><td>auth</td><td>MongoDB database name</td></tr>
 <tr><td>auth.db.mongodb.poolSize</td><td>auth.db.mongodb.poolsize</td><td>AUTH_DB_MONGODB_POOLSIZE</td><td></td><td>Maximum number of MongoDB connections</td></tr>
 <tr><td>auth.db.sqlite.path</td><td>auth.db.sqlite.path</td><td>AUTH_DB_SQLITE_PATH</td><td>auth.db</td><td>SQLite file location</td></tr>
-<tr><td>auth.db.templates.login</td><td>auth.db.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Login page template file location</td></tr>
-<tr><td>auth.db.templates.grant</td><td>auth.db.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Authorization page template file location</td></tr>
-<tr><td>auth.db.apiScopes</td><td>auth.api-scopes</td><td>AUTH_API_SCOPES</td><td></td><td>API scope settings</td></tr>
+<tr><td>auth.templates.login</td><td>auth.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Login page template file location</td></tr>
+<tr><td>auth.templates.grant</td><td>auth.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Authorization page template file location</td></tr>
+<tr><td>auth.apiScopes</td><td>auth.api-scopes</td><td>AUTH_API_SCOPES</td><td></td><td>API scope settings</td></tr>
+<tr><td>auth.unverifiedUser.retention</td><td>auth.unverified-user.retention</td><td>AUTH_UNVERIFIED_USER_RETENTION</td><td>2592000</td><td>Seconds to keep expired unverified users before deleting them</td></tr>
+<tr><td>auth.unverifiedUser.interval</td><td>auth.unverified-user.interval</td><td>AUTH_UNVERIFIED_USER_INTERVAL</td><td>3600</td><td>Seconds between checks of expired unverified users</td></tr>
+<tr><td>auth.login.trustedProxies</td><td>auth.login.trusted-proxies</td><td>AUTH_LOGIN_TRUSTED_PROXIES</td><td></td><td>Trusted reverse proxies</td></tr>
+<tr><td>auth.login.accountMaxFailures</td><td>auth.login.account-max-failures</td><td>AUTH_LOGIN_ACCOUNT_MAX_FAILURES</td><td>5</td><td>Consecutive failures to lock an account, 0 to disable</td></tr>
+<tr><td>auth.login.ipMaxAttempts</td><td>auth.login.ip-max-attempts</td><td>AUTH_LOGIN_IP_MAX_ATTEMPTS</td><td>20</td><td>Maximum attempts of one IP address per minute, 0 to disable</td></tr>
 </tbody>
 </table>
 </div>
@@ -280,6 +310,38 @@ package).</li>
 </code></pre>
 </li>
 <li>For more details, please refer to <a href="../dev/oauth2.html"><strong>OAuth2 Authentication</strong></a>.</li>
+</ul>
+</li>
+<li>Unverified users:
+<ul>
+<li>Users created with <code>expiredAt</code> are unverified until they are verified. Unverified users cannot
+log in.</li>
+<li>Unverified users whose <code>expiredAt</code> is older than <code>retention</code> seconds are deleted with their
+clients, tokens and login sessions. The check runs every <code>interval</code> seconds.</li>
+</ul>
+</li>
+<li>Login limits:
+<ul>
+<li>An account is locked after <code>accountMaxFailures</code> (default 5) consecutive failures. The lock
+time starts from 1 minute and doubles for each further failure, up to 1 hour. A successful
+login clears the failures.</li>
+<li>One IP address can try at most <code>ipMaxAttempts</code> (default 20) times per minute.</li>
+<li>Set <code>accountMaxFailures</code> or <code>ipMaxAttempts</code> to 0 to disable the limit.</li>
+<li>The login page shows “too many attempts” with <strong>429 Too Many Requests</strong> when the limit is
+reached, whether the account exists or not. Custom login templates can show the <code>error</code>
+variable.</li>
+<li>The counters are kept in memory of each instance.</li>
+</ul>
+</li>
+<li>Trusted proxies:
+<ul>
+<li>IP addresses or CIDR networks of reverse proxies, such as <code>["10.0.0.0/8", "127.0.0.1"]</code>.</li>
+<li>The client IP address is read from <code>X-Forwarded-For</code> only when the request comes from a
+trusted proxy. Otherwise, the peer address is used.</li>
+<li>Both command-line parameters and environment variables should use JSON strings. For example:
+<pre><code>--auth.login.trusted-proxies='["10.0.0.0/8"]'
+</code></pre>
+</li>
 </ul>
 </li>
 <li>API scopes
@@ -412,21 +474,21 @@ grant authorization to the client.</li>
 <tr><td>broker.cache.memory.device</td><td>broker.cache.memory.device</td><td>BROKER_CACHE_MEMORY_DEVICE</td><td>1,000,000</td><td>Memory cache size for devices</td></tr>
 <tr><td>broker.cache.memory.deviceRoute</td><td>broker.cache.memory.device-route</td><td>BROKER_CACHE_MEMORY_DEVICE_ROUTE</td><td>1,000,000</td><td>Memory cache size for device routes</td></tr>
 <tr><td>broker.cache.memory.networkRoute</td><td>broker.cache.memory.network-route</td><td>BROKER_CACHE_MEMORY_NETWORK_ROUTE</td><td>1,000,000</td><td>Memory cache size for network routes</td></tr>
-<tr><td>broker.mq.prefetch</td><td>broker.mq.prefetch</td><td>BROKER_MQ_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers</td></tr>
+<tr><td>broker.mq.prefetch</td><td>broker.mq.prefetch</td><td>BROKER_MQ_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers</td></tr>
 <tr><td>broker.mq.persistent</td><td>broker.mq.persistent</td><td>BROKER_MQ_PERSISTENT</td><td>false</td><td>Persistent message delivery for AMQP producers</td></tr>
 <tr><td>broker.mq.sharedPrefix</td><td>broker.mq.sharedprefix</td><td>BROKER_MQ_SHAREDPREFIX</td><td>$share/sylvia-iot-broker/</td><td>MQTT shared subscription prefix</td></tr>
 <tr><td>broker.mqChannels.unit.url</td><td>broker.mq-channels.unit.url</td><td>BROKER_MQCHANNELS_UNIT_URL</td><td>amqp://localhost</td><td>Unit control message host</td></tr>
-<tr><td>broker.mqChannels.unit.prefetch</td><td>broker.mq-channels.unit.prefetch</td><td>BROKER_MQCHANNELS_UNIT_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for unit control messages</td></tr>
+<tr><td>broker.mqChannels.unit.prefetch</td><td>broker.mq-channels.unit.prefetch</td><td>BROKER_MQCHANNELS_UNIT_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for unit control messages</td></tr>
 <tr><td>broker.mqChannels.application.url</td><td>broker.mq-channels.application.url</td><td>BROKER_MQCHANNELS_APPLICATION_URL</td><td>amqp://localhost</td><td>Application control message host</td></tr>
-<tr><td>broker.mqChannels.application.prefetch</td><td>broker.mq-channels.application.prefetch</td><td>BROKER_MQCHANNELS_APPLICATION_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for application control messages</td></tr>
+<tr><td>broker.mqChannels.application.prefetch</td><td>broker.mq-channels.application.prefetch</td><td>BROKER_MQCHANNELS_APPLICATION_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for application control messages</td></tr>
 <tr><td>broker.mqChannels.network.url</td><td>broker.mq-channels.network.url</td><td>BROKER_MQCHANNELS_NETWORK_URL</td><td>amqp://localhost</td><td>Network control message host</td></tr>
-<tr><td>broker.mqChannels.network.prefetch</td><td>broker.mq-channels.network.prefetch</td><td>BROKER_MQCHANNELS_NETWORK_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for network control messages</td></tr>
+<tr><td>broker.mqChannels.network.prefetch</td><td>broker.mq-channels.network.prefetch</td><td>BROKER_MQCHANNELS_NETWORK_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for network control messages</td></tr>
 <tr><td>broker.mqChannels.device.url</td><td>broker.mq-channels.device.url</td><td>BROKER_MQCHANNELS_DEVICE_URL</td><td>amqp://localhost</td><td>Device control message host</td></tr>
-<tr><td>broker.mqChannels.device.prefetch</td><td>broker.mq-channels.device.prefetch</td><td>BROKER_MQCHANNELS_DEVICE_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for device control messages</td></tr>
+<tr><td>broker.mqChannels.device.prefetch</td><td>broker.mq-channels.device.prefetch</td><td>BROKER_MQCHANNELS_DEVICE_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for device control messages</td></tr>
 <tr><td>broker.mqChannels.deviceRoute.url</td><td>broker.mq-channels.device-route.url</td><td>BROKER_MQCHANNELS_DEVICE_ROUTE_URL</td><td>amqp://localhost</td><td>Device route control message host</td></tr>
-<tr><td>broker.mqChannels.deviceRoute.prefetch</td><td>broker.mq-channels.device-route.prefetch</td><td>BROKER_MQCHANNELS_DEVICE_ROUTE_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for device route control messages</td></tr>
+<tr><td>broker.mqChannels.deviceRoute.prefetch</td><td>broker.mq-channels.device-route.prefetch</td><td>BROKER_MQCHANNELS_DEVICE_ROUTE_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for device route control messages</td></tr>
 <tr><td>broker.mqChannels.networkRoute.url</td><td>broker.mq-channels.network-route.url</td><td>BROKER_MQCHANNELS_NETWORK_ROUTE_URL</td><td>amqp://localhost</td><td>Network route control message host</td></tr>
-<tr><td>broker.mqChannels.networkRoute.prefetch</td><td>broker.mq-channels.network-route.prefetch</td><td>BROKER_MQCHANNELS_NETWORK_ROUTE_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for network route control messages</td></tr>
+<tr><td>broker.mqChannels.networkRoute.prefetch</td><td>broker.mq-channels.network-route.prefetch</td><td>BROKER_MQCHANNELS_NETWORK_ROUTE_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for network route control messages</td></tr>
 <tr><td>broker.mqChannels.data.url</td><td>broker.mq-channels.data.url</td><td>BROKER_MQCHANNELS_DATA_URL</td><td></td><td>Data message host</td></tr>
 <tr><td>broker.mqChannels.data.persistent</td><td>broker.mq-channels.data.persistent</td><td>BROKER_MQCHANNELS_DATA_PERSISTENT</td><td>false</td><td>Persistent delivery for data messages</td></tr>
 <tr><td>broker.db.apiScopes</td><td>broker.api-scopes</td><td>BROKER_API_SCOPES</td><td></td><td>API scope settings</td></tr>
@@ -457,6 +519,11 @@ API changes are made.
 <li>For relevant details, please refer to the <a href="../arch/flow.html"><strong>Data Flow</strong></a> chapter.</li>
 </ul>
 </li>
+<li><strong>prefetch</strong> is the AMQP prefetch and the MQTT receive maximum, which is the maximum number
+of unacknowledged messages. The MQTT receive maximum is an option of a connection, so
+channels with the same URL and the same prefetch share one connection and the quota, and
+channels with different prefetch values use different connections. The message broker may
+also limit the value, such as <code>max_inflight</code> of EMQX.</li>
 </ul>
 </li>
 <li>
@@ -479,9 +546,13 @@ API changes are made.
 <tr><td>coremgr.mq.rabbitmq.ttl</td><td>coremgr.mq.rabbitmq.ttl</td><td>COREMGR_MQ_RABBITMQ_TTL</td><td></td><td>RabbitMQ default message TTL (seconds)</td></tr>
 <tr><td>coremgr.mq.rabbitmq.length</td><td>coremgr.mq.rabbitmq.length</td><td>COREMGR_MQ_RABBITMQ_LENGTH</td><td></td><td>RabbitMQ default maximum number of messages in queues</td></tr>
 <tr><td>coremgr.mq.rabbitmq.hosts</td><td>coremgr.mq.rabbitmq.hosts</td><td>COREMGR_MQ_RABBITMQ_HOSTS</td><td></td><td>RabbitMQ hosts that units can use</td></tr>
+<tr><td>coremgr.mq.rabbitmq.apiScheme</td><td>coremgr.mq.rabbitmq.apischeme</td><td>COREMGR_MQ_RABBITMQ_APISCHEME</td><td>http</td><td>RabbitMQ management API scheme (<code>http</code> or <code>https</code>)</td></tr>
+<tr><td>coremgr.mq.rabbitmq.apiPort</td><td>coremgr.mq.rabbitmq.apiport</td><td>COREMGR_MQ_RABBITMQ_APIPORT</td><td>15672</td><td>RabbitMQ management API port</td></tr>
 <tr><td>coremgr.mq.emqx.apiKey</td><td>coremgr.mq.emqx.apikey</td><td>COREMGR_MQ_EMQX_APIKEY</td><td></td><td>EMQX management API key</td></tr>
 <tr><td>coremgr.mq.emqx.apiSecret</td><td>coremgr.mq.emqx.apisecret</td><td>COREMGR_MQ_EMQX_APISECRET</td><td></td><td>EMQX management API secret</td></tr>
 <tr><td>coremgr.mq.emqx.hosts</td><td>coremgr.mq.emqx.hosts</td><td>COREMGR_MQ_EMQX_HOSTS</td><td></td><td>EMQX hosts that units can use</td></tr>
+<tr><td>coremgr.mq.emqx.apiScheme</td><td>coremgr.mq.emqx.apischeme</td><td>COREMGR_MQ_EMQX_APISCHEME</td><td>http</td><td>EMQX management API scheme (<code>http</code> or <code>https</code>)</td></tr>
+<tr><td>coremgr.mq.emqx.apiPort</td><td>coremgr.mq.emqx.apiport</td><td>COREMGR_MQ_EMQX_APIPORT</td><td>18083</td><td>EMQX management API port</td></tr>
 <tr><td>coremgr.mq.rumqttd.mqttPort</td><td>coremgr.mq.rumqttd.mqtt-port</td><td>COREMGR_MQ_RUMQTTD_MQTT_PORT</td><td>1883</td><td>rumqttd MQTT port</td></tr>
 <tr><td>coremgr.mq.rumqttd.mqttsPort</td><td>coremgr.mq.rumqttd.mqtts-port</td><td>COREMGR_MQ_RUMQTTD_MQTTS_PORT</td><td>8883</td><td>rumqttd MQTTS port</td></tr>
 <tr><td>coremgr.mq.rumqttd.consolePort</td><td>coremgr.mq.rumqttd.console-port</td><td>COREMGR_MQ_RUMQTTD_CONSOLE_PORT</td><td>18083</td><td>rumqttd management API port</td></tr>
@@ -568,14 +639,22 @@ GET. Enabling the data channel will record the API usage history.</li>
 <tr><td>data.db.mongodb.poolSize</td><td>data.db.mongodb.poolsize</td><td>DATA_DB_MONGODB_POOLSIZE</td><td></td><td>Maximum number of MongoDB connections</td></tr>
 <tr><td>data.db.sqlite.path</td><td>data.db.sqlite.path</td><td>DATA_DB_SQLITE_PATH</td><td>data.db</td><td>SQLite file location</td></tr>
 <tr><td>data.mqChannels.broker.url</td><td>data.mq-channels.broker.url</td><td>DATA_MQCHANNELS_BROKER_URL</td><td>amqp://localhost</td><td>Data message host</td></tr>
-<tr><td>data.mqChannels.broker.prefetch</td><td>data.mq-channels.broker.prefetch</td><td>DATA_MQCHANNELS_BROKER_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for data messages</td></tr>
+<tr><td>data.mqChannels.broker.prefetch</td><td>data.mq-channels.broker.prefetch</td><td>DATA_MQCHANNELS_BROKER_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for data messages</td></tr>
 <tr><td>data.mqChannels.broker.sharedPrefix</td><td>data.mq-channels.broker.sharedprefix</td><td>DATA_MQCHANNELS_BROKER_SHAREDPREFIX</td><td>$share/sylvia-iot-data/</td><td>MQTT shared subscription prefix</td></tr>
 <tr><td>data.mqChannels.coremgr.url</td><td>data.mq-channels.coremgr.url</td><td>DATA_MQCHANNELS_COREMGR_URL</td><td>amqp://localhost</td><td>Data message host</td></tr>
-<tr><td>data.mqChannels.coremgr.prefetch</td><td>data.mq-channels.coremgr.prefetch</td><td>DATA_MQCHANNELS_COREMGR_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for data messages</td></tr>
+<tr><td>data.mqChannels.coremgr.prefetch</td><td>data.mq-channels.coremgr.prefetch</td><td>DATA_MQCHANNELS_COREMGR_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for data messages</td></tr>
 <tr><td>data.mqChannels.coremgr.sharedPrefix</td><td>data.mq-channels.coremgr.sharedprefix</td><td>DATA_MQCHANNELS_COREMGR_SHAREDPREFIX</td><td>$share/sylvia-iot-data/</td><td>MQTT shared subscription prefix</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="detailed-explanation-4"><a class="header" href="#detailed-explanation-4">Detailed Explanation</a></h3>
+<ul>
+<li>MQ channels:
+<ul>
+<li><strong>prefetch</strong>: Please refer to the explanation in the <strong>Message Broker Service</strong> section.</li>
+</ul>
+</li>
+</ul>
 
                     </main>
 

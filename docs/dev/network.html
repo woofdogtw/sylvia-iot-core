@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "rust";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-5039d29c.js";
+            window.path_to_searchindex_js = "../searchindex-3047b89b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-1b1d87f7.js"></script>
@@ -191,6 +191,22 @@ timing of queues and related data.</p>
 defines the data content of the queues between the Broker and network services.</p>
 </li>
 <li>
+<p>Messages are in JSON or <a href="https://protobuf.dev/"><strong>Protocol Buffers</strong></a> format. See
+<a href="https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/doc/message.md#formats"><strong>Formats</strong></a>
+for details.</p>
+<ul>
+<li>The Broker sends messages in the <code>format</code> of the network (<code>json</code> by default), which can be
+changed by the HTTP API.</li>
+<li>The Broker detects the format of each received message by its content type (the AMQP
+<code>content-type</code> property or the MQTT 5 <code>Content Type</code> property). Messages without content type
+are JSON.</li>
+<li>The Protocol Buffers messages are defined in
+<a href="https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/proto/sylvia-iot-broker.proto"><strong>sylvia-iot-broker.proto</strong></a>.</li>
+<li>Messages may have the W3C <code>traceparent</code> header (AMQP headers or MQTT 5 user properties) to
+continue the traces of OpenTelemetry. Services can ignore it.</li>
+</ul>
+</li>
+<li>
 <p>Both data and control channels use unicast mode.</p>
 <ul>
 <li>AMQP properties:
@@ -204,8 +220,11 @@ defines the data content of the queues between the Broker and network services.<
 </li>
 <li>MQTT properties:
 <ul>
+<li>protocol version: 5</li>
 <li>QoS: 1 at the Broker side</li>
-<li>clean session: true at the Broker side</li>
+<li>clean start: true at the Broker side</li>
+<li>Services should connect with MQTT 5. The rumqttd embedded in coremgr only accepts MQTT 5
+connections.</li>
 </ul>
 </li>
 </ul>
@@ -224,9 +243,10 @@ too long.</li>
 </ul>
 </li>
 <li>
-<p>The size of an uplink data message (in compact JSON format) must not exceed 1032192 bytes
-(1 MiB - 16 KiB). The Broker reserves 16 KiB of the 1 MiB MQTT maximum packet size for the fields
-that it adds when forwarding the data. The Broker drops oversized data with a warning log.</p>
+<p>The size of an uplink data message (in compact JSON format, estimated for Protocol Buffers
+messages) must not exceed 1032192 bytes (1 MiB - 16 KiB). The Broker reserves 16 KiB of the
+1 MiB MQTT maximum packet size for the fields that it adds when forwarding the data. The Broker
+drops oversized data with a warning log.</p>
 </li>
 <li>
 <p>Rules regarding <code>result</code>:</p>
@@ -267,6 +287,8 @@ to use it:</p>
 AMQP/MQTT properties.</li>
 <li>Register an <code>EventHandler</code> to receive real-time updates when the queue status changes or data is
 delivered.</li>
+<li>The <code>format</code> of <code>Options</code> determines the format of messages sent to the Broker. Received
+messages are decoded by their content types.</li>
 <li>You can use <code>send_uldata()</code> and <code>send_dldata_result()</code> to send data to the Broker.</li>
 <li>When using MQTT, <code>send_uldata()</code> and <code>send_dldata_result()</code> return an error directly for the data
 that exceeds the MQTT maximum packet size (1 MiB).</li>

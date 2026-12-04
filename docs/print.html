@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "rust";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-5039d29c.js";
+            window.path_to_searchindex_js = "searchindex-3047b89b.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-1b1d87f7.js"></script>
@@ -311,8 +311,8 @@ sudo usermod -aG docker $USER
 </blockquote>
 <h2 id="install-mongodbrabbitmqemqx"><a class="header" href="#install-mongodbrabbitmqemqx">Install MongoDB、RabbitMQ、EMQX</a></h2>
 <p>Start the services (versions and data storage folders can be adjusted as needed):</p>
-<pre><code class="language-shell">export MONGODB_VER=8.2.2
-export RABBITMQ_VER=4.2.0
+<pre><code class="language-shell">export MONGODB_VER=9.0.8
+export RABBITMQ_VER=4.4.0
 export EMQX_VER=6.3.3
 
 export MONGODB_DIR=$HOME/db/mongodb
@@ -479,17 +479,20 @@ DEV_ID=$(./sylvia-iot-coremgr-cli -f config.json5 device add -u $UNIT_ID --netid
 <p>You can install mosquitto CLI with the following command:</p>
 <pre><code class="language-shell">sudo apt -y install mosquitto-clients
 </code></pre>
+<blockquote>
+<p>rumqttd only accepts MQTT 5 connections, so the following commands use <code>-V 5</code>.</p>
+</blockquote>
 <p>Open a shell to subscribe to the application topic (format:
 <code>broker.application.[unit-code].[app-code].uldata</code>):</p>
-<pre><code class="language-shell">mosquitto_sub -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
+<pre><code class="language-shell">mosquitto_sub -V 5 -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
 </code></pre>
 <p>Open another shell to simulate the network system sending device data (topic format:
 <code>broker.network.[unit-code].[net-code].uldata</code>):</p>
-<pre><code class="language-shell">mosquitto_pub -u test-net-mqtt -P password -t broker.network.demo.test-net-mqtt.uldata -m '{"time":"2023-07-08T06:55:02.000Z","networkAddr":"01000461","data":"74657374"}'
+<pre><code class="language-shell">mosquitto_pub -V 5 -u test-net-mqtt -P password -t broker.network.demo.test-net-mqtt.uldata -m '{"time":"2023-07-08T06:55:02.000Z","networkAddr":"01000461","data":"74657374"}'
 </code></pre>
 <p>At this point, you should see the following screen in the subscribed shell (the content may be
 slightly different):</p>
-<pre><code>$ mosquitto_sub -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
+<pre><code>$ mosquitto_sub -V 5 -u test-app-mqtt -P password -t broker.application.demo.test-app-mqtt.uldata
 {"dataId":"1688799672075-iJ4YQeQ5Lyv4","time":"2023-07-08T06:55:02.000Z","pub":"2023-07-08T07:01:12.075Z","deviceId":"1688798563252-aWcZVRML","networkId":"1688798370824-RwAbBDFh","networkCode":"test-net-mqtt","networkAddr":"01000461","isPublic":true,"profile":"","data":"74657374"}
 </code></pre>
 <p>If you see the data, congratulations! You have completed the basic use of Sylvia-IoT! (Congratulations! Achievement unlocked!
@@ -543,12 +546,21 @@ the CLI <strong>help</strong> command to view the supported options.</p>
 <tbody>
 <tr><td>log.level</td><td>log.level</td><td>LOG_LEVEL</td><td>info</td><td>Log level. Refer to example</td></tr>
 <tr><td>log.style</td><td>log.style</td><td>LOG_STYLE</td><td>json</td><td>Log style. Refer to example</td></tr>
+<tr><td>log.filter</td><td>log.filter</td><td>LOG_FILTER</td><td></td><td>Log filter. Replaces <code>log.level</code></td></tr>
 <tr><td>server.httpPort</td><td>log.httpport</td><td>SERVER_HTTP_PORT</td><td>1080</td><td>HTTP listening port</td></tr>
 <tr><td>server.httpsPort</td><td>log.httpsport</td><td>SERVER_HTTPS_PORT</td><td>1443</td><td>HTTPS listening port</td></tr>
 <tr><td>server.cacertFile</td><td>log.cacertfile</td><td>SERVER_CACERT_FILE</td><td></td><td>HTTPS root certificate file location</td></tr>
 <tr><td>server.certFile</td><td>log.certfile</td><td>SERVER_CERT_FILE</td><td></td><td>HTTPS certificate file location</td></tr>
 <tr><td>server.keyFile</td><td>log.keyfile</td><td>SERVER_KEY_FILE</td><td></td><td>HTTPS private key file location</td></tr>
 <tr><td>server.staticPath</td><td>log.static</td><td>SERVER_STATIC_PATH</td><td></td><td>Static files directory location</td></tr>
+<tr><td>client.connectTimeout</td><td>client.connecttimeout</td><td>CLIENT_CONNECT_TIMEOUT</td><td>10000</td><td>Connection timeout (milliseconds) of HTTP and message queue clients</td></tr>
+<tr><td>client.readTimeout</td><td>client.readtimeout</td><td>CLIENT_READ_TIMEOUT</td><td>30000</td><td>Idle timeout (milliseconds) between two reads of HTTP clients</td></tr>
+<tr><td>client.cacertFile</td><td>client.cacertfile</td><td>CLIENT_CACERT_FILE</td><td></td><td>CA certificate file location trusted by HTTP and message queue clients</td></tr>
+<tr><td>client.insecure</td><td>client.insecure</td><td>CLIENT_INSECURE</td><td>false</td><td>Skip server certificate verification of HTTP and message queue clients</td></tr>
+<tr><td>telemetry.endpoint</td><td>telemetry.endpoint</td><td>TELEMETRY_ENDPOINT</td><td></td><td>OTLP HTTP endpoint to export spans</td></tr>
+<tr><td>telemetry.apiSampleRatio</td><td>telemetry.apisampleratio</td><td>TELEMETRY_API_SAMPLE_RATIO</td><td>1.0</td><td>Sampling ratio of HTTP request spans</td></tr>
+<tr><td>telemetry.mqSampleRatio</td><td>telemetry.mqsampleratio</td><td>TELEMETRY_MQ_SAMPLE_RATIO</td><td>0.01</td><td>Sampling ratio of message queue spans</td></tr>
+<tr><td>telemetry.mqPropagation</td><td>telemetry.mqpropagation</td><td>TELEMETRY_MQ_PROPAGATION</td><td>true</td><td>Propagate the trace context with message queue headers</td></tr>
 </tbody>
 </table>
 </div>
@@ -556,6 +568,22 @@ the CLI <strong>help</strong> command to view the supported options.</p>
 <ul>
 <li>Root certificate is not currently used.</li>
 <li>Both certificate and private key must be used simultaneously to enable HTTPS service.</li>
+<li><code>client</code> applies to the HTTP clients (such as calling auth and broker APIs) and the message queue connections (<code>amqps</code> and <code>mqtts</code>) of all services.
+<ul>
+<li><code>client.cacertFile</code> is a PEM file. The certificates are trusted in addition to the system CA certificates. Use this for self-signed certificates.</li>
+<li><code>client.insecure</code> skips all server certificate verification. <strong>Use this for development and testing only</strong>.</li>
+<li>Without <code>client.cacertFile</code> and <code>client.insecure</code>, the clients use their default certificate verification.</li>
+</ul>
+</li>
+<li><code>log.filter</code> uses the <a href="https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html"><code>EnvFilter</code> syntax</a> such as <code>info,sylvia_iot_broker::libs::mq=debug</code>. Logs of third-party crates are printed only when <code>log.filter</code> is set.</li>
+<li>Logs contain <code>traceId</code> and <code>spanId</code> (<code>json</code>) or <code> trace=...</code> (<code>log4j</code>) in spans, so Grafana can link Loki logs and Tempo traces.</li>
+<li><code>telemetry</code> exports spans with OTLP over HTTP (such as Grafana Alloy or Tempo on port 4318). Spans are not exported without <code>telemetry.endpoint</code>.
+<ul>
+<li>HTTP requests and message queue messages use separate sampling ratios (0.0 to 1.0). Spans continue the sampling decisions of the traces from other services.</li>
+<li><code>telemetry.mqPropagation</code> adds the W3C <code>traceparent</code> header to messages (AMQP headers or MQTT 5 user properties) so traces continue across services.</li>
+</ul>
+</li>
+<li>Administrators can read and change <code>logFilter</code>, <code>apiSampleRatio</code>, <code>mqSampleRatio</code> and <code>mqPropagation</code> of a running process with <code>GET/PATCH /telemetry</code>. Like <code>/metrics</code>, there is one per process, so all services of a composite binary (<code>sylvia-iot-core</code>, router) share the same settings. Changes apply only to the process that receives the request and are lost after restarting.</li>
 </ul>
 <h2 id="api-scopes"><a class="header" href="#api-scopes">API Scopes</a></h2>
 <p>All APIs require access through registered clients and access tokens. Each token is associated with
@@ -581,9 +609,14 @@ provided in the <strong>Authentication Service</strong> section for more details
 <tr><td>auth.db.mongodb.database</td><td>auth.db.mongodb.database</td><td>AUTH_DB_MONGODB_DATABASE</td><td>auth</td><td>MongoDB database name</td></tr>
 <tr><td>auth.db.mongodb.poolSize</td><td>auth.db.mongodb.poolsize</td><td>AUTH_DB_MONGODB_POOLSIZE</td><td></td><td>Maximum number of MongoDB connections</td></tr>
 <tr><td>auth.db.sqlite.path</td><td>auth.db.sqlite.path</td><td>AUTH_DB_SQLITE_PATH</td><td>auth.db</td><td>SQLite file location</td></tr>
-<tr><td>auth.db.templates.login</td><td>auth.db.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Login page template file location</td></tr>
-<tr><td>auth.db.templates.grant</td><td>auth.db.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Authorization page template file location</td></tr>
-<tr><td>auth.db.apiScopes</td><td>auth.api-scopes</td><td>AUTH_API_SCOPES</td><td></td><td>API scope settings</td></tr>
+<tr><td>auth.templates.login</td><td>auth.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Login page template file location</td></tr>
+<tr><td>auth.templates.grant</td><td>auth.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Authorization page template file location</td></tr>
+<tr><td>auth.apiScopes</td><td>auth.api-scopes</td><td>AUTH_API_SCOPES</td><td></td><td>API scope settings</td></tr>
+<tr><td>auth.unverifiedUser.retention</td><td>auth.unverified-user.retention</td><td>AUTH_UNVERIFIED_USER_RETENTION</td><td>2592000</td><td>Seconds to keep expired unverified users before deleting them</td></tr>
+<tr><td>auth.unverifiedUser.interval</td><td>auth.unverified-user.interval</td><td>AUTH_UNVERIFIED_USER_INTERVAL</td><td>3600</td><td>Seconds between checks of expired unverified users</td></tr>
+<tr><td>auth.login.trustedProxies</td><td>auth.login.trusted-proxies</td><td>AUTH_LOGIN_TRUSTED_PROXIES</td><td></td><td>Trusted reverse proxies</td></tr>
+<tr><td>auth.login.accountMaxFailures</td><td>auth.login.account-max-failures</td><td>AUTH_LOGIN_ACCOUNT_MAX_FAILURES</td><td>5</td><td>Consecutive failures to lock an account, 0 to disable</td></tr>
+<tr><td>auth.login.ipMaxAttempts</td><td>auth.login.ip-max-attempts</td><td>AUTH_LOGIN_IP_MAX_ATTEMPTS</td><td>20</td><td>Maximum attempts of one IP address per minute, 0 to disable</td></tr>
 </tbody>
 </table>
 </div>
@@ -601,6 +634,38 @@ package).</li>
 </code></pre>
 </li>
 <li>For more details, please refer to <a href="#oauth2-authentication"><strong>OAuth2 Authentication</strong></a>.</li>
+</ul>
+</li>
+<li>Unverified users:
+<ul>
+<li>Users created with <code>expiredAt</code> are unverified until they are verified. Unverified users cannot
+log in.</li>
+<li>Unverified users whose <code>expiredAt</code> is older than <code>retention</code> seconds are deleted with their
+clients, tokens and login sessions. The check runs every <code>interval</code> seconds.</li>
+</ul>
+</li>
+<li>Login limits:
+<ul>
+<li>An account is locked after <code>accountMaxFailures</code> (default 5) consecutive failures. The lock
+time starts from 1 minute and doubles for each further failure, up to 1 hour. A successful
+login clears the failures.</li>
+<li>One IP address can try at most <code>ipMaxAttempts</code> (default 20) times per minute.</li>
+<li>Set <code>accountMaxFailures</code> or <code>ipMaxAttempts</code> to 0 to disable the limit.</li>
+<li>The login page shows “too many attempts” with <strong>429 Too Many Requests</strong> when the limit is
+reached, whether the account exists or not. Custom login templates can show the <code>error</code>
+variable.</li>
+<li>The counters are kept in memory of each instance.</li>
+</ul>
+</li>
+<li>Trusted proxies:
+<ul>
+<li>IP addresses or CIDR networks of reverse proxies, such as <code>["10.0.0.0/8", "127.0.0.1"]</code>.</li>
+<li>The client IP address is read from <code>X-Forwarded-For</code> only when the request comes from a
+trusted proxy. Otherwise, the peer address is used.</li>
+<li>Both command-line parameters and environment variables should use JSON strings. For example:
+<pre><code>--auth.login.trusted-proxies='["10.0.0.0/8"]'
+</code></pre>
+</li>
 </ul>
 </li>
 <li>API scopes
@@ -733,21 +798,21 @@ grant authorization to the client.</li>
 <tr><td>broker.cache.memory.device</td><td>broker.cache.memory.device</td><td>BROKER_CACHE_MEMORY_DEVICE</td><td>1,000,000</td><td>Memory cache size for devices</td></tr>
 <tr><td>broker.cache.memory.deviceRoute</td><td>broker.cache.memory.device-route</td><td>BROKER_CACHE_MEMORY_DEVICE_ROUTE</td><td>1,000,000</td><td>Memory cache size for device routes</td></tr>
 <tr><td>broker.cache.memory.networkRoute</td><td>broker.cache.memory.network-route</td><td>BROKER_CACHE_MEMORY_NETWORK_ROUTE</td><td>1,000,000</td><td>Memory cache size for network routes</td></tr>
-<tr><td>broker.mq.prefetch</td><td>broker.mq.prefetch</td><td>BROKER_MQ_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers</td></tr>
+<tr><td>broker.mq.prefetch</td><td>broker.mq.prefetch</td><td>BROKER_MQ_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers</td></tr>
 <tr><td>broker.mq.persistent</td><td>broker.mq.persistent</td><td>BROKER_MQ_PERSISTENT</td><td>false</td><td>Persistent message delivery for AMQP producers</td></tr>
 <tr><td>broker.mq.sharedPrefix</td><td>broker.mq.sharedprefix</td><td>BROKER_MQ_SHAREDPREFIX</td><td>$share/sylvia-iot-broker/</td><td>MQTT shared subscription prefix</td></tr>
 <tr><td>broker.mqChannels.unit.url</td><td>broker.mq-channels.unit.url</td><td>BROKER_MQCHANNELS_UNIT_URL</td><td>amqp://localhost</td><td>Unit control message host</td></tr>
-<tr><td>broker.mqChannels.unit.prefetch</td><td>broker.mq-channels.unit.prefetch</td><td>BROKER_MQCHANNELS_UNIT_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for unit control messages</td></tr>
+<tr><td>broker.mqChannels.unit.prefetch</td><td>broker.mq-channels.unit.prefetch</td><td>BROKER_MQCHANNELS_UNIT_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for unit control messages</td></tr>
 <tr><td>broker.mqChannels.application.url</td><td>broker.mq-channels.application.url</td><td>BROKER_MQCHANNELS_APPLICATION_URL</td><td>amqp://localhost</td><td>Application control message host</td></tr>
-<tr><td>broker.mqChannels.application.prefetch</td><td>broker.mq-channels.application.prefetch</td><td>BROKER_MQCHANNELS_APPLICATION_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for application control messages</td></tr>
+<tr><td>broker.mqChannels.application.prefetch</td><td>broker.mq-channels.application.prefetch</td><td>BROKER_MQCHANNELS_APPLICATION_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for application control messages</td></tr>
 <tr><td>broker.mqChannels.network.url</td><td>broker.mq-channels.network.url</td><td>BROKER_MQCHANNELS_NETWORK_URL</td><td>amqp://localhost</td><td>Network control message host</td></tr>
-<tr><td>broker.mqChannels.network.prefetch</td><td>broker.mq-channels.network.prefetch</td><td>BROKER_MQCHANNELS_NETWORK_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for network control messages</td></tr>
+<tr><td>broker.mqChannels.network.prefetch</td><td>broker.mq-channels.network.prefetch</td><td>BROKER_MQCHANNELS_NETWORK_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for network control messages</td></tr>
 <tr><td>broker.mqChannels.device.url</td><td>broker.mq-channels.device.url</td><td>BROKER_MQCHANNELS_DEVICE_URL</td><td>amqp://localhost</td><td>Device control message host</td></tr>
-<tr><td>broker.mqChannels.device.prefetch</td><td>broker.mq-channels.device.prefetch</td><td>BROKER_MQCHANNELS_DEVICE_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for device control messages</td></tr>
+<tr><td>broker.mqChannels.device.prefetch</td><td>broker.mq-channels.device.prefetch</td><td>BROKER_MQCHANNELS_DEVICE_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for device control messages</td></tr>
 <tr><td>broker.mqChannels.deviceRoute.url</td><td>broker.mq-channels.device-route.url</td><td>BROKER_MQCHANNELS_DEVICE_ROUTE_URL</td><td>amqp://localhost</td><td>Device route control message host</td></tr>
-<tr><td>broker.mqChannels.deviceRoute.prefetch</td><td>broker.mq-channels.device-route.prefetch</td><td>BROKER_MQCHANNELS_DEVICE_ROUTE_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for device route control messages</td></tr>
+<tr><td>broker.mqChannels.deviceRoute.prefetch</td><td>broker.mq-channels.device-route.prefetch</td><td>BROKER_MQCHANNELS_DEVICE_ROUTE_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for device route control messages</td></tr>
 <tr><td>broker.mqChannels.networkRoute.url</td><td>broker.mq-channels.network-route.url</td><td>BROKER_MQCHANNELS_NETWORK_ROUTE_URL</td><td>amqp://localhost</td><td>Network route control message host</td></tr>
-<tr><td>broker.mqChannels.networkRoute.prefetch</td><td>broker.mq-channels.network-route.prefetch</td><td>BROKER_MQCHANNELS_NETWORK_ROUTE_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for network route control messages</td></tr>
+<tr><td>broker.mqChannels.networkRoute.prefetch</td><td>broker.mq-channels.network-route.prefetch</td><td>BROKER_MQCHANNELS_NETWORK_ROUTE_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for network route control messages</td></tr>
 <tr><td>broker.mqChannels.data.url</td><td>broker.mq-channels.data.url</td><td>BROKER_MQCHANNELS_DATA_URL</td><td></td><td>Data message host</td></tr>
 <tr><td>broker.mqChannels.data.persistent</td><td>broker.mq-channels.data.persistent</td><td>BROKER_MQCHANNELS_DATA_PERSISTENT</td><td>false</td><td>Persistent delivery for data messages</td></tr>
 <tr><td>broker.db.apiScopes</td><td>broker.api-scopes</td><td>BROKER_API_SCOPES</td><td></td><td>API scope settings</td></tr>
@@ -778,6 +843,11 @@ API changes are made.
 <li>For relevant details, please refer to the <a href="#data-flow"><strong>Data Flow</strong></a> chapter.</li>
 </ul>
 </li>
+<li><strong>prefetch</strong> is the AMQP prefetch and the MQTT receive maximum, which is the maximum number
+of unacknowledged messages. The MQTT receive maximum is an option of a connection, so
+channels with the same URL and the same prefetch share one connection and the quota, and
+channels with different prefetch values use different connections. The message broker may
+also limit the value, such as <code>max_inflight</code> of EMQX.</li>
 </ul>
 </li>
 <li>
@@ -800,9 +870,13 @@ API changes are made.
 <tr><td>coremgr.mq.rabbitmq.ttl</td><td>coremgr.mq.rabbitmq.ttl</td><td>COREMGR_MQ_RABBITMQ_TTL</td><td></td><td>RabbitMQ default message TTL (seconds)</td></tr>
 <tr><td>coremgr.mq.rabbitmq.length</td><td>coremgr.mq.rabbitmq.length</td><td>COREMGR_MQ_RABBITMQ_LENGTH</td><td></td><td>RabbitMQ default maximum number of messages in queues</td></tr>
 <tr><td>coremgr.mq.rabbitmq.hosts</td><td>coremgr.mq.rabbitmq.hosts</td><td>COREMGR_MQ_RABBITMQ_HOSTS</td><td></td><td>RabbitMQ hosts that units can use</td></tr>
+<tr><td>coremgr.mq.rabbitmq.apiScheme</td><td>coremgr.mq.rabbitmq.apischeme</td><td>COREMGR_MQ_RABBITMQ_APISCHEME</td><td>http</td><td>RabbitMQ management API scheme (<code>http</code> or <code>https</code>)</td></tr>
+<tr><td>coremgr.mq.rabbitmq.apiPort</td><td>coremgr.mq.rabbitmq.apiport</td><td>COREMGR_MQ_RABBITMQ_APIPORT</td><td>15672</td><td>RabbitMQ management API port</td></tr>
 <tr><td>coremgr.mq.emqx.apiKey</td><td>coremgr.mq.emqx.apikey</td><td>COREMGR_MQ_EMQX_APIKEY</td><td></td><td>EMQX management API key</td></tr>
 <tr><td>coremgr.mq.emqx.apiSecret</td><td>coremgr.mq.emqx.apisecret</td><td>COREMGR_MQ_EMQX_APISECRET</td><td></td><td>EMQX management API secret</td></tr>
 <tr><td>coremgr.mq.emqx.hosts</td><td>coremgr.mq.emqx.hosts</td><td>COREMGR_MQ_EMQX_HOSTS</td><td></td><td>EMQX hosts that units can use</td></tr>
+<tr><td>coremgr.mq.emqx.apiScheme</td><td>coremgr.mq.emqx.apischeme</td><td>COREMGR_MQ_EMQX_APISCHEME</td><td>http</td><td>EMQX management API scheme (<code>http</code> or <code>https</code>)</td></tr>
+<tr><td>coremgr.mq.emqx.apiPort</td><td>coremgr.mq.emqx.apiport</td><td>COREMGR_MQ_EMQX_APIPORT</td><td>18083</td><td>EMQX management API port</td></tr>
 <tr><td>coremgr.mq.rumqttd.mqttPort</td><td>coremgr.mq.rumqttd.mqtt-port</td><td>COREMGR_MQ_RUMQTTD_MQTT_PORT</td><td>1883</td><td>rumqttd MQTT port</td></tr>
 <tr><td>coremgr.mq.rumqttd.mqttsPort</td><td>coremgr.mq.rumqttd.mqtts-port</td><td>COREMGR_MQ_RUMQTTD_MQTTS_PORT</td><td>8883</td><td>rumqttd MQTTS port</td></tr>
 <tr><td>coremgr.mq.rumqttd.consolePort</td><td>coremgr.mq.rumqttd.console-port</td><td>COREMGR_MQ_RUMQTTD_CONSOLE_PORT</td><td>18083</td><td>rumqttd management API port</td></tr>
@@ -889,14 +963,22 @@ GET. Enabling the data channel will record the API usage history.</li>
 <tr><td>data.db.mongodb.poolSize</td><td>data.db.mongodb.poolsize</td><td>DATA_DB_MONGODB_POOLSIZE</td><td></td><td>Maximum number of MongoDB connections</td></tr>
 <tr><td>data.db.sqlite.path</td><td>data.db.sqlite.path</td><td>DATA_DB_SQLITE_PATH</td><td>data.db</td><td>SQLite file location</td></tr>
 <tr><td>data.mqChannels.broker.url</td><td>data.mq-channels.broker.url</td><td>DATA_MQCHANNELS_BROKER_URL</td><td>amqp://localhost</td><td>Data message host</td></tr>
-<tr><td>data.mqChannels.broker.prefetch</td><td>data.mq-channels.broker.prefetch</td><td>DATA_MQCHANNELS_BROKER_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for data messages</td></tr>
+<tr><td>data.mqChannels.broker.prefetch</td><td>data.mq-channels.broker.prefetch</td><td>DATA_MQCHANNELS_BROKER_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for data messages</td></tr>
 <tr><td>data.mqChannels.broker.sharedPrefix</td><td>data.mq-channels.broker.sharedprefix</td><td>DATA_MQCHANNELS_BROKER_SHAREDPREFIX</td><td>$share/sylvia-iot-data/</td><td>MQTT shared subscription prefix</td></tr>
 <tr><td>data.mqChannels.coremgr.url</td><td>data.mq-channels.coremgr.url</td><td>DATA_MQCHANNELS_COREMGR_URL</td><td>amqp://localhost</td><td>Data message host</td></tr>
-<tr><td>data.mqChannels.coremgr.prefetch</td><td>data.mq-channels.coremgr.prefetch</td><td>DATA_MQCHANNELS_COREMGR_PREFETCH</td><td>100</td><td>Maximum number of AMQP consumers for data messages</td></tr>
+<tr><td>data.mqChannels.coremgr.prefetch</td><td>data.mq-channels.coremgr.prefetch</td><td>DATA_MQCHANNELS_COREMGR_PREFETCH</td><td>100</td><td>Maximum number of AMQP/MQTT consumers for data messages</td></tr>
 <tr><td>data.mqChannels.coremgr.sharedPrefix</td><td>data.mq-channels.coremgr.sharedprefix</td><td>DATA_MQCHANNELS_COREMGR_SHAREDPREFIX</td><td>$share/sylvia-iot-data/</td><td>MQTT shared subscription prefix</td></tr>
 </tbody>
 </table>
 </div>
+<h3 id="detailed-explanation-4"><a class="header" href="#detailed-explanation-4">Detailed Explanation</a></h3>
+<ul>
+<li>MQ channels:
+<ul>
+<li><strong>prefetch</strong>: Please refer to the explanation in the <strong>Message Broker Service</strong> section.</li>
+</ul>
+</li>
+</ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="internal-architecture"><a class="header" href="#internal-architecture">Internal Architecture</a></h1>
 <p>Chapter Contents:</p>
@@ -1395,10 +1477,18 @@ describe how to develop custom pages as needed.</p>
 <p>You can use <strong>coremgr-cli</strong> to obtain the token using the above information. If you want to create
 your own user account and client, you can do so using the CLI, or you can follow the details below.</p>
 <ul>
-<li>For user accounts, the password is hashed using a combination of <strong>salt</strong> and
-<a href="https://en.wikipedia.org/wiki/PBKDF2"><strong>PBKDF2</strong></a> encryption, with <strong>10000</strong> iterations.
-Replace salt and password with your specified salt and hashed password, respectively. Other fields
-can also be replaced with your specified values.</li>
+<li>For user accounts, the password is hashed with the <strong>salt</strong> using
+<a href="https://en.wikipedia.org/wiki/PBKDF2"><strong>PBKDF2</strong></a>-HMAC-SHA256 with <strong>600000</strong> iterations, in
+<code>$pbkdf2-sha256$i=600000$[hex-hash]</code> format. Replace <code>salt</code> and <code>password</code> with your specified
+salt and hashed password, respectively. Other fields can also be replaced with your specified
+values.
+<ul>
+<li>Legacy hashes without the prefix (10000 iterations) are still accepted and upgraded after the
+user logs in.</li>
+<li>The user can log in only when <code>verifiedAt</code> is set and the account is neither disabled
+(<code>disabledAt</code>) nor expired (<code>expiredAt</code>).</li>
+</ul>
+</li>
 <li>For clients, replace <code>clientId</code> and <code>redirectUri</code>. The redirect URI should be set to the client’s
 address.
 If your service needs to be accessed through <strong>http://localhost</strong> or
@@ -1406,11 +1496,29 @@ If your service needs to be accessed through <strong>http://localhost</strong> o
 <strong>/network/redirect</strong>, you can set the redirect URI as
 <code>["http://localhost/network/redirect","https://network.example.com/network/redirect"]</code>.</li>
 </ul>
+<h2 id="pkce"><a class="header" href="#pkce">PKCE</a></h2>
+<p>All clients must use <a href="https://www.rfc-editor.org/rfc/rfc7636"><strong>PKCE</strong></a> (Proof Key for Code
+Exchange) with the <code>S256</code> method in the authorization code flow, including clients with secrets.
+For each login, the client generates a random <code>code_verifier</code>, sends its hash <code>code_challenge</code> when
+starting the flow, and sends the <code>code_verifier</code> when exchanging the authorization code for the
+token. Someone who steals the authorization code cannot get the token without the <code>code_verifier</code>.</p>
+<ul>
+<li><code>code_verifier</code>: 43 to 128 characters of <code>A-Z</code>, <code>a-z</code>, <code>0-9</code>, <code>-</code>, <code>.</code>, <code>_</code> and <code>~</code>, such as 32
+random bytes in base64url without padding.</li>
+<li><code>code_challenge</code>: <code>BASE64URL(SHA256(code_verifier))</code> without padding.</li>
+</ul>
+<p>You can generate them with openssl:</p>
+<pre><code class="language-shell">CODE_VERIFIER=$(openssl rand -base64 32 | tr '+/' '-_' | tr -d '=')
+CODE_CHALLENGE=$(printf '%s' "$CODE_VERIFIER" | openssl dgst -sha256 -binary | openssl base64 | tr '+/' '-_' | tr -d '=')
+</code></pre>
+<p>The following examples use the values in RFC 7636: the <code>code_verifier</code>
+<code>dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk</code> and the <code>code_challenge</code>
+<code>E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM</code>. Use new values for each login in your applications.</p>
 <h2 id="using-browser-and-curl"><a class="header" href="#using-browser-and-curl">Using Browser and Curl</a></h2>
 <p>Here, we will explain how to log in with your account credentials and obtain a session ID to access
 the authorization page and obtain the token. The following examples use the user account and client
 created in the <a href="#quick-start"><strong>Quick Start</strong></a> guide.</p>
-<p>Open your browser and enter the URL <code>http://localhost:1080/auth/oauth2/auth?response_type=code&amp;redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&amp;client_id=public</code></p>
+<p>Open your browser and enter the URL <code>http://localhost:1080/auth/oauth2/auth?response_type=code&amp;redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&amp;client_id=public&amp;code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&amp;code_challenge_method=S256</code></p>
 <p>Enter your account credentials. If you are redirected to the authorization page, it means you have
 successfully logged in. The page will display the API scopes required by this client. If you agree,
 click the <strong>Accept</strong> button. After that, the URL in the browser will look like the following (your
@@ -1419,7 +1527,7 @@ content will be slightly different):</p>
 </code></pre>
 <p>The <code>code</code> in the URL is the authorization code. You need to use the curl command within 30 seconds
 to obtain the token:</p>
-<pre><code class="language-shell">curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&amp;code=62a801a7d6ceaf2d1018cbac60a6b3d1744295016214bfec6214397d73368278&amp;redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&amp;client_id=public'
+<pre><code class="language-shell">curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&amp;code=62a801a7d6ceaf2d1018cbac60a6b3d1744295016214bfec6214397d73368278&amp;redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&amp;client_id=public&amp;code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 </code></pre>
 <p>If you see the following message, it means you have obtained the token (your content will be
 slightly different):</p>
@@ -1428,20 +1536,20 @@ slightly different):</p>
 <h2 id="using-curl"><a class="header" href="#using-curl">Using Curl</a></h2>
 <p>If you want to use the curl command to assist with your program development, you can follow these
 steps. First, use the following command to log in and obtain the session ID:</p>
-<pre><code class="language-shell">curl -v -X POST http://localhost:1080/auth/oauth2/login -d 'state=response_type%3Dcode%26client_id%3Dpublic%26redirect_uri%3Dhttp%253A%252F%252Flocalhost%253A1080%252Fauth%252Foauth2%252Fredirect&amp;account=admin&amp;password=admin'
+<pre><code class="language-shell">curl -v -X POST http://localhost:1080/auth/oauth2/login -d 'state=response_type%3Dcode%26client_id%3Dpublic%26redirect_uri%3Dhttp%253A%252F%252Flocalhost%253A1080%252Fauth%252Foauth2%252Fredirect%26code_challenge%3DE9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM%26code_challenge_method%3DS256&amp;account=admin&amp;password=admin'
 </code></pre>
 <p>If you see the response like this (your content will be slightly different):</p>
 <pre><code>&lt; HTTP/1.1 302 Found
 &lt; content-length: 0
 &lt; access-control-allow-credentials: true
-&lt; location: /auth/oauth2/authorize?response_type=code&amp;client_id=public&amp;redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&amp;session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a
+&lt; location: /auth/oauth2/authorize?response_type=code&amp;client_id=public&amp;redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&amp;code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&amp;code_challenge_method=S256&amp;session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a
 &lt; vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 &lt; access-control-expose-headers: location
 &lt; date: Sat, 15 Jul 2023 04:25:21 GMT
 </code></pre>
 <p>Keep the content of <code>session_id</code> from the <strong>location</strong> field and use it in the next HTTP request
 within 60 seconds:</p>
-<pre><code class="language-shell">curl -v -X POST http://localhost:1080/auth/oauth2/authorize -d 'allow=yes&amp;session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a&amp;client_id=public&amp;response_type=code&amp;redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect'
+<pre><code class="language-shell">curl -v -X POST http://localhost:1080/auth/oauth2/authorize -d 'allow=yes&amp;session_id=6643a450b4d678f7d0223fde9e118a2733f1958aa3fc55d616ec278e83d7a06a&amp;client_id=public&amp;response_type=code&amp;redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&amp;code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&amp;code_challenge_method=S256'
 </code></pre>
 <p>If you see the response like this (your content will be slightly different):</p>
 <pre><code>&lt; HTTP/1.1 302 Found
@@ -1454,7 +1562,7 @@ within 60 seconds:</p>
 </code></pre>
 <p>The <code>code</code> in the <strong>location</strong> field is the authorization code. You need to use the curl command
 within 30 seconds to obtain the token:</p>
-<pre><code class="language-shell">curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&amp;code=eee02ae34b6c93f955ebf244bccec2b7e6534e1a8dc451a2ed92a790be7b14bb&amp;redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&amp;client_id=public'
+<pre><code class="language-shell">curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorization_code&amp;code=eee02ae34b6c93f955ebf244bccec2b7e6534e1a8dc451a2ed92a790be7b14bb&amp;redirect_uri=http%3A%2F%2Flocalhost%3A1080%2Fauth%2Foauth2%2Fredirect&amp;client_id=public&amp;code_verifier=dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
 </code></pre>
 <p>If you see the following message, it means you have obtained the token (your content will be
 slightly different):</p>
@@ -1474,8 +1582,12 @@ slightly different):</p>
 <li><code>scope</code>: (<strong>Optional</strong>) The requested scope of access.</li>
 <li><code>state</code>: (<strong>Optional</strong>) Will be included when receiving the authorization code. Generally
 used to retain the previous page information for returning after login.</li>
+<li><code>code_challenge</code>: The PKCE code challenge.</li>
+<li><code>code_challenge_method</code>: Must be <code>S256</code>.</li>
 </ul>
 </li>
+<li>Redirects with the <code>invalid_request</code> error if <code>code_challenge</code> is missing or
+<code>code_challenge_method</code> is not <code>S256</code>.</li>
 </ul>
 </li>
 <li><code>GET /auth/oauth2/login</code>
@@ -1505,6 +1617,9 @@ component (webview).</li>
 <li><code>state</code>: Content of the state from the previous step.</li>
 </ul>
 </li>
+<li>Login attempts are limited by account and IP address. The endpoint responds
+<code>429 Too Many Requests</code> with the login page when exceeding the limits. See <code>auth.login</code> in
+the <a href="#configuration"><strong>Configuration File</strong></a>.</li>
 </ul>
 </li>
 <li><code>GET /auth/oauth2/authorize</code>
@@ -1544,12 +1659,22 @@ the address specified by the client whether successful or failed.</li>
 <li>Authenticates the client information and authorization code, and generates the access token.</li>
 <li>HTTP body parameters:
 <ul>
-<li><code>grant_type</code>: Must be <code>authorization_code</code>.</li>
-<li><code>code</code>: The value of the authorization code.</li>
-<li><code>redirect_uri</code>: The redirect URI of the client.</li>
-<li><code>client_id</code>: Client identifier.</li>
+<li><code>grant_type</code>: <code>authorization_code</code>, or <code>client_credentials</code> for the client credentials
+grant.</li>
+<li><code>code</code>: The value of the authorization code. For <code>authorization_code</code> only.</li>
+<li><code>redirect_uri</code>: The redirect URI of the client. For <code>authorization_code</code> only.</li>
+<li><code>code_verifier</code>: The PKCE code verifier of the <code>code_challenge</code>. For
+<code>authorization_code</code> only.</li>
+<li><code>client_id</code>: Client identifier. For clients without secrets.</li>
+<li><code>scope</code>: (<strong>Optional</strong>) The requested scopes of access. For <code>client_credentials</code> only.</li>
 </ul>
 </li>
+<li>Clients with secrets must use HTTP Basic authentication (<code>Authorization: Basic</code> with
+<code>client_id:client_secret</code>) instead of <code>client_id</code>.</li>
+<li>The endpoint responds the <code>invalid_request</code> error if the <code>code_verifier</code> is missing or does
+not match the <code>code_challenge</code>.</li>
+<li>The client credentials grant requires a client with a secret. The token is issued to the
+owner of the client without a refresh token.</li>
 <li>Response content:
 <ul>
 <li><code>access_token</code>: The access token to access the Sylvia-IoT HTTP APIs.</li>
@@ -1590,6 +1715,8 @@ corresponds to the information from the <code>GET /auth</code> endpoint.</li>
 </li>
 <li><code>state</code>: When <code>GET /auth</code> is successful, <strong>sylvia-iot-auth</strong> generates the state content and
 includes it in the template.</li>
+<li><code>error</code>: (optional) The error message such as “too many attempts” when login attempts exceed
+the limits. It is undefined otherwise.</li>
 </ul>
 <p>For the client authorization page, please reserve the following variables:</p>
 <ul>
@@ -1601,13 +1728,18 @@ corresponds to the information from the <code>POST /login</code> endpoint.</li>
 </ul>
 </li>
 <li>Other parameters should be referred to as described in the <code>GET /auth/oauth2/authorize</code> endpoint
-section.</li>
+section.
+<ul>
+<li><code>code_challenge</code> and <code>code_challenge_method</code> must be posted with other parameters. Templates
+of previous versions need to add them.</li>
+</ul>
+</li>
 </ul>
 <p>You can choose to implement the login or authorization web page content and provide the following
 parameters in the <a href="#configuration"><strong>Configuration File</strong></a>:</p>
 <ul>
-<li><code>auth.db.templates.login</code>: The file path to the login page template.</li>
-<li><code>auth.db.templates.grant</code>: The file path to the authorization page template.</li>
+<li><code>auth.templates.login</code>: The file path to the login page template.</li>
+<li><code>auth.templates.grant</code>: The file path to the authorization page template.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="network-services"><a class="header" href="#network-services">Network Services</a></h1>
@@ -1627,6 +1759,22 @@ timing of queues and related data.</p>
 defines the data content of the queues between the Broker and network services.</p>
 </li>
 <li>
+<p>Messages are in JSON or <a href="https://protobuf.dev/"><strong>Protocol Buffers</strong></a> format. See
+<a href="https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/doc/message.md#formats"><strong>Formats</strong></a>
+for details.</p>
+<ul>
+<li>The Broker sends messages in the <code>format</code> of the network (<code>json</code> by default), which can be
+changed by the HTTP API.</li>
+<li>The Broker detects the format of each received message by its content type (the AMQP
+<code>content-type</code> property or the MQTT 5 <code>Content Type</code> property). Messages without content type
+are JSON.</li>
+<li>The Protocol Buffers messages are defined in
+<a href="https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/proto/sylvia-iot-broker.proto"><strong>sylvia-iot-broker.proto</strong></a>.</li>
+<li>Messages may have the W3C <code>traceparent</code> header (AMQP headers or MQTT 5 user properties) to
+continue the traces of OpenTelemetry. Services can ignore it.</li>
+</ul>
+</li>
+<li>
 <p>Both data and control channels use unicast mode.</p>
 <ul>
 <li>AMQP properties:
@@ -1640,8 +1788,11 @@ defines the data content of the queues between the Broker and network services.<
 </li>
 <li>MQTT properties:
 <ul>
+<li>protocol version: 5</li>
 <li>QoS: 1 at the Broker side</li>
-<li>clean session: true at the Broker side</li>
+<li>clean start: true at the Broker side</li>
+<li>Services should connect with MQTT 5. The rumqttd embedded in coremgr only accepts MQTT 5
+connections.</li>
 </ul>
 </li>
 </ul>
@@ -1660,9 +1811,10 @@ too long.</li>
 </ul>
 </li>
 <li>
-<p>The size of an uplink data message (in compact JSON format) must not exceed 1032192 bytes
-(1 MiB - 16 KiB). The Broker reserves 16 KiB of the 1 MiB MQTT maximum packet size for the fields
-that it adds when forwarding the data. The Broker drops oversized data with a warning log.</p>
+<p>The size of an uplink data message (in compact JSON format, estimated for Protocol Buffers
+messages) must not exceed 1032192 bytes (1 MiB - 16 KiB). The Broker reserves 16 KiB of the
+1 MiB MQTT maximum packet size for the fields that it adds when forwarding the data. The Broker
+drops oversized data with a warning log.</p>
 </li>
 <li>
 <p>Rules regarding <code>result</code>:</p>
@@ -1703,13 +1855,15 @@ to use it:</p>
 AMQP/MQTT properties.</li>
 <li>Register an <code>EventHandler</code> to receive real-time updates when the queue status changes or data is
 delivered.</li>
+<li>The <code>format</code> of <code>Options</code> determines the format of messages sent to the Broker. Received
+messages are decoded by their content types.</li>
 <li>You can use <code>send_uldata()</code> and <code>send_dldata_result()</code> to send data to the Broker.</li>
 <li>When using MQTT, <code>send_uldata()</code> and <code>send_dldata_result()</code> return an error directly for the data
 that exceeds the MQTT maximum packet size (1 MiB).</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="application-services"><a class="header" href="#application-services">Application Services</a></h1>
-<p>This chapter provides a brief overview of key points in developing network services, including:</p>
+<p>This chapter provides a brief overview of key points in developing application services, including:</p>
 <ul>
 <li>Data Channel</li>
 <li>Using the <a href="https://crates.io/crates/sylvia-iot-sdk"><strong>SDK</strong></a> to connect channels in Rust</li>
@@ -1721,6 +1875,21 @@ timing of queues and related data.</p>
 <ul>
 <li><a href="https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/doc/message.md#between-broker-and-application"><strong>This document</strong></a>
 defines the data content of the queues between the Broker and application services.</li>
+<li>Messages are in JSON or <a href="https://protobuf.dev/"><strong>Protocol Buffers</strong></a> format. See
+<a href="https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/doc/message.md#formats"><strong>Formats</strong></a>
+for details.
+<ul>
+<li>The Broker sends messages in the <code>format</code> of the application (<code>json</code> by default), which can be
+changed by the HTTP API.</li>
+<li>The Broker detects the format of each received message by its content type (the AMQP
+<code>content-type</code> property or the MQTT 5 <code>Content Type</code> property). Messages without content type
+are JSON.</li>
+<li>The Protocol Buffers messages are defined in
+<a href="https://github.com/woofdogtw/sylvia-iot-core/blob/main/sylvia-iot-broker/proto/sylvia-iot-broker.proto"><strong>sylvia-iot-broker.proto</strong></a>.</li>
+<li>Messages may have the W3C <code>traceparent</code> header (AMQP headers or MQTT 5 user properties) to
+continue the traces of OpenTelemetry. Services can ignore it.</li>
+</ul>
+</li>
 <li>Data channels use unicast mode.
 <ul>
 <li>AMQP properties:
@@ -1734,8 +1903,11 @@ defines the data content of the queues between the Broker and application servic
 </li>
 <li>MQTT properties:
 <ul>
+<li>protocol version: 5</li>
 <li>QoS: 1 at the Broker side</li>
-<li>clean session: true at the Broker side</li>
+<li>clean start: true at the Broker side</li>
+<li>Services should connect with MQTT 5. The rumqttd embedded in coremgr only accepts MQTT 5
+connections.</li>
 </ul>
 </li>
 </ul>
@@ -1759,10 +1931,10 @@ this approach to prevent application services from sending data arbitrarily to d
 not belong to their own unit.</li>
 </ul>
 </li>
-<li>The size of a downlink data message (in compact JSON format) must not exceed 1032192 bytes
-(1 MiB - 16 KiB). The Broker reserves 16 KiB of the 1 MiB MQTT maximum packet size for the fields
-that it adds when forwarding the data. Oversized data will be responded with the <code>err_param</code>
-error in <code>dldata-resp</code>.</li>
+<li>The size of a downlink data message (in compact JSON format, estimated for Protocol Buffers
+messages) must not exceed 1032192 bytes (1 MiB - 16 KiB). The Broker reserves 16 KiB of the
+1 MiB MQTT maximum packet size for the fields that it adds when forwarding the data. Oversized
+data will be responded with the <code>err_param</code> error in <code>dldata-resp</code>.</li>
 <li>Currently, the control channel is not supported. Changes to devices must rely on application
 services to request the Sylvia-IoT HTTP APIs or manage the list of devices themselves.</li>
 </ul>
@@ -1777,6 +1949,8 @@ to use it:</p>
 AMQP/MQTT properties.</li>
 <li>Register an <code>EventHandler</code> to receive real-time updates when the queue status changes or data is
 delivered.</li>
+<li>The <code>format</code> of <code>Options</code> determines the format of messages sent to the Broker. Received
+messages are decoded by their content types.</li>
 <li>You can use <code>send_dldata()</code> to send data to the Broker.</li>
 <li>When using MQTT, <code>send_dldata()</code> returns an error directly for the data that exceeds the MQTT
 maximum packet size (1 MiB).</li>
