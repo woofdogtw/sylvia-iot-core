@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 - TBD
+## 0.5.0 - 2026-12-04
 
 ### Added
 
@@ -52,6 +52,7 @@
 
 ### Changed
 
+- Update dependencies.
 - **OpenTelemetry**: Logs are printed with `tracing` instead of `log4rs` in the same `json` and `log4j` formats. Logs of third-party crates that use `log` are forwarded to `tracing`.
   - **general-mq**: `send_msg()` and `check_msg_size()` take `MsgProps` of the message. The MQTT packet size includes the content type and user properties.
   - **sylvia-iot-corelib**: `logger::init()` takes the telemetry configuration and the HTTP client to export spans, and prints the error instead of panicking when a logger has been set.

@@ -28,8 +28,8 @@ sudo usermod -aG docker $USER
 Start the services (versions and data storage folders can be adjusted as needed):
 
 ```shell
-export MONGODB_VER=8.2.2
-export RABBITMQ_VER=4.2.0
+export MONGODB_VER=9.0.8
+export RABBITMQ_VER=4.4.0
 export EMQX_VER=6.3.3
 
 export MONGODB_DIR=$HOME/db/mongodb
