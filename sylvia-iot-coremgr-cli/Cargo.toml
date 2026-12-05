@@ -34,7 +34,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_urlencoded = "0.7.1"
 sha2 = "0.11.3"
-sylvia-iot-corelib = "0.5.0"
+sylvia-iot-corelib = "0.5.1"
 tokio = { version = "1.54.1", features = [
     "io-util",
     "macros",
