@@ -87,6 +87,7 @@ async fn main() -> std::io::Result<()> {
     let auth_state = match auth_routes::new_state("/auth", &conf.auth).await {
         Err(e) => {
             error!("[{}] new routes state error: {}", FN_NAME, e);
+            telemetry::shutdown();
             return Ok(());
         }
         Ok(state) => state,
@@ -94,6 +95,7 @@ async fn main() -> std::io::Result<()> {
     let broker_state = match broker_routes::new_state("/broker", &conf.broker, &conf.client).await {
         Err(e) => {
             error!("[{}] new routes state error: {}", FN_NAME, e);
+            telemetry::shutdown();
             return Ok(());
         }
         Ok(state) => state,
@@ -102,6 +104,7 @@ async fn main() -> std::io::Result<()> {
         match coremgr_routes::new_state("/coremgr", &conf.coremgr, &conf.client).await {
             Err(e) => {
                 error!("[{}] new routes state error: {}", FN_NAME, e);
+                telemetry::shutdown();
                 return Ok(());
             }
             Ok(state) => state,
@@ -109,6 +112,7 @@ async fn main() -> std::io::Result<()> {
     let data_state = match data_routes::new_state("/data", &conf.data, &conf.client).await {
         Err(e) => {
             error!("[{}] new routes state error: {}", FN_NAME, e);
+            telemetry::shutdown();
             return Ok(());
         }
         Ok(state) => state,
@@ -116,6 +120,7 @@ async fn main() -> std::io::Result<()> {
     let router_state = match routes::new_state("/router", &conf.router, &conf.client).await {
         Err(e) => {
             error!("[{}] new routes state error: {}", FN_NAME, e);
+            telemetry::shutdown();
             return Ok(());
         }
         Ok(state) => state,
@@ -167,12 +172,14 @@ async fn main() -> std::io::Result<()> {
     if let Some(cert_file) = conf.server.cert_file.as_ref() {
         if let Some(key_file) = conf.server.key_file.as_ref() {
             if let Err(_e) = rustls::crypto::aws_lc_rs::default_provider().install_default() {
-                error!("[{}] init crypto erorr", FN_NAME);
+                error!("[{}] init crypto error", FN_NAME);
+                telemetry::shutdown();
                 return Ok(());
             }
             let config = match RustlsConfig::from_pem_file(cert_file, key_file).await {
                 Err(e) => {
                     error!("[{}] read cert/key error: {}", FN_NAME, e);
+                    telemetry::shutdown();
                     return Ok(());
                 }
                 Ok(config) => config,
@@ -199,6 +206,7 @@ async fn main() -> std::io::Result<()> {
                 FN_NAME, PROJ_NAME, PROJ_VER
             );
             let _ = tokio::join!(http_serv, https_serv);
+            telemetry::shutdown();
             return Ok(());
         }
     }
@@ -206,6 +214,7 @@ async fn main() -> std::io::Result<()> {
     let listener = match TcpListener::bind(http_addr).await {
         Err(e) => {
             error!("[{}] bind addr {} error: {}", FN_NAME, http_addr, e);
+            telemetry::shutdown();
             return Ok(());
         }
         Ok(listener) => listener,
@@ -221,6 +230,7 @@ async fn main() -> std::io::Result<()> {
     .await
     {
         error!("[{}] launch server error: {}", FN_NAME, e);
+        telemetry::shutdown();
         return Ok(());
     }
     telemetry::shutdown();

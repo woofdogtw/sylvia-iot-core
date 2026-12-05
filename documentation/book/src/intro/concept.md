@@ -36,7 +36,7 @@ Currently, Sylvia-IoT supports the following protocols for message transmission 
 and networks:
 
 - AMQP 0-9-1
-- MQTT 3.1.1
+- MQTT 5
 
 Any message queuing model with explicit names (excluding wildcards) can be supported, such as AMQP
 1.0, Apache Kafka, NATS, etc. However, topic publish/subscribe, broadcast, and multicast modes are

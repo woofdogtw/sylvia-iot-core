@@ -30,7 +30,7 @@ Sylvia-IoT 提供了 HTTP API 管理以下實體：
 目前 Sylvia-IoT 支援以下協定，和應用與網路進行訊息傳輸：
 
 - AMQP 0-9-1
-- MQTT 3.1.1
+- MQTT 5
 
 只要能符合明確名稱（不含萬用字元）的消息佇列模式（message queuing model）都可以支援。比如 AMQP 1.0、Apache Kafka、NATS 等。
 目前還不支援主題式發布訂閱（topic publish/subscribe）或廣播（broadcast）、多播（multicast）的模式。

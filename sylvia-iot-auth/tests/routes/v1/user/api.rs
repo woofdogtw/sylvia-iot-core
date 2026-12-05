@@ -1723,7 +1723,7 @@ fn test_post_admin(
     let app = Router::new().merge(routes::new_service(&state));
     let server = TestServer::new(app);
 
-    let time_before = Timestamp::now();
+    let time_before = timestamp::now_ms();
     let req = server
         .post("/auth/api/v1/user")
         .add_header(
