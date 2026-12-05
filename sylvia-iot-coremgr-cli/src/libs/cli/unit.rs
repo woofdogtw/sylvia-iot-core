@@ -117,6 +117,17 @@ struct GetResData {
     member_ids: Vec<String>,
     name: String,
     info: Map<String, Value>,
+    /// Only for getting one unit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    members: Option<Vec<GetResMember>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct GetResMember {
+    #[serde(rename = "userId")]
+    user_id: String,
+    account: Option<String>,
+    name: Option<String>,
 }
 
 #[derive(Serialize)]

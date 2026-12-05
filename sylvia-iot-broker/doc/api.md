@@ -440,7 +440,45 @@ Get the specified unit information.
 
 - **200 OK**:
 
-    - *object* `data`: An object that contains the unit information. See [Unit APIs - Unit list](#get_unit_list).
+    - *object* `data`: An object that contains the unit information. See [Unit APIs - Unit list](#get_unit_list). Additional fields are:
+        - *object[]* `members`: Accounts and names of members in the order of `memberIds`. They are recorded when members create, join or view units, or when administrators and managers specify them. The values are `null` until then.
+            - *string* `userId`: The user ID.
+            - *string | null* `account`: The account.
+            - *string | null* `name`: The name.
+
+    - **Example**
+
+        ```json
+        {
+            "data": {
+                "unitId": "1640923958516-qvdFNpOV",
+                "code": "sylvia",
+                "createdAt": "2021-12-31T04:12:38.516Z",
+                "modifiedAt": "2021-12-31T04:12:38.516Z",
+                "ownerId": "1640921188987-x51FTVPD",
+                "memberIds": [
+                    "1640921188987-x51FTVPD",
+                    "1641003827053-c2e84RJO"
+                ],
+                "name": "Sylvia unit",
+                "info": {
+                    "address": "Mt. Sylvia"
+                },
+                "members": [
+                    {
+                        "userId": "1640921188987-x51FTVPD",
+                        "account": "owner@example.com",
+                        "name": "Owner"
+                    },
+                    {
+                        "userId": "1641003827053-c2e84RJO",
+                        "account": null,
+                        "name": null
+                    }
+                ]
+            }
+        }
+        ```
 
 - **400, 401, 403, 500, 503**: See [Notes](#notes).
 - **404 Not Found**: The specified unit does not exist.

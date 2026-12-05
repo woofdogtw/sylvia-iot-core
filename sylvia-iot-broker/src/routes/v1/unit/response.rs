@@ -29,7 +29,7 @@ pub struct GetUnitList {
 
 #[derive(Serialize)]
 pub struct GetUnit {
-    pub data: GetUnitData,
+    pub data: GetUnitDetail,
 }
 
 #[derive(Serialize)]
@@ -47,6 +47,21 @@ pub struct GetUnitData {
     pub member_ids: Vec<String>,
     pub name: String,
     pub info: Map<String, Value>,
+}
+
+#[derive(Serialize)]
+pub struct GetUnitDetail {
+    #[serde(flatten)]
+    pub unit: GetUnitData,
+    pub members: Vec<GetUnitMember>,
+}
+
+#[derive(Serialize)]
+pub struct GetUnitMember {
+    #[serde(rename = "userId")]
+    pub user_id: String,
+    pub account: Option<String>,
+    pub name: Option<String>,
 }
 
 #[derive(Serialize)]

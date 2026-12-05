@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.2 - 2026-12-05
+
+### Added
+
+- **Accounts of unit members**: Unit owners and members can see accounts and names of members, which are recorded when members create, join or view units.
+  - **sylvia-iot-broker**: Add `members` (user IDs, accounts and names) to `GET /unit/{unitId}`. Snapshots are stored in the new `member` table/collection, and `DELETE /unit/member/{userId}` deletes them.
+  - **sylvia-iot-coremgr-cli**: `unit get` shows `members`.
+
+### Fixed
+
+- **Documents**: Add unit invitations to the schema document of **sylvia-iot-broker**.
+
 ## 0.5.1 - 2026-12-05
 
 ### Added
