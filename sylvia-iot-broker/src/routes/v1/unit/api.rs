@@ -41,6 +41,7 @@ use super::{
         super::{ErrReq, State as AppState, middleware::GetTokenInfoData},
         lib::{check_unit, gen_mgr_key},
     },
+    member::{refresh_member, save_member},
     request, response,
 };
 use crate::{
@@ -92,6 +93,18 @@ struct CtrlSenderHandler;
 
 struct CtrlReceiverHandler {
     cache: Option<Arc<dyn Cache>>,
+}
+
+/// The response of `GET /api/v1/user/{userId}` of the auth service.
+#[derive(Deserialize)]
+struct GetUserRes {
+    data: UserInfo,
+}
+
+#[derive(Deserialize)]
+struct UserInfo {
+    account: String,
+    name: String,
 }
 
 impl CtrlMsgOp {
@@ -232,6 +245,7 @@ pub async fn post_unit(
             "`code` must be [A-Za-z0-9]{1}[A-Za-z0-9-_]*".to_string(),
         )));
     }
+    let mut owner_info = None;
     let owner_id = match body.data.owner_id.as_ref() {
         None => user_id,
         Some(owner_id) => {
@@ -241,18 +255,18 @@ pub async fn post_unit(
                         "`ownerId` must with at least one character".to_string(),
                     )));
                 }
-                match check_user(FN_NAME, token, owner_id.as_str(), &state).await {
-                    Err(e) => return Err(e),
-                    Ok(result) => match result {
-                        false => {
-                            return Err(ErrResp::Custom(
-                                ErrReq::OWNER_NOT_EXIST.0,
-                                ErrReq::OWNER_NOT_EXIST.1,
-                                None,
-                            ));
-                        }
-                        true => owner_id.as_str(),
-                    },
+                match check_user(FN_NAME, token, owner_id.as_str(), &state).await? {
+                    None => {
+                        return Err(ErrResp::Custom(
+                            ErrReq::OWNER_NOT_EXIST.0,
+                            ErrReq::OWNER_NOT_EXIST.1,
+                            None,
+                        ));
+                    }
+                    Some(info) => {
+                        owner_info = Some(info);
+                        owner_id.as_str()
+                    }
                 }
             } else {
                 user_id
@@ -310,6 +324,17 @@ pub async fn post_unit(
     if let Err(e) = state.model.unit().add(&unit).await {
         error!("[{}] add error: {}", FN_NAME, e);
         return Err(ErrResp::ErrDb(Some(e.to_string())));
+    }
+    match owner_info {
+        None => {
+            let account = token_info.account.as_str();
+            let name = token_info.name.as_str();
+            refresh_member(FN_NAME, &state, user_id, account, name).await;
+        }
+        Some(info) => {
+            let (account, name) = (info.account.as_str(), info.name.as_str());
+            save_member(FN_NAME, &state, owner_id, account, name).await;
+        }
     }
     Ok(Json(response::PostUnit {
         data: response::PostUnitData {
@@ -427,20 +452,25 @@ pub async fn get_unit_list(
             error!("[{}] list error: {}", FN_NAME, e);
             return Err(ErrResp::ErrDb(Some(e.to_string())));
         }
-        Ok((list, cursor)) => match cursor {
-            None => match query.format {
-                Some(request::ListFormat::Array) => {
-                    return Ok(Json(unit_list_transform(&list)).into_response());
-                }
-                _ => {
-                    return Ok(Json(response::GetUnitList {
-                        data: unit_list_transform(&list),
-                    })
-                    .into_response());
-                }
-            },
-            Some(_) => (list, cursor),
+        Ok((list, cursor)) => (list, cursor),
+    };
+    if list.iter().any(|unit| unit.member_ids.contains(&user_id)) {
+        let (account, name) = (token_info.account.as_str(), token_info.name.as_str());
+        refresh_member(FN_NAME, &state, user_id.as_str(), account, name).await;
+    }
+    let (list, cursor) = match cursor {
+        None => match query.format {
+            Some(request::ListFormat::Array) => {
+                return Ok(Json(unit_list_transform(&list)).into_response());
+            }
+            _ => {
+                return Ok(Json(response::GetUnitList {
+                    data: unit_list_transform(&list),
+                })
+                .into_response());
+            }
         },
+        Some(_) => (list, cursor),
     };
 
     let body = Body::from_stream(async_stream::stream! {
@@ -518,12 +548,46 @@ pub async fn get_unit(
     let roles = &token_info.roles;
     let unit_id = param.unit_id.as_str();
 
-    match check_unit(FN_NAME, user_id, roles, unit_id, false, &state).await? {
-        None => Err(ErrResp::ErrNotFound(None)),
-        Some(unit) => Ok(Json(response::GetUnit {
-            data: unit_transform(&unit),
-        })),
+    let unit = match check_unit(FN_NAME, user_id, roles, unit_id, false, &state).await? {
+        None => return Err(ErrResp::ErrNotFound(None)),
+        Some(unit) => unit,
+    };
+    if unit.member_ids.iter().any(|id| id == user_id) {
+        let (account, name) = (token_info.account.as_str(), token_info.name.as_str());
+        refresh_member(FN_NAME, &state, user_id, account, name).await;
     }
+    let mut members = match state.model.member().list(&unit.member_ids).await {
+        Err(e) => {
+            error!("[{}] list members error: {}", FN_NAME, e);
+            return Err(ErrResp::ErrDb(Some(e.to_string())));
+        }
+        Ok(members) => members,
+    };
+    let members = unit
+        .member_ids
+        .iter()
+        .map(|id| match members.iter().position(|m| m.user_id == *id) {
+            None => response::GetUnitMember {
+                user_id: id.clone(),
+                account: None,
+                name: None,
+            },
+            Some(index) => {
+                let member = members.swap_remove(index);
+                response::GetUnitMember {
+                    user_id: member.user_id,
+                    account: Some(member.account),
+                    name: Some(member.name),
+                }
+            }
+        })
+        .collect();
+    Ok(Json(response::GetUnit {
+        data: response::GetUnitDetail {
+            unit: unit_transform(&unit),
+            members,
+        },
+    }))
 }
 
 /// `PATCH /{base}/api/v1/unit/{unitId}`
@@ -546,11 +610,25 @@ pub async fn patch_unit(
         Some(unit) => unit,
     };
 
-    let updates = get_updates(FN_NAME, token, &state, &mut body.data, roles, &target_unit).await?;
+    let mut users = vec![];
+    let updates = get_updates(
+        FN_NAME,
+        token,
+        &state,
+        &mut body.data,
+        roles,
+        &target_unit,
+        &mut users,
+    )
+    .await?;
     let cond = UpdateQueryCond { unit_id };
     if let Err(e) = state.model.unit().update(&cond, &updates).await {
         error!("[{}] update error: {}", FN_NAME, e);
         return Err(ErrResp::ErrDb(Some(e.to_string())));
+    }
+    for (id, info) in users.iter() {
+        let (account, name) = (info.account.as_str(), info.name.as_str());
+        save_member(FN_NAME, &state, id.as_str(), account, name).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -683,6 +761,7 @@ async fn get_updates<'a>(
     body: &'a mut request::PatchUnitData,
     roles: &HashMap<String, bool>,
     target_unit: &Unit,
+    users: &mut Vec<(String, UserInfo)>,
 ) -> Result<Updates<'a>, ErrResp> {
     let mut updates = Updates {
         ..Default::default()
@@ -695,12 +774,16 @@ async fn get_updates<'a>(
                 return Err(ErrResp::ErrParam(Some(
                     "`ownerId` must with at least one character".to_string(),
                 )));
-            } else if !check_user(fn_name, token, owner_id.as_str(), state).await? {
-                return Err(ErrResp::Custom(
-                    ErrReq::OWNER_NOT_EXIST.0,
-                    ErrReq::OWNER_NOT_EXIST.1,
-                    None,
-                ));
+            }
+            match check_user(fn_name, token, owner_id.as_str(), state).await? {
+                None => {
+                    return Err(ErrResp::Custom(
+                        ErrReq::OWNER_NOT_EXIST.0,
+                        ErrReq::OWNER_NOT_EXIST.1,
+                        None,
+                    ));
+                }
+                Some(info) => users.push((owner_id.clone(), info)),
             }
             target_owner_id = owner_id.as_str();
             updates.owner_id = Some(owner_id.as_str());
@@ -719,12 +802,16 @@ async fn get_updates<'a>(
                     return Err(ErrResp::ErrParam(Some(
                         "`memberIds` item must with at least one character".to_string(),
                     )));
-                } else if !check_user(fn_name, token, v.as_str(), state).await? {
-                    return Err(ErrResp::Custom(
-                        ErrReq::MEMBER_NOT_EXIST.0,
-                        ErrReq::MEMBER_NOT_EXIST.1,
-                        None,
-                    ));
+                }
+                match check_user(fn_name, token, v.as_str(), state).await? {
+                    None => {
+                        return Err(ErrResp::Custom(
+                            ErrReq::MEMBER_NOT_EXIST.0,
+                            ErrReq::MEMBER_NOT_EXIST.1,
+                            None,
+                        ));
+                    }
+                    Some(info) => users.push((v.clone(), info)),
                 }
                 if v.as_str().cmp(target_owner_id) == Ordering::Equal {
                     found_owner = true;
@@ -762,7 +849,7 @@ async fn get_updates<'a>(
     Ok(updates)
 }
 
-/// Use the Bearer token to check if the user ID is exist.
+/// Use the Bearer token to get the user information. Returns `None` if the user does not exist.
 ///
 /// # Errors
 ///
@@ -772,7 +859,7 @@ async fn check_user(
     token: &str,
     owner_id: &str,
     state: &AppState,
-) -> Result<bool, ErrResp> {
+) -> Result<Option<UserInfo>, ErrResp> {
     let uri = format!("{}/api/v1/user/{}", state.auth_base.as_str(), owner_id);
     let req = match state
         .client
@@ -802,8 +889,14 @@ async fn check_user(
             reqwest::StatusCode::UNAUTHORIZED => {
                 return Err(ErrResp::ErrAuth(None));
             }
-            reqwest::StatusCode::OK => return Ok(true),
-            reqwest::StatusCode::NOT_FOUND => return Ok(false),
+            reqwest::StatusCode::OK => match resp.json::<GetUserRes>().await {
+                Err(e) => {
+                    error!("[{}] read user error: {}", fn_name, e);
+                    return Err(ErrResp::ErrIntMsg(Some(format!("read user error: {}", e))));
+                }
+                Ok(user) => return Ok(Some(user.data)),
+            },
+            reqwest::StatusCode::NOT_FOUND => return Ok(None),
             _ => {
                 error!(
                     "[{}] check owner with status code: {}",

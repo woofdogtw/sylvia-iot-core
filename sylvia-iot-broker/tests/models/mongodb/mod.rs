@@ -12,6 +12,7 @@ mod conn;
 mod device;
 mod device_route;
 mod dldata_buffer;
+mod member;
 mod network;
 mod network_route;
 mod unit;
@@ -233,6 +234,14 @@ pub fn suite() -> Suite<TestState> {
                 context.it("use_once()", unit_invite::use_once);
 
                 context.after_each(unit_invite::after_each_fn);
+            });
+
+            context.describe("member", |context| {
+                context.it("upsert() and get()", member::upsert_get);
+                context.it("list()", member::list);
+                context.it("del()", member::del);
+
+                context.after_each(member::after_each_fn);
             });
 
             context

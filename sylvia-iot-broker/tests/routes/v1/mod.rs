@@ -696,6 +696,11 @@ pub fn suite(db_engine: &'static str, cache_engine: &'static str) -> Suite<TestS
                 unitmember::delete_member_user,
             );
             context.it(
+                "GET /unit/{unitId} with member snapshots",
+                unitmember::get_unit_members,
+            );
+            context.it("Save and delete member snapshots", unitmember::save_members);
+            context.it(
                 "unit invitation and member APIs with invalid token",
                 unitmember::invalid_token,
             );

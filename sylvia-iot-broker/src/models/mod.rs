@@ -12,6 +12,7 @@ pub mod application;
 pub mod device;
 pub mod device_route;
 pub mod dldata_buffer;
+pub mod member;
 pub mod network;
 pub mod network_route;
 pub mod unit;
@@ -81,6 +82,9 @@ pub trait Model: Send + Sync {
     fn dldata_buffer(&self) -> &dyn dldata_buffer::DlDataBufferModel;
 
     fn unit_invite(&self) -> &dyn unit_invite::UnitInviteModel;
+
+    /// To get the model of account snapshots of unit members.
+    fn member(&self) -> &dyn member::MemberModel;
 }
 
 /// The top level trait to get all caches.
@@ -113,6 +117,7 @@ pub async fn new(opts: &ConnOptions) -> Result<Arc<dyn Model>, Box<dyn StdError>
     model.network_route().init().await?;
     model.dldata_buffer().init().await?;
     model.unit_invite().init().await?;
+    model.member().init().await?;
     Ok(model)
 }
 

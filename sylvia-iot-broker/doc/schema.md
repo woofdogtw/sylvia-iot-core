@@ -13,6 +13,28 @@
         info: object                    // other information such as address, telephone number, ...
     }
 
+## Unit Invitation
+
+    unitInvite: {
+        inviteId: string,               // (unique) invitation ID
+        unitId: string,                 // the associated unit ID
+        codeHash: string,               // (unique) SHA-256 hex string of the invitation code
+        createdAt: Date,                // creation time
+        expiredAt: Date,                // expiration time
+        createdBy: string,              // the user ID who creates the invitation
+        maxUses: number,                // the number of users who can join with this invitation
+        remainingUses: number           // the remaining number
+    }
+
+## Member (account snapshots of unit members for display)
+
+    member: {
+        userId: string,                 // (unique) user ID
+        account: string,                // the account when it is recorded
+        name: string,                   // the name when it is recorded
+        modifiedAt: Date                // modification time
+    }
+
 ## Application
 
     application: {
