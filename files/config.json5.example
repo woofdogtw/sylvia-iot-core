@@ -1,6 +1,6 @@
 {
     "log": {
-        "level": "info",    // none, debug, [info], warn, error
+        "level": "info",    // off, error, warn, [info], debug
         "style": "log4j",   // [json], log4j
         //"filter": "info,sylvia_iot_broker::libs::mq=debug",  // EnvFilter syntax, replaces level
     },

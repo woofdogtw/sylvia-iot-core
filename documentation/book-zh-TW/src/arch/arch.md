@@ -90,7 +90,7 @@
     - Broadcast（廣播），用來廣播給 Sylvia-IoT 叢集中的各個核心程序。這個會在稍後的 [**快取**](./cache.md) 章節說明。
 - 資料通道用來傳輸裝置資料或歷史資料。
     - 泛指 Application Data、Network Data、Coremgr OP Data。
-    - 目前實作了 AMQP 0-9-1、MQTT 3.1.1 協議。也可以實作 AMQP 1.0、Kafka、NATS 等。
+    - 目前實作了 AMQP 0-9-1、MQTT 5 協議。也可以實作 AMQP 1.0、Kafka、NATS 等。
 
 #### general-mq
 

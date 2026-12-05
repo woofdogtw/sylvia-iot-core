@@ -11,6 +11,10 @@
 
 - **CI**: Coverage jobs no longer install cargo-binutils, because grcov reads `.profraw` files with the `llvm-tools` component directly.
 
+### Fixed
+
+- **Telemetry shutdown**: Binaries flush the remaining spans on every exit path, including HTTPS servers and startup errors, instead of only when the HTTP server stops normally.
+
 ## 0.5.0 - 2026-12-04
 
 ### Added

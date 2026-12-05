@@ -395,10 +395,10 @@ fn test_delete_cover(context: &mut SpecContext<TestState>) -> Result<(), String>
     })
 }
 
-/// The middleware rejects bodies larger than 2 MiB.
+/// The middleware rejects bodies larger than 2 MiB and logs the accepted one.
 fn test_post_large_body(context: &mut SpecContext<TestState>) -> Result<(), String> {
-    let state = context.state.borrow();
-    let state = state.get(STATE).unwrap();
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
     let auth_uri = state.auth_uri.as_ref().unwrap();
     let data_sender = state.routes_state.as_ref().unwrap().data_sender.clone();
@@ -412,6 +412,10 @@ fn test_post_large_body(context: &mut SpecContext<TestState>) -> Result<(), Stri
             data_sender,
         ));
     let server = TestServer::new(app);
+
+    let data_recv_queue = state.data_queue.as_mut().unwrap();
+    let handler = TestHandler::new();
+    data_recv_queue.set_msg_handler(Arc::new(handler.clone()));
 
     let req = server
         .post("/")
@@ -431,7 +435,25 @@ fn test_post_large_body(context: &mut SpecContext<TestState>) -> Result<(), Stri
         )
         .text("0".repeat(2 * 1024 * 1024));
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)
+    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+
+    // Wait for the log so that it does not reach the handlers of the following tests.
+    let data = runtime.block_on(async {
+        for _ in 0..WAIT_COUNT {
+            if let Some(d) = { handler.recv_data.lock().unwrap().pop() } {
+                return Some(d);
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        None
+    });
+    match data {
+        None => Err("accepted request not logged".to_string()),
+        Some(DataKind::Operation(data)) => {
+            expect(data.path.as_str()).to_equal("/")?;
+            expect(data.status).to_equal(StatusCode::NO_CONTENT.as_u16() as i32)
+        }
+    }
 }
 
 /// The middleware logs the code and the message of error responses without changing the bodies.
