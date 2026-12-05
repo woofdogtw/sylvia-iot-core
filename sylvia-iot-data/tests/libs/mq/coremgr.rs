@@ -400,7 +400,7 @@ pub fn operation(context: &mut SpecContext<TestState>) -> Result<(), String> {
                 user_id: "user_id2".to_string(),
                 client_id: "client_id2".to_string(),
                 err_code: Some("err_param".to_string()),
-                err_message: Some("error paramter".to_string()),
+                err_message: Some("error parameter".to_string()),
             },
         };
         let payload = match serde_json::to_vec(&data) {

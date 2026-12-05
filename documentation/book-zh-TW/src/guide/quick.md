@@ -29,7 +29,7 @@ sudo usermod -aG docker $USER
 
 ```shell
 export MONGODB_VER=9.0.8
-export RABBITMQ_VER=4.4.0
+export RABBITMQ_VER=4.4.1
 export EMQX_VER=6.3.3
 
 export MONGODB_DIR=$HOME/db/mongodb

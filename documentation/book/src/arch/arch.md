@@ -110,7 +110,7 @@ Abbreviated as ABCD (laughs &#x1F60A;)
       which will be explained in the later [**Cache**](./cache.md) section.
 - The data channel is used to transmit device data or historical data.
     - It covers Application Data, Network Data, and Coremgr OP Data.
-    - Currently, AMQP 0-9-1 and MQTT 3.1.1 protocols are implemented. Additionally, AMQP 1.0, Kafka,
+    - Currently, AMQP 0-9-1 and MQTT 5 protocols are implemented. Additionally, AMQP 1.0, Kafka,
       NATS, and other protocols can also be implemented.
 
 #### general-mq
