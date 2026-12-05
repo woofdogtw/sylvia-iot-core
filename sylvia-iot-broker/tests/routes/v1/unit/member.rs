@@ -10,6 +10,7 @@ use tokio::runtime::Runtime;
 
 use sylvia_iot_broker::{
     models::{
+        member::Member,
         unit::QueryCond as UnitQueryCond,
         unit_invite::{QueryCond, UnitInvite},
     },
@@ -482,6 +483,131 @@ pub fn delete_member_user(context: &mut SpecContext<TestState>) -> Result<(), St
         .to_equal(vec!["member".to_string(), "owner".to_string()])
 }
 
+pub fn get_unit_members(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+
+    add_unit_model(
+        runtime,
+        routes_state,
+        "owner",
+        vec!["member", "other"],
+        "owner",
+    )?;
+    save_snapshot(runtime, routes_state, "member", "old")?;
+    let server = new_server(routes_state);
+    let uri = "/broker/api/v1/unit/owner";
+
+    // Non-members do not save their snapshots.
+    let (status, body) = send(runtime, &server, Method::GET, uri, TOKEN_MANAGER, None);
+    expect(status).to_equal(StatusCode::OK)?;
+    expect(body["data"]["memberIds"].clone()).to_equal(json!(["owner", "member", "other"]))?;
+    expect(body["data"]["members"].clone()).to_equal(json!([
+        {"userId": "owner", "account": null, "name": null},
+        {"userId": "member", "account": "old", "name": "old"},
+        {"userId": "other", "account": null, "name": null},
+    ]))?;
+    expect(get_snapshot(runtime, routes_state, "manager")?).to_equal(None)?;
+
+    // Members refresh their snapshots.
+    let (status, body) = send(runtime, &server, Method::GET, uri, TOKEN_MEMBER, None);
+    expect(status).to_equal(StatusCode::OK)?;
+    expect(body["data"]["members"].clone()).to_equal(json!([
+        {"userId": "owner", "account": null, "name": null},
+        {"userId": "member", "account": "member", "name": "member"},
+        {"userId": "other", "account": null, "name": null},
+    ]))?;
+
+    // The unit list refreshes the snapshot too and does not contain members.
+    let uri = "/broker/api/v1/unit/list";
+    let (status, body) = send(runtime, &server, Method::GET, uri, TOKEN_OWNER, None);
+    expect(status).to_equal(StatusCode::OK)?;
+    expect(body["data"][0]["members"].is_null()).to_equal(true)?;
+    expect(get_snapshot(runtime, routes_state, "owner")?)
+        .to_equal(Some(("owner".to_string(), "owner".to_string())))?;
+    let (status, _) = send(runtime, &server, Method::GET, uri, TOKEN_MANAGER, None);
+    expect(status).to_equal(StatusCode::OK)?;
+    expect(get_snapshot(runtime, routes_state, "manager")?).to_equal(None)
+}
+
+pub fn save_members(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+    let server = new_server(routes_state);
+    let snapshot = |user_id: &str| Some((user_id.to_string(), user_id.to_string()));
+
+    // The owner who creates the unit.
+    let uri = "/broker/api/v1/unit";
+    let body = json!({"data": {"code": "owner"}});
+    let (status, _) = send(runtime, &server, Method::POST, uri, TOKEN_OWNER, Some(body));
+    expect(status).to_equal(StatusCode::OK)?;
+    expect(get_snapshot(runtime, routes_state, "owner")?).to_equal(snapshot("owner"))?;
+
+    // The owner that managers specify.
+    let body = json!({"data": {"code": "manager", "ownerId": "member"}});
+    let (status, body) = send(
+        runtime,
+        &server,
+        Method::POST,
+        uri,
+        TOKEN_MANAGER,
+        Some(body),
+    );
+    expect(status).to_equal(StatusCode::OK)?;
+    expect(get_snapshot(runtime, routes_state, "member")?).to_equal(snapshot("member"))?;
+    expect(get_snapshot(runtime, routes_state, "manager")?).to_equal(None)?;
+    let unit_id = match body["data"]["unitId"].as_str() {
+        None => return Err("no unit ID".to_string()),
+        Some(unit_id) => unit_id.to_string(),
+    };
+
+    // The owner and members that managers specify.
+    del_snapshot(runtime, routes_state, "member")?;
+    let uri = format!("/broker/api/v1/unit/{}", unit_id);
+    let body = json!({"data": {"ownerId": "manager", "memberIds": ["owner"]}});
+    let (status, _) = send(
+        runtime,
+        &server,
+        Method::PATCH,
+        &uri,
+        TOKEN_MANAGER,
+        Some(body),
+    );
+    expect(status).to_equal(StatusCode::NO_CONTENT)?;
+    expect(get_snapshot(runtime, routes_state, "manager")?).to_equal(snapshot("manager"))?;
+    expect(get_snapshot(runtime, routes_state, "member")?).to_equal(None)?;
+
+    // Users who join the unit.
+    let now = Timestamp::now();
+    let invite = new_invite("join", unit_id.as_str(), now, 1);
+    if let Err(e) = runtime.block_on(async { routes_state.model.unit_invite().add(&invite).await })
+    {
+        return Err(format!("add invite error: {}", e));
+    }
+    let uri = "/broker/api/v1/unit/join";
+    let body = json!({"data": {"code": "join"}});
+    let (status, _) = send(
+        runtime,
+        &server,
+        Method::POST,
+        uri,
+        TOKEN_MEMBER,
+        Some(body),
+    );
+    expect(status).to_equal(StatusCode::OK)?;
+    expect(get_snapshot(runtime, routes_state, "member")?).to_equal(snapshot("member"))?;
+
+    // Removing the user from all units deletes the snapshot.
+    let uri = "/broker/api/v1/unit/member/member";
+    let (status, _) = send(runtime, &server, Method::DELETE, uri, TOKEN_MANAGER, None);
+    expect(status).to_equal(StatusCode::NO_CONTENT)?;
+    expect(get_snapshot(runtime, routes_state, "member")?).to_equal(None)
+}
+
 pub fn invalid_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
     let state = state.get(STATE).unwrap();
@@ -554,6 +680,44 @@ fn get_members(
         Err(e) => Err(format!("get unit error: {}", e)),
         Ok(None) => Err(format!("no unit {}", unit_id)),
         Ok(Some(unit)) => Ok(unit.member_ids),
+    }
+}
+
+/// To get the account and the name of the member snapshot.
+fn get_snapshot(
+    runtime: &Runtime,
+    state: &routes::State,
+    user_id: &str,
+) -> Result<Option<(String, String)>, String> {
+    match runtime.block_on(async { state.model.member().get(user_id).await }) {
+        Err(e) => Err(format!("get member error: {}", e)),
+        Ok(member) => Ok(member.map(|m| (m.account, m.name))),
+    }
+}
+
+/// To save the member snapshot with the same account and name.
+fn save_snapshot(
+    runtime: &Runtime,
+    state: &routes::State,
+    user_id: &str,
+    value: &str,
+) -> Result<(), String> {
+    let member = Member {
+        user_id: user_id.to_string(),
+        account: value.to_string(),
+        name: value.to_string(),
+        modified_at: Timestamp::now(),
+    };
+    match runtime.block_on(async { state.model.member().upsert(&member).await }) {
+        Err(e) => Err(format!("upsert member error: {}", e)),
+        Ok(_) => Ok(()),
+    }
+}
+
+fn del_snapshot(runtime: &Runtime, state: &routes::State, user_id: &str) -> Result<(), String> {
+    match runtime.block_on(async { state.model.member().del(user_id).await }) {
+        Err(e) => Err(format!("del member error: {}", e)),
+        Ok(_) => Ok(()),
     }
 }
 

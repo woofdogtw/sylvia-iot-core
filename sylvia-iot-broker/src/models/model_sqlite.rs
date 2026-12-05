@@ -6,13 +6,14 @@ use async_trait::async_trait;
 use sqlx::SqlitePool;
 
 use super::{
-    application, device, device_route, dldata_buffer, network, network_route,
+    application, device, device_route, dldata_buffer, member, network, network_route,
     sqlite::{
         application::Model as ApplicationModel,
         conn::{self, Options},
         device::Model as DeviceModel,
         device_route::Model as DeviceRouteModel,
         dldata_buffer::Model as DlDataBufferModel,
+        member::Model as MemberModel,
         network::Model as NetworkModel,
         network_route::Model as NetworkRouteModel,
         unit::Model as UnitModel,
@@ -33,6 +34,7 @@ pub struct Model {
     network_route: Arc<NetworkRouteModel>,
     dldata_buffer: Arc<DlDataBufferModel>,
     unit_invite: Arc<UnitInviteModel>,
+    member: Arc<MemberModel>,
 }
 
 impl Model {
@@ -49,6 +51,7 @@ impl Model {
             network_route: Arc::new(NetworkRouteModel::new(conn.clone()).await?),
             dldata_buffer: Arc::new(DlDataBufferModel::new(conn.clone()).await?),
             unit_invite: Arc::new(UnitInviteModel::new(conn.clone()).await?),
+            member: Arc::new(MemberModel::new(conn.clone()).await?),
         })
     }
 
@@ -94,5 +97,9 @@ impl super::Model for Model {
 
     fn unit_invite(&self) -> &dyn unit_invite::UnitInviteModel {
         self.unit_invite.as_ref()
+    }
+
+    fn member(&self) -> &dyn member::MemberModel {
+        self.member.as_ref()
     }
 }

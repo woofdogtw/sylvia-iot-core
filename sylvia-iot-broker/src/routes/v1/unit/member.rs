@@ -18,6 +18,7 @@ use super::{
     request, response,
 };
 use crate::models::{
+    member::Member,
     unit::QueryCond as UnitQueryCond,
     unit_invite::{QueryCond, UnitInvite},
 };
@@ -194,6 +195,8 @@ pub async fn post_unit_join(
     const FN_NAME: &'static str = "post_unit_join";
 
     let user_id = token_info.user_id.as_str();
+    let account = token_info.account.as_str();
+    let name = token_info.name.as_str();
     let invalid = || ErrResp::Custom(ErrReq::INVITE_INVALID.0, ErrReq::INVITE_INVALID.1, None);
 
     let code_hash = strings::sha256_hex(body.data.code.as_str());
@@ -247,6 +250,7 @@ pub async fn post_unit_join(
             return Err(ErrResp::ErrDb(Some(e.to_string())));
         }
     }
+    refresh_member(FN_NAME, &state, user_id, account, name).await;
     Ok(Json(response::PostUnitJoin {
         data: response::PostUnitJoinData {
             unit_id: unit.unit_id,
@@ -313,5 +317,47 @@ pub async fn delete_unit_member_user(
         error!("[{}] del member error: {}", FN_NAME, e);
         return Err(ErrResp::ErrDb(Some(e.to_string())));
     }
+    if let Err(e) = state.model.member().del(param.user_id.as_str()).await {
+        error!("[{}] del member snapshot error: {}", FN_NAME, e);
+        return Err(ErrResp::ErrDb(Some(e.to_string())));
+    }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// To save the account snapshot of the member. Errors are only logged.
+pub(super) async fn save_member(
+    fn_name: &str,
+    state: &AppState,
+    user_id: &str,
+    account: &str,
+    name: &str,
+) {
+    let member = Member {
+        user_id: user_id.to_string(),
+        account: account.to_string(),
+        name: name.to_string(),
+        modified_at: Timestamp::now(),
+    };
+    if let Err(e) = state.model.member().upsert(&member).await {
+        error!("[{}] upsert member snapshot error: {}", fn_name, e);
+    }
+}
+
+/// To save the account snapshot of the member if it is missing or changed.
+pub(super) async fn refresh_member(
+    fn_name: &str,
+    state: &AppState,
+    user_id: &str,
+    account: &str,
+    name: &str,
+) {
+    match state.model.member().get(user_id).await {
+        Err(e) => {
+            error!("[{}] get member snapshot error: {}", fn_name, e);
+            return;
+        }
+        Ok(Some(member)) if member.account == account && member.name == name => return,
+        Ok(_) => (),
+    }
+    save_member(fn_name, state, user_id, account, name).await;
 }
