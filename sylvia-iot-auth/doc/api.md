@@ -80,7 +80,7 @@ The following are common error codes. The API specific error codes are listed in
 
 - **401** `err_auth`: Authorization code error. Please refresh a new token.
 - **503** `err_db`: Database operation error. Please try again later.
-- **503** `err_intmsg`: Inter-service communication error. Please try again later.
+- **503** `err_int_msg`: Inter-service communication error. Please try again later.
 - **404** `err_not_found`: The request resource (normally in path) not found.
 - **400** `err_param`: Request input format error. Please check request parameters.
 - **403** `err_perm`: Permission fail. This usually means that API requests with an invalid user role.
