@@ -7,7 +7,6 @@ on:
     branches:
       - main
 env:
-  BINUTILS_VER: v0.3.6
   GRCOV_VER: v0.10.9
   MDBOOK_VER: v0.5.4
 jobs:
@@ -22,13 +21,10 @@ jobs:
     steps:
       - name: Install tools
         run: |
-          rustup component add llvm-tools-preview
-          curl -kLO https://github.com/rust-embedded/cargo-binutils/releases/download/$BINUTILS_VER/x86_64-unknown-linux-gnu.tar.gz
+          rustup component add llvm-tools
           curl -kLO https://github.com/mozilla/grcov/releases/download/$GRCOV_VER/grcov-x86_64-unknown-linux-gnu.tar.bz2
-          tar xf x86_64-unknown-linux-gnu.tar.gz
           tar xf grcov-x86_64-unknown-linux-gnu.tar.bz2
           mv grcov ~/.cargo/bin/
-          mv x86_64-unknown-linux-gnu/* ~/.cargo/bin/
       - name: Check out repository
         uses: actions/checkout@v7
       - name: Run RabbitMQ with the test certificate
@@ -37,7 +33,7 @@ jobs:
           -p 5671:5671 -p 5672:5672 -p 15672:15672
           -v "$(pwd)/.github/workflows/files/certs":/conf/certs:ro
           -v "$(pwd)/.github/workflows/files/rabbitmq-tls.conf":/etc/rabbitmq/conf.d/20-tls.conf:ro
-          rabbitmq:4.4.0-management-alpine
+          rabbitmq:4.4.1-management-alpine
       - name: Run EMQX with the test certificate
         run: >
           docker run -d --rm --name emqx
@@ -68,7 +64,6 @@ jobs:
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
           rm default*.profraw
-          cargo profdata -- merge -sparse target/$PROJ.profraw -o target/$PROJ.profdata
           mkdir -p target/coverage
           grcov . --binary-path $TEST_FILE -s $PROJ --keep-only "src/*" -t html --branch --ignore-not-existing -o ./target/coverage/$PROJ
       - name: Publish coverage
@@ -89,7 +84,7 @@ jobs:
         ports:
           - 27017:27017
       redis:
-        image: redis:8.12.0-alpine
+        image: redis:8.12.1-alpine
         ports:
           - 6379:6379
     env:
@@ -98,13 +93,10 @@ jobs:
     steps:
       - name: Install tools
         run: |
-          rustup component add llvm-tools-preview
-          curl -kLO https://github.com/rust-embedded/cargo-binutils/releases/download/$BINUTILS_VER/x86_64-unknown-linux-gnu.tar.gz
+          rustup component add llvm-tools
           curl -kLO https://github.com/mozilla/grcov/releases/download/$GRCOV_VER/grcov-x86_64-unknown-linux-gnu.tar.bz2
-          tar xf x86_64-unknown-linux-gnu.tar.gz
           tar xf grcov-x86_64-unknown-linux-gnu.tar.bz2
           mv grcov ~/.cargo/bin/
-          mv x86_64-unknown-linux-gnu/* ~/.cargo/bin/
       - name: Check out repository
         uses: actions/checkout@v7
       - name: Build bin/lib
@@ -129,7 +121,6 @@ jobs:
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
           rm default*.profraw
-          cargo profdata -- merge -sparse target/$PROJ.profraw -o target/$PROJ.profdata
           mkdir -p target/coverage
           grcov . --binary-path $TEST_FILE -s $PROJ --keep-only "src/*" -t html --branch --ignore-not-existing -o ./target/coverage/$PROJ
       - name: Publish coverage
@@ -150,7 +141,7 @@ jobs:
         ports:
           - 27017:27017
       rabbitmq:
-        image: rabbitmq:4.4.0-management-alpine
+        image: rabbitmq:4.4.1-management-alpine
         ports:
           - 5671:5671
           - 5672:5672
@@ -167,13 +158,10 @@ jobs:
     steps:
       - name: Install tools
         run: |
-          rustup component add llvm-tools-preview
-          curl -kLO https://github.com/rust-embedded/cargo-binutils/releases/download/$BINUTILS_VER/x86_64-unknown-linux-gnu.tar.gz
+          rustup component add llvm-tools
           curl -kLO https://github.com/mozilla/grcov/releases/download/$GRCOV_VER/grcov-x86_64-unknown-linux-gnu.tar.bz2
-          tar xf x86_64-unknown-linux-gnu.tar.gz
           tar xf grcov-x86_64-unknown-linux-gnu.tar.bz2
           mv grcov ~/.cargo/bin/
-          mv x86_64-unknown-linux-gnu/* ~/.cargo/bin/
       - name: Check out repository
         uses: actions/checkout@v7
       - name: Build bin/lib
@@ -198,7 +186,6 @@ jobs:
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
           rm default*.profraw
-          cargo profdata -- merge -sparse target/$PROJ.profraw -o target/$PROJ.profdata
           mkdir -p target/coverage
           grcov . --binary-path $TEST_FILE -s $PROJ --keep-only "src/*" -t html --branch --ignore-not-existing -o ./target/coverage/$PROJ
       - name: Publish coverage
@@ -219,13 +206,10 @@ jobs:
     steps:
       - name: Install tools
         run: |
-          rustup component add llvm-tools-preview
-          curl -kLO https://github.com/rust-embedded/cargo-binutils/releases/download/$BINUTILS_VER/x86_64-unknown-linux-gnu.tar.gz
+          rustup component add llvm-tools
           curl -kLO https://github.com/mozilla/grcov/releases/download/$GRCOV_VER/grcov-x86_64-unknown-linux-gnu.tar.bz2
-          tar xf x86_64-unknown-linux-gnu.tar.gz
           tar xf grcov-x86_64-unknown-linux-gnu.tar.bz2
           mv grcov ~/.cargo/bin/
-          mv x86_64-unknown-linux-gnu/* ~/.cargo/bin/
       - name: Check out repository
         uses: actions/checkout@v7
       - name: Build bin/lib
@@ -250,7 +234,6 @@ jobs:
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
           rm default*.profraw
-          cargo profdata -- merge -sparse target/$PROJ.profraw -o target/$PROJ.profdata
           mkdir -p target/coverage
           grcov . --binary-path $TEST_FILE -s $PROJ --keep-only "src/*" -t html --branch --ignore-not-existing -o ./target/coverage/$PROJ
       - name: Publish coverage
@@ -271,7 +254,7 @@ jobs:
         ports:
           - 27017:27017
       rabbitmq:
-        image: rabbitmq:4.4.0-management-alpine
+        image: rabbitmq:4.4.1-management-alpine
         ports:
           - 5671:5671
           - 5672:5672
@@ -282,13 +265,10 @@ jobs:
     steps:
       - name: Install tools
         run: |
-          rustup component add llvm-tools-preview
-          curl -kLO https://github.com/rust-embedded/cargo-binutils/releases/download/$BINUTILS_VER/x86_64-unknown-linux-gnu.tar.gz
+          rustup component add llvm-tools
           curl -kLO https://github.com/mozilla/grcov/releases/download/$GRCOV_VER/grcov-x86_64-unknown-linux-gnu.tar.bz2
-          tar xf x86_64-unknown-linux-gnu.tar.gz
           tar xf grcov-x86_64-unknown-linux-gnu.tar.bz2
           mv grcov ~/.cargo/bin/
-          mv x86_64-unknown-linux-gnu/* ~/.cargo/bin/
       - name: Check out repository
         uses: actions/checkout@v7
       - name: Run EMQX with the specified config file
@@ -321,7 +301,6 @@ jobs:
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
           rm default*.profraw
-          cargo profdata -- merge -sparse target/$PROJ.profraw -o target/$PROJ.profdata
           mkdir -p target/coverage
           grcov . --binary-path $TEST_FILE -s $PROJ --keep-only "src/*" -t html --branch --ignore-not-existing -o ./target/coverage/$PROJ
       - name: Publish coverage
@@ -355,7 +334,7 @@ jobs:
         ports:
           - 27017:27017
       rabbitmq:
-        image: rabbitmq:4.4.0-management-alpine
+        image: rabbitmq:4.4.1-management-alpine
         ports:
           - 5671:5671
           - 5672:5672
@@ -372,13 +351,10 @@ jobs:
     steps:
       - name: Install tools
         run: |
-          rustup component add llvm-tools-preview
-          curl -kLO https://github.com/rust-embedded/cargo-binutils/releases/download/$BINUTILS_VER/x86_64-unknown-linux-gnu.tar.gz
+          rustup component add llvm-tools
           curl -kLO https://github.com/mozilla/grcov/releases/download/$GRCOV_VER/grcov-x86_64-unknown-linux-gnu.tar.bz2
-          tar xf x86_64-unknown-linux-gnu.tar.gz
           tar xf grcov-x86_64-unknown-linux-gnu.tar.bz2
           mv grcov ~/.cargo/bin/
-          mv x86_64-unknown-linux-gnu/* ~/.cargo/bin/
       - name: Check out repository
         uses: actions/checkout@v7
       - name: Build bin/lib
@@ -403,7 +379,6 @@ jobs:
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
           rm default*.profraw
-          cargo profdata -- merge -sparse target/$PROJ.profraw -o target/$PROJ.profdata
           mkdir -p target/coverage
           grcov . --binary-path $TEST_FILE -s $PROJ --keep-only "src/*" -t html --branch --ignore-not-existing -o ./target/coverage/$PROJ
       - name: Publish coverage
@@ -420,7 +395,7 @@ jobs:
     runs-on: ubuntu-26.04
     services:
       rabbitmq:
-        image: rabbitmq:4.4.0-management-alpine
+        image: rabbitmq:4.4.1-management-alpine
         ports:
           - 5671:5671
           - 5672:5672
@@ -437,13 +412,10 @@ jobs:
     steps:
       - name: Install tools
         run: |
-          rustup component add llvm-tools-preview
-          curl -kLO https://github.com/rust-embedded/cargo-binutils/releases/download/$BINUTILS_VER/x86_64-unknown-linux-gnu.tar.gz
+          rustup component add llvm-tools
           curl -kLO https://github.com/mozilla/grcov/releases/download/$GRCOV_VER/grcov-x86_64-unknown-linux-gnu.tar.bz2
-          tar xf x86_64-unknown-linux-gnu.tar.gz
           tar xf grcov-x86_64-unknown-linux-gnu.tar.bz2
           mv grcov ~/.cargo/bin/
-          mv x86_64-unknown-linux-gnu/* ~/.cargo/bin/
       - name: Check out repository
         uses: actions/checkout@v7
       - name: Build bin/lib
@@ -468,7 +440,6 @@ jobs:
         run: |
           TEST_FILE=$(LLVM_PROFILE_FILE="$(pwd)/target/$PROJ.profraw" cargo test -p $PROJ --test integration_test --no-run --message-format=json | jq -r "select(.profile.test == true) | .filenames[]")
           rm default*.profraw
-          cargo profdata -- merge -sparse target/$PROJ.profraw -o target/$PROJ.profdata
           mkdir -p target/coverage
           grcov . --binary-path $TEST_FILE -s $PROJ --keep-only "src/*" -t html --branch --ignore-not-existing -o ./target/coverage/$PROJ
       - name: Publish coverage
