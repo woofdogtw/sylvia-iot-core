@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.1 - 2026-12-05
+
+### Added
+
+- **Telemetry configuration in the SDK**: Applications that only depend on the SDK can call `logger::init()`, which takes the telemetry configuration.
+  - **sylvia-iot-sdk**: Re-export `telemetry` of **sylvia-iot-corelib** in `util`.
+
+### Changed
+
+- **CI**: Coverage jobs no longer install cargo-binutils, because grcov reads `.profraw` files with the `llvm-tools` component directly.
+
 ## 0.5.0 - 2026-12-04
 
 ### Added
