@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.3 - 2026-12-08
+
+### Changed
+
+- Update dependencies and fix vulnerabilities.
+- Update Rust to 1.100.1 with GitHub Actions runner image 20261129.15.1.
+- Replace mongodb feature `rustls-tls` with `rustls-tls-aws-lc` for supporting PQC.
+
 ## 0.5.2 - 2026-12-05
 
 ### Added

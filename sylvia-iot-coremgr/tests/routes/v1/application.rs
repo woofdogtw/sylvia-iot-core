@@ -1376,7 +1376,7 @@ pub fn post_not_owner(context: &mut SpecContext<TestState>) -> Result<(), String
 
     let server = new_test_server(routes_state)?;
     // Use a host without message brokers. Creating resources before checking the owner responds
-    // `err_intmsg` instead of `err_broker_not_unit_owner`.
+    // `err_int_msg` instead of `err_broker_not_unit_owner`.
     let mut param = PostApplication {
         data: PostApplicationData {
             code: APP_CODE.to_string(),
