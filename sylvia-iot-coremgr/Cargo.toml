@@ -28,7 +28,7 @@ clap = { version = "4.6.10", default-features = false, features = [
 csv = "1.4.0"
 futures = "0.3.34"
 futures-util = "0.3.34"
-general-mq = "0.5.2"
+general-mq = "0.5.3"
 hex = "0.4.3"
 jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 json5 = "1.3.8"
@@ -44,9 +44,9 @@ rustls = "0.23.48"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 serde_urlencoded = "0.7.1"
-sylvia-iot-auth = "0.5.2"
-sylvia-iot-broker = "0.5.2"
-sylvia-iot-corelib = "0.5.2"
+sylvia-iot-auth = "0.5.3"
+sylvia-iot-broker = "0.5.3"
+sylvia-iot-corelib = "0.5.3"
 tokio = { version = "1.54.1", features = [
     "io-util",
     "macros",
