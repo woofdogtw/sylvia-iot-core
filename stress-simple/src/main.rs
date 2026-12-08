@@ -7,6 +7,7 @@ use std::{
 
 use async_trait::async_trait;
 use jiff::Timestamp;
+use prost::Message as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::time;
@@ -32,6 +33,8 @@ struct Config {
     #[serde(rename = "appQueue")]
     app_queue: String,
     addr: String,
+    /// Message format of the network: `json` (default) or `protobuf`.
+    format: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -43,9 +46,29 @@ struct NetUlData<'a> {
     extension: Map<String, Value>,
 }
 
+/// `NetworkUlData` of `sylvia-iot-broker.proto`.
+#[derive(Clone, PartialEq, prost::Message)]
+struct PbNetUlData {
+    #[prost(int64, tag = "1")]
+    time: i64,
+    #[prost(string, tag = "2")]
+    network_addr: String,
+    #[prost(bytes = "vec", tag = "3")]
+    data: Vec<u8>,
+    #[prost(bytes = "vec", optional, tag = "4")]
+    extension: Option<Vec<u8>>,
+}
+
 #[derive(Deserialize)]
 struct AppUlData {
     time: String,
+}
+
+/// The `time` field of `ApplicationUlData` of `sylvia-iot-broker.proto`.
+#[derive(Clone, PartialEq, prost::Message)]
+struct PbAppUlData {
+    #[prost(int64, tag = "2")]
+    time: i64,
 }
 
 struct UlDataHandler {
@@ -56,6 +79,8 @@ struct UlDataHandler {
     last_print_sec: Arc<Mutex<i64>>,
     latency_stats: Arc<Mutex<Vec<u32>>>,
 }
+
+const PROTOBUF: &'static str = "application/x-protobuf";
 
 #[async_trait]
 impl MessageHandler for UlDataHandler {
@@ -69,17 +94,26 @@ impl MessageHandler for UlDataHandler {
             received = *mutex;
         }
 
-        let latency = match serde_json::from_slice::<AppUlData>(msg.payload()) {
-            Err(e) => {
-                println!("not AppUlData: {}", e);
-                0
-            }
-            Ok(data) => match data.time.parse::<Timestamp>() {
-                Err(_) => {
-                    println!("`time` error: {}", data.time.as_str());
+        let latency = match msg.content_type() {
+            Some(PROTOBUF) => match PbAppUlData::decode(msg.payload()) {
+                Err(e) => {
+                    println!("not ApplicationUlData: {}", e);
                     0
                 }
-                Ok(time) => now.as_millisecond() - time.as_millisecond(),
+                Ok(data) => now.as_millisecond() - data.time,
+            },
+            _ => match serde_json::from_slice::<AppUlData>(msg.payload()) {
+                Err(e) => {
+                    println!("not AppUlData: {}", e);
+                    0
+                }
+                Ok(data) => match data.time.parse::<Timestamp>() {
+                    Err(_) => {
+                        println!("`time` error: {}", data.time.as_str());
+                        0
+                    }
+                    Ok(time) => now.as_millisecond() - time.as_millisecond(),
+                },
             },
         };
 
@@ -308,14 +342,30 @@ async fn create_app_queue(config: &Config) -> Result<(Queue, Arc<UlDataHandler>)
 
 async fn run(config: &Config, queue: Queue, start_us: i64) -> Result<()> {
     let dbg_exceed = std::env::var("DEBUG_EXCEED").is_ok();
+    let is_protobuf = config.format.as_deref() == Some("protobuf");
     for i in 0..config.count {
-        let payload = serde_json::to_vec(&NetUlData {
-            time: format!("{:.3}", Timestamp::now()),
-            network_addr: config.addr.as_str(),
-            data: format!("{:016x}", i & 0xffff_ffff_ffff_ffff),
-            extension: Map::new(),
-        })?;
-        if let Err(e) = queue.send_msg(payload, MsgProps::new()).await {
+        let (payload, props) = match is_protobuf {
+            false => {
+                let payload = serde_json::to_vec(&NetUlData {
+                    time: format!("{:.3}", Timestamp::now()),
+                    network_addr: config.addr.as_str(),
+                    data: format!("{:016x}", i & 0xffff_ffff_ffff_ffff),
+                    extension: Map::new(),
+                })?;
+                (payload, MsgProps::new())
+            }
+            true => {
+                let payload = PbNetUlData {
+                    time: Timestamp::now().as_millisecond(),
+                    network_addr: config.addr.clone(),
+                    data: (i as u64).to_be_bytes().to_vec(),
+                    extension: None,
+                }
+                .encode_to_vec();
+                (payload, MsgProps::new().content_type(Some(PROTOBUF)))
+            }
+        };
+        if let Err(e) = queue.send_msg(payload, props).await {
             return Err(IoError::new(ErrorKind::ConnectionRefused, e.to_string()));
         }
         let diff = (Timestamp::now().as_microsecond() - start_us) as u64;
