@@ -1,6 +1,6 @@
 [package]
 name = "sylvia-iot-coremgr-cli"
-version = "0.5.3"
+version = "0.5.4"
 authors = ["Chien-Hong Chan"]
 categories = ["web-programming::http-client"]
 description = "The command-line tool for Sylvia-IoT core manager."
@@ -21,7 +21,7 @@ clap = { version = "4.6.10", default-features = false, features = [
 ] }
 dirs = "7.0.0"
 hex = "0.4.3"
-jiff = { version = "1.1.0", default-features = false, features = ["std"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 json5 = "1.3.8"
 reqwest = { version = "0.13.5", default-features = false, features = [
     "form",
@@ -30,7 +30,7 @@ reqwest = { version = "0.13.5", default-features = false, features = [
     "stream",
 ] }
 rpassword = "7.5.5"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 serde_urlencoded = "0.7.1"
 sha2 = "0.11.3"
@@ -42,6 +42,9 @@ tokio = { version = "1.54.1", features = [
     "time",
 ] }
 url = "2.5.9"
+
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc = "0.1.52"
 
 [dev-dependencies]
 laboratory = "2.0.0"

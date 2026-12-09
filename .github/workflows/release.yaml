@@ -3,6 +3,11 @@ on:
   push:
     tags:
       - v*
+  # Dry run: build binaries and Docker images without publishing.
+  pull_request:
+    paths:
+      - .github/workflows/release.yaml
+  workflow_dispatch:
 env:
   GHR_VER: v0.18.6
   BIN_DIR: dist
@@ -11,6 +16,8 @@ env:
 jobs:
   crates:
     name: Publish crates.io
+    # Publish only on tag pushes.
+    if: github.event_name == 'push'
     runs-on: ubuntu-26.04
     steps:
       - name: Check out repository
@@ -46,87 +53,83 @@ jobs:
       - name: Publish sylvia-iot-sdk
         run: |
           cargo publish -p sylvia-iot-sdk
-  release:
-    name: Publish GitHub Releases and Docker Hub
+  build:
+    name: Build ${{ matrix.arch }}
+    # Release branches depend on published crates instead of paths.
     needs: crates
+    # Also run in dry runs where crates are skipped.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-26.04
-    env:
-      TARGET_X86_64: x86_64-unknown-linux-musl
-      TARGET_ARM64: aarch64-unknown-linux-musl
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            target: x86_64-unknown-linux-musl
+            strip: strip
+          - arch: arm64
+            target: aarch64-unknown-linux-musl
+            strip: aarch64-linux-gnu-strip
     steps:
       - name: Install tools
         run: |
           sudo apt update
-          sudo apt -y install gcc-aarch64-linux-gnu
+          sudo apt -y install binutils-aarch64-linux-gnu
           cargo install cross --git https://github.com/cross-rs/cross
       - name: Check out repository
         uses: actions/checkout@v7
-        with:
-          ref: ${{ github.ref_name }}
-      - name: Clear release target for x86_64
-        run: |
-          rm -rf target/release
-      - name: Build general-mq x86_64
-        run: cross build -p general-mq --release --target ${TARGET_X86_64}
-      - name: Build corelib x86_64
-        run: cross build -p sylvia-iot-corelib --release --target ${TARGET_X86_64}
-      - name: Build auth x86_64
-        run: cross build -p sylvia-iot-auth --release --target ${TARGET_X86_64}
-      - name: Build broker x86_64
-        run: cross build -p sylvia-iot-broker --release --target ${TARGET_X86_64}
-      - name: Build coremgr x86_64
-        run: cross build -p sylvia-iot-coremgr --release --target ${TARGET_X86_64}
-      - name: Build coremgr-cli x86_64
-        run: cross build -p sylvia-iot-coremgr-cli --release --target ${TARGET_X86_64}
-      - name: Build data x86_64
-        run: cross build -p sylvia-iot-data --release --target ${TARGET_X86_64}
-      - name: Build sdk x86_64
-        run: cross build -p sylvia-iot-sdk --release --target ${TARGET_X86_64}
-      - name: Build router x86_64
-        run: cross build -p sylvia-router --release --target ${TARGET_X86_64}
-      - name: Clear release target for arm64
-        run: |
-          rm -rf target/release
-      - name: Build general-mq arm64
-        run: cross build -p general-mq --release --target ${TARGET_ARM64}
-      - name: Build corelib arm64
-        run: cross build -p sylvia-iot-corelib --release --target ${TARGET_ARM64}
-      - name: Build auth arm64
-        run: cross build -p sylvia-iot-auth --release --target ${TARGET_ARM64}
-      - name: Build broker arm64
-        run: cross build -p sylvia-iot-broker --release --target ${TARGET_ARM64}
-      - name: Build coremgr arm64
-        run: cross build -p sylvia-iot-coremgr --release --target ${TARGET_ARM64}
-      - name: Build coremgr-cli arm64
-        run: cross build -p sylvia-iot-coremgr-cli --release --target ${TARGET_ARM64}
-      - name: Build data arm64
-        run: cross build -p sylvia-iot-data --release --target ${TARGET_ARM64}
-      - name: Build sdk arm64
-        run: cross build -p sylvia-iot-sdk --release --target ${TARGET_ARM64}
-      - name: Build router arm64
-        run: cross build -p sylvia-router --release --target ${TARGET_ARM64}
+      - name: Build general-mq
+        run: cross build -p general-mq --release --target ${{ matrix.target }}
+      - name: Build corelib
+        run: cross build -p sylvia-iot-corelib --release --target ${{ matrix.target }}
+      - name: Build auth
+        run: cross build -p sylvia-iot-auth --release --target ${{ matrix.target }}
+      - name: Build broker
+        run: cross build -p sylvia-iot-broker --release --target ${{ matrix.target }}
+      - name: Build coremgr
+        run: cross build -p sylvia-iot-coremgr --release --target ${{ matrix.target }}
+      - name: Build coremgr-cli
+        run: cross build -p sylvia-iot-coremgr-cli --release --target ${{ matrix.target }}
+      - name: Build data
+        run: cross build -p sylvia-iot-data --release --target ${{ matrix.target }}
+      - name: Build sdk
+        run: cross build -p sylvia-iot-sdk --release --target ${{ matrix.target }}
+      - name: Build router
+        run: cross build -p sylvia-router --release --target ${{ matrix.target }}
       - name: Prepare assets
         run: |
           mkdir -p ${BIN_DIR}
           BINARIES="sylvia-iot-auth sylvia-iot-broker sylvia-iot-coremgr sylvia-iot-coremgr-cli sylvia-iot-data sylvia-iot-core sylvia-router sylvia-router-cli"
-          for TARGET in ${TARGET_X86_64} ${TARGET_ARM64}; do
-            cd target/${TARGET}/release
-            cp $BINARIES ../../../${BIN_DIR}/
-            cd ../../../${BIN_DIR}
-            for BIN in $BINARIES; do
-              ARCH_SUFFIX=$(echo $TARGET | grep -q "aarch64" && echo "arm64" || echo "x86_64")
-              echo "Packing $BIN for $ARCH_SUFFIX"
-              if [ "$ARCH_SUFFIX" = "x86_64" ]; then
-                strip -o $BIN $BIN
-              elif [ "$ARCH_SUFFIX" = "arm64" ]; then
-                aarch64-linux-gnu-strip -o $BIN $BIN
-              fi
-              tar cf ${BIN}-${ARCH_SUFFIX}.tar $BIN
-              rm $BIN
-            done
-            cd ..
+          for BIN in $BINARIES; do
+            echo "Packing $BIN for ${{ matrix.arch }}"
+            ${{ matrix.strip }} -o ${BIN_DIR}/$BIN target/${{ matrix.target }}/release/$BIN
+            tar cf ${BIN_DIR}/${BIN}-${{ matrix.arch }}.tar -C ${BIN_DIR} $BIN
+            rm ${BIN_DIR}/$BIN
           done
           xz -z -9 -e ${BIN_DIR}/*
+      - name: Upload assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.arch }}
+          path: ${{ env.BIN_DIR }}/
+          if-no-files-found: error
+          retention-days: 1
+  release:
+    name: Publish GitHub Releases and Docker Hub
+    needs: build
+    # Also run in dry runs where crates are skipped.
+    if: ${{ !failure() && !cancelled() }}
+    runs-on: ubuntu-26.04
+    env:
+      DOCKER_BUILD_RECORD_UPLOAD: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Download assets
+        uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: ${{ env.BIN_DIR }}
+          merge-multiple: true
       - name: Prepare SBOM
         run: |
           mkdir -p ${SBOM_DIR}
@@ -157,11 +160,15 @@ jobs:
           echo -n ${RELEASE_VER:1} > VERSION
           cd ..
       - name: Login to Docker Hub
+        # Publish only on tag pushes.
+        if: github.event_name == 'push'
         uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Login to GitHub Container Registry
+        # Publish only on tag pushes.
+        if: github.event_name == 'push'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -193,7 +200,7 @@ jobs:
           context: .
           file: ./files/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta-auth.outputs.tags }}
           target: bare
       - name: Docker meta auth - alpine
@@ -219,7 +226,7 @@ jobs:
           context: .
           file: ./files/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta-auth-alpine.outputs.tags }}
           target: alpine
       - name: Docker meta broker - bare
@@ -244,7 +251,7 @@ jobs:
           context: .
           file: ./files/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta-broker.outputs.tags }}
           target: bare
       - name: Docker meta broker - alpine
@@ -270,7 +277,7 @@ jobs:
           context: .
           file: ./files/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta-broker-alpine.outputs.tags }}
           target: alpine
       - name: Docker meta coremgr - bare
@@ -295,7 +302,7 @@ jobs:
           context: .
           file: ./files/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta-coremgr.outputs.tags }}
           target: bare
       - name: Docker meta coremgr - alpine
@@ -321,7 +328,7 @@ jobs:
           context: .
           file: ./files/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta-coremgr-alpine.outputs.tags }}
           target: alpine
       - name: Docker meta data - bare
@@ -346,7 +353,7 @@ jobs:
           context: .
           file: ./files/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta-data.outputs.tags }}
           target: bare
       - name: Docker meta data - alpine
@@ -372,7 +379,7 @@ jobs:
           context: .
           file: ./files/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta-data-alpine.outputs.tags }}
           target: alpine
       - name: Docker meta core - bare
@@ -397,7 +404,7 @@ jobs:
           context: .
           file: ./files/Dockerfile
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta-core.outputs.tags }}
           target: bare
       - name: Docker meta core - alpine
@@ -424,10 +431,12 @@ jobs:
           context: .
           file: ./files/Dockerfile.cli
           platforms: linux/amd64,linux/arm64
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta-core-alpine.outputs.tags }}
           target: alpine
       - name: Create releases, assets and version
+        # Publish only on tag pushes.
+        if: github.event_name == 'push'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |

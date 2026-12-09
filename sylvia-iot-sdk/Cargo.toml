@@ -1,6 +1,6 @@
 [package]
 name = "sylvia-iot-sdk"
-version = "0.5.3"
+version = "0.5.4"
 authors = ["Chien-Hong Chan"]
 categories = ["web-programming::http-server"]
 description = "SDK for developing networks (adapters) and applications on Sylvia-IoT."
@@ -18,7 +18,7 @@ bytes = "1.12.2"
 futures = "0.3.34"
 general-mq = "0.5.3"
 hex = "0.4.3"
-jiff = { version = "1.1.0", default-features = false, features = [
+jiff = { version = "1.1.1", default-features = false, features = [
     "serde",
     "std",
 ] }
@@ -28,7 +28,7 @@ reqwest = { version = "0.13.5", default-features = false, features = [
     "json",
 ] }
 rustls = { version = "0.23.48", default-features = false }
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sylvia-iot-corelib = "0.5.3"
 tokio = { version = "1.54.1", features = [
