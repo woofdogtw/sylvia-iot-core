@@ -80,11 +80,11 @@ jobs:
     runs-on: ubuntu-26.04
     services:
       mongo:
-        image: mongo:9.0.8
+        image: mongo:9.0.9
         ports:
           - 27017:27017
       redis:
-        image: redis:8.12.1-alpine
+        image: redis:8.12.2-alpine
         ports:
           - 6379:6379
     env:
@@ -137,7 +137,7 @@ jobs:
     runs-on: ubuntu-26.04
     services:
       mongo:
-        image: mongo:9.0.8
+        image: mongo:9.0.9
         ports:
           - 27017:27017
       rabbitmq:
@@ -250,7 +250,7 @@ jobs:
     runs-on: ubuntu-26.04
     services:
       mongo:
-        image: mongo:9.0.8
+        image: mongo:9.0.9
         ports:
           - 27017:27017
       rabbitmq:
@@ -330,7 +330,7 @@ jobs:
     runs-on: ubuntu-26.04
     services:
       mongo:
-        image: mongo:9.0.8
+        image: mongo:9.0.9
         ports:
           - 27017:27017
       rabbitmq:

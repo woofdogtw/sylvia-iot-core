@@ -20,6 +20,11 @@ struct AppConfig {
 const PROJ_NAME: &'static str = env!("CARGO_BIN_NAME");
 const PROJ_VER: &'static str = env!("CARGO_PKG_VERSION");
 
+/// Uses mimalloc instead of the slow musl allocator.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn StdError>> {
     let (conf, args) = match init_config() {

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.4 - 2026-12-09
+
+### Changed
+
+- Update dependencies.
+- Use mimalloc as the global allocator of musl builds to reduce CPU usage and latency.
+
 ## 0.5.3 - 2026-12-08
 
 ### Changed
