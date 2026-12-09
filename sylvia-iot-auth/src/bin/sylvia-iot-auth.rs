@@ -38,6 +38,11 @@ const HTTP_PORT: u16 = 1080;
 const HTTPS_PORT: u16 = 1443;
 const STATIC_PATH: &'static str = "./static";
 
+/// Uses mimalloc instead of the slow musl allocator.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     const FN_NAME: &'static str = "main";

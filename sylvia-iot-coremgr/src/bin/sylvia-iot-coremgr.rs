@@ -38,6 +38,11 @@ const PROJ_VER: &'static str = env!("CARGO_PKG_VERSION");
 const HTTP_PORT: u16 = 3080;
 const HTTPS_PORT: u16 = 3443;
 
+/// Uses mimalloc instead of the slow musl allocator.
+#[cfg(target_env = "musl")]
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
     const FN_NAME: &'static str = "main";
