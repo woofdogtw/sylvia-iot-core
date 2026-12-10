@@ -1,6 +1,12 @@
 # Changelog
 
-## 0.5.5 - 2026-12-10
+## 0.5.5 - 2026-12-11
+
+### Added
+
+- **Windows binaries**: Release x86_64 Windows binaries of `sylvia-iot-auth`, `sylvia-iot-broker`, `sylvia-iot-coremgr`, `sylvia-iot-coremgr-cli`, `sylvia-iot-data` and `sylvia-iot-core` as `{name}-x86_64-windows.zip`. `sylvia-router` is not included because it depends on Linux network management.
+  - Binaries are cross-compiled with MinGW-w64 and depend only on system DLLs.
+  - CI checks that all packages except `sylvia-router` build for Windows.
 
 ### Changed
 

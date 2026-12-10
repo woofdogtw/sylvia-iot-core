@@ -460,6 +460,26 @@ jobs:
       - name: Build bin/lib
         run: cargo build -p $PROJ
 
+  windows:
+    name: Check Windows build
+    runs-on: ubuntu-26.04
+    env:
+      TARGET: x86_64-pc-windows-gnu
+    steps:
+      - name: Install tools
+        run: |
+          sudo apt update
+          sudo apt -y install mingw-w64 nasm
+          rustup target add $TARGET
+      - name: Check out repository
+        uses: actions/checkout@v7
+      # The router depends on Linux network management.
+      - name: Check bin/lib
+        run: >
+          cargo check --target $TARGET
+          -p general-mq -p sylvia-iot-corelib -p sylvia-iot-auth -p sylvia-iot-broker
+          -p sylvia-iot-coremgr -p sylvia-iot-coremgr-cli -p sylvia-iot-data -p sylvia-iot-sdk
+
   documentation:
     name: Build documentation
     runs-on: ubuntu-26.04
