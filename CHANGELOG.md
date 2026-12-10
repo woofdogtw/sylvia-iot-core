@@ -2,6 +2,10 @@
 
 ## 0.5.5 - 2026-12-10
 
+### Added
+
+- **Windows binaries**: Release experimental x86_64 Windows binaries of `sylvia-iot-auth`, `sylvia-iot-broker`, `sylvia-iot-coremgr`, `sylvia-iot-coremgr-cli`, `sylvia-iot-data` and `sylvia-iot-core` as `{name}-x86_64-windows.zip`. The C runtime is linked statically so the Visual C++ Redistributable is not required. `sylvia-router` is not included because it depends on Linux network management.
+
 ### Changed
 
 - **Build profiles**: Move build profiles to the workspace root because profiles of member packages were ignored in workspace builds.

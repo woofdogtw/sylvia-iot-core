@@ -113,11 +113,83 @@ jobs:
           path: ${{ env.BIN_DIR }}/
           if-no-files-found: error
           retention-days: 1
-  release:
-    name: Publish GitHub Releases and Docker Hub
-    needs: build
+  build-windows:
+    name: Build Windows x86_64 (${{ matrix.toolchain }})
+    needs: crates
     # Also run in dry runs where crates are skipped.
     if: ${{ !failure() && !cancelled() }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - toolchain: msvc
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            # Link the C runtime statically to run without the Visual C++ Redistributable.
+            rustflags: -C target-feature=+crt-static
+            artifact: bin-windows-x86_64
+          # Temporary: compare build time with MinGW on Linux. Not published.
+          - toolchain: gnu
+            os: ubuntu-26.04
+            target: x86_64-pc-windows-gnu
+            rustflags: ""
+            artifact: cmp-windows-gnu
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - name: Install tools
+        if: matrix.toolchain == 'gnu'
+        run: |
+          sudo apt update
+          sudo apt -y install mingw-w64 nasm zip
+          rustup target add ${{ matrix.target }}
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Build auth
+        run: cargo build -p sylvia-iot-auth --release --target ${{ matrix.target }}
+      - name: Build broker
+        run: cargo build -p sylvia-iot-broker --release --target ${{ matrix.target }}
+      - name: Build coremgr
+        run: cargo build -p sylvia-iot-coremgr --release --target ${{ matrix.target }}
+      - name: Build coremgr-cli
+        run: cargo build -p sylvia-iot-coremgr-cli --release --target ${{ matrix.target }}
+      # Build data after coremgr to keep sylvia-iot-core with the data service.
+      - name: Build data
+        run: cargo build -p sylvia-iot-data --release --target ${{ matrix.target }}
+      - name: Prepare assets
+        if: matrix.toolchain == 'msvc'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:BIN_DIR | Out-Null
+          $bins = "sylvia-iot-auth", "sylvia-iot-broker", "sylvia-iot-coremgr", "sylvia-iot-coremgr-cli", "sylvia-iot-data", "sylvia-iot-core"
+          foreach ($bin in $bins) {
+            Write-Output "Packing $bin for Windows x86_64"
+            & "target/${{ matrix.target }}/release/$bin.exe" --version
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+            Compress-Archive -Path "target/${{ matrix.target }}/release/$bin.exe" -DestinationPath "$env:BIN_DIR/$bin-x86_64-windows.zip"
+          }
+      - name: Prepare assets (MinGW)
+        if: matrix.toolchain == 'gnu'
+        run: |
+          mkdir -p ${BIN_DIR}
+          BINARIES="sylvia-iot-auth sylvia-iot-broker sylvia-iot-coremgr sylvia-iot-coremgr-cli sylvia-iot-data sylvia-iot-core"
+          for BIN in $BINARIES; do
+            zip -j ${BIN_DIR}/${BIN}-x86_64-windows-gnu.zip target/${{ matrix.target }}/release/${BIN}.exe
+          done
+          ls -l target/${{ matrix.target }}/release/*.exe
+      - name: Upload assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ env.BIN_DIR }}/
+          if-no-files-found: error
+          retention-days: 1
+  release:
+    name: Publish GitHub Releases and Docker Hub
+    needs: [build, build-windows]
+    # Also run in dry runs where crates are skipped. Windows binaries are experimental and optional.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-26.04
     env:
       DOCKER_BUILD_RECORD_UPLOAD: false
