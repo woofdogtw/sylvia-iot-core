@@ -48,11 +48,3 @@ mimalloc = "0.1.52"
 
 [dev-dependencies]
 laboratory = "2.0.0"
-
-[profile.release]
-codegen-units = 1
-lto = true
-strip = true
-
-[profile.test]
-incremental = true

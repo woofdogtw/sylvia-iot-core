@@ -12,3 +12,14 @@ members = [
   "sylvia-router",
   "stress-simple",
 ]
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+codegen-units = 1
+lto = "fat"
+strip = true

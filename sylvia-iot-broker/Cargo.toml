@@ -75,11 +75,3 @@ axum-test = "21.1.0"
 laboratory = "2.0.0"
 serde_urlencoded = "0.7.1"
 sylvia-iot-auth = { path = "../sylvia-iot-auth" }
-
-[profile.release]
-codegen-units = 1
-lto = true
-strip = true
-
-[profile.test]
-incremental = true

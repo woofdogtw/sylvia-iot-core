@@ -18,8 +18,3 @@ tokio = { version = "1.54.1", features = [
     "rt-multi-thread",
     "time",
 ] }
-
-[profile.release]
-codegen-units = 1
-lto = true
-strip = true
