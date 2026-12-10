@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.5 - 2026-12-10
+
+### Fixed
+
+- **Consumers of MQTT queues**: Statistics of MQTT queues count shared subscriptions.
+  - **sylvia-iot-coremgr**: `consumers` of `GET /application/{applicationId}/stats` and `GET /network/{networkId}/stats` with EMQX include `$share/{group}/` subscriptions, which were always 0 because the broker and general-mq receive with shared subscriptions.
+
 ## 0.5.4 - 2026-12-09
 
 ### Changed

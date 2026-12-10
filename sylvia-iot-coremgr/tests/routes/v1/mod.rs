@@ -19,6 +19,7 @@ use general_mq::{
 
 use sylvia_iot_auth::models::Model as AuthModel;
 use sylvia_iot_broker::models::Model as BrokerModel;
+use sylvia_iot_coremgr::libs::mq::rabbitmq::ManagementOpts as RabbitMqOpts;
 
 use super::{
     libs::{
@@ -51,6 +52,16 @@ struct Stats {
     publish_rate: f64,
     #[serde(rename = "deliverRate")]
     _deliver_rate: f64,
+}
+
+#[derive(Deserialize)]
+struct GetQueueRes {
+    message_stats: Option<QueueMessageStats>,
+}
+
+#[derive(Deserialize)]
+struct QueueMessageStats {
+    publish: Option<usize>,
 }
 
 /// To receive messages of a topic for checking.
@@ -362,6 +373,35 @@ impl MessageHandler for TopicHandler {
             self.payloads.lock().unwrap().push(msg.payload().to_vec());
         }
         let _ = msg.ack().await;
+    }
+}
+
+/// Get the total number of messages published to the RabbitMQ queue `broker.{username}.{queue}`.
+async fn rabbitmq_published(
+    client: &Client,
+    opts: &RabbitMqOpts,
+    host: &str,
+    username: &str,
+    queue: &str,
+) -> Result<usize, String> {
+    let uri = format!(
+        "{}://{}:{}/api/queues/{}/broker.{}.{}",
+        opts.api_scheme, host, opts.api_port, username, username, queue
+    );
+    let req = match client
+        .request(Method::GET, uri)
+        .basic_auth(opts.username.as_str(), Some(opts.password.as_str()))
+        .build()
+    {
+        Err(e) => return Err(format!("generate request error: {}", e)),
+        Ok(req) => req,
+    };
+    match client.execute(req).await {
+        Err(e) => Err(format!("execute request error: {}", e)),
+        Ok(resp) => match resp.json::<GetQueueRes>().await {
+            Err(e) => Err(format!("read response error: {}", e)),
+            Ok(body) => Ok(body.message_stats.and_then(|s| s.publish).unwrap_or(0)),
+        },
     }
 }
 

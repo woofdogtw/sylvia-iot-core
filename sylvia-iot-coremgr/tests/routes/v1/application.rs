@@ -1219,10 +1219,21 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
             payload: hex::encode("mqtt"),
         },
     };
-    runtime.block_on(async { time::sleep(Duration::from_secs(2)).await });
     if is_rumqttd {
+        runtime.block_on(async { time::sleep(Duration::from_secs(2)).await });
         return test_dldata(runtime, routes_state, application_id, &body, is_rumqttd);
     }
+    runtime.block_on(async {
+        for _ in 0..2 * WAIT_COUNT {
+            if let Ok(stats) = emqx::stats(client, &mq_opts.1, host, username, "dldata").await {
+                if stats.consumers >= 1 {
+                    return Ok(());
+                }
+            }
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        }
+        Err("broker does not consume application dldata".to_string())
+    })?;
     // Receive the response of the broker as the application.
     let uri = param.data.host_uri.replace(
         "://",

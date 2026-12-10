@@ -503,6 +503,9 @@ fn test_err_responses(context: &mut SpecContext<TestState>) -> Result<(), String
         ("/stream-no-len", Some(ERR_STREAM_BODY), None, None),
     ];
     for (path, body, code, message) in cases {
+        {
+            handler.recv_data.lock().unwrap().clear();
+        }
         let req = server.post(path).add_header(
             header::AUTHORIZATION,
             HeaderValue::from_str(format!("Bearer {}", TOKEN_MANAGER).as_str()).unwrap(),
@@ -513,10 +516,17 @@ fn test_err_responses(context: &mut SpecContext<TestState>) -> Result<(), String
             expect(resp.text().as_str()).to_equal(body)?;
         }
 
+        // Skip delayed or duplicate messages of other paths.
         let data = runtime.block_on(async {
             for _ in 0..WAIT_COUNT {
-                if let Some(d) = { handler.recv_data.lock().unwrap().pop() } {
-                    return Some(d);
+                {
+                    let mut recv_data = handler.recv_data.lock().unwrap();
+                    let pos = recv_data.iter().position(|d| match d {
+                        DataKind::Operation(data) => data.path.ends_with(path),
+                    });
+                    if let Some(pos) = pos {
+                        return Some(recv_data.remove(pos));
+                    }
                 }
                 time::sleep(Duration::from_millis(WAIT_TICK)).await;
             }
@@ -525,7 +535,6 @@ fn test_err_responses(context: &mut SpecContext<TestState>) -> Result<(), String
         match data {
             None => return Err(format!("{} not logged", path)),
             Some(DataKind::Operation(data)) => {
-                expect(data.path.ends_with(path)).to_equal(true)?;
                 expect(data.err_code.as_deref()).to_equal(code)?;
                 expect(data.err_message.as_deref()).to_equal(message)?;
             }

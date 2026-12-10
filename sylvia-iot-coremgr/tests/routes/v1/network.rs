@@ -37,7 +37,7 @@ use super::{
             test_invalid_param, test_invalid_token, test_list,
         },
     },
-    STATE, Stats, remove_network, remove_unit,
+    STATE, Stats, rabbitmq_published, remove_network, remove_unit,
 };
 
 struct TestDummyHandler;
@@ -1284,10 +1284,10 @@ pub fn uldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
     runtime.block_on(async {
         for _ in 0..2 * WAIT_COUNT {
             time::sleep(Duration::from_millis(WAIT_TICK)).await;
-            match rabbitmq::stats(client, &mq_opts.0, host, username, "uldata").await {
+            match rabbitmq_published(client, &mq_opts.0, host, username, "uldata").await {
                 Err(e) => return Err(format!("get RabbitMQ stats error: {}", e)),
-                Ok(stats) => {
-                    if stats.messages > 0 || stats.publish_rate > 0.0 {
+                Ok(published) => {
+                    if published > 0 {
                         return Ok(());
                     }
                 }
