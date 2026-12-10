@@ -10,6 +10,7 @@
 
 ### Changed
 
+- Update dependencies.
 - **Build profiles**: Move build profiles to the workspace root because profiles of member packages were ignored in workspace builds.
   - Release builds enable fat LTO with one codegen unit and strip symbols.
   - Debug builds keep only line tables of workspace packages and no debug information of dependencies to reduce linker memory and build time.
