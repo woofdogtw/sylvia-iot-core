@@ -865,55 +865,21 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
 
         // Step 5.
         let name = "uldata";
-        let payload = general_purpose::STANDARD.encode("1");
-        if let Err(e) = rabbitmq::publish_message(client, opts, host, user, name, payload).await {
-            return Err(format!("publish message 1 error: {}", e));
-        }
-        let payload = general_purpose::STANDARD.encode("2");
-        if let Err(e) = rabbitmq::publish_message(client, opts, host, user, name, payload).await {
-            return Err(format!("publish message 2 error: {}", e));
-        }
-        let payload = general_purpose::STANDARD.encode("3");
-        if let Err(e) = rabbitmq::publish_message(client, opts, host, user, name, payload).await {
-            return Err(format!("publish message 3 error: {}", e));
-        }
-        let mut is_ok = false;
-        for _ in 0..500 {
-            time::sleep(Duration::from_millis(10)).await;
-            match rabbitmq::stats(client, opts, host, user, name).await {
-                Err(e) => return Err(format!("get TTL {} stats error: {}", ttl, e)),
-                Ok(stats) => {
-                    if stats.messages == 3 {
-                        return Err("should not contain 3 messages".to_string());
-                    } else if stats.messages == 2 {
-                        is_ok = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if !is_ok {
-            return Err(format!("queue not TTL to {}", ttl));
-        }
+        let queue = format!("broker.{}.{}", user, name);
+        let queue = queue.as_str();
         let start = Timestamp::now();
-        let mut end = Timestamp::now();
-        for _ in 0..(ttl / 10 + 5000) {
-            time::sleep(Duration::from_millis(10)).await;
-            match rabbitmq::stats(client, opts, host, user, name).await {
-                Err(e) => return Err(format!("get TTL {} stats error: {}", ttl, e)),
-                Ok(stats) => {
-                    end = Timestamp::now();
-                    if stats.messages == 0 {
-                        break;
-                    }
-                }
+        for i in 1..=3 {
+            let payload = general_purpose::STANDARD.encode(format!("{}", i));
+            if let Err(e) = rabbitmq::publish_message(client, opts, host, user, name, payload).await
+            {
+                return Err(format!("publish message {} error: {}", i, e));
             }
         }
-        let diff = end.as_millisecond() - start.as_millisecond();
-        if diff >= ((ttl + 10000) as i64) {
+        wait_for_messages(client, user, queue, length, length, start, 5000).await?;
+        let diff = wait_for_messages(client, user, queue, 0, length, start, ttl + 10000).await?;
+        if diff < (ttl as i64) {
             return Err(format!("TTL {} has something wrong: {}", ttl, diff));
         }
-        let ttl_prev = ttl;
         let ttl = 10000;
         let length = 3;
         let policies = rabbitmq::BrokerPolicies {
@@ -923,60 +889,18 @@ pub fn scenario(context: &mut SpecContext<TestState>) -> Result<(), String> {
         if let Err(e) = rabbitmq::put_policies(client, opts, host, user, &policies).await {
             return Err(format!("put_policies error: {}", e));
         }
-        let payload = general_purpose::STANDARD.encode("1");
-        if let Err(e) = rabbitmq::publish_message(client, opts, host, user, name, payload).await {
-            return Err(format!("publish message 1 error: {}", e));
-        }
-        let payload = general_purpose::STANDARD.encode("2");
-        if let Err(e) = rabbitmq::publish_message(client, opts, host, user, name, payload).await {
-            return Err(format!("publish message 2 error: {}", e));
-        }
-        let payload = general_purpose::STANDARD.encode("3");
-        if let Err(e) = rabbitmq::publish_message(client, opts, host, user, name, payload).await {
-            return Err(format!("publish message 3 error: {}", e));
-        }
-        let payload = general_purpose::STANDARD.encode("4");
-        if let Err(e) = rabbitmq::publish_message(client, opts, host, user, name, payload).await {
-            return Err(format!("publish message 3 error: {}", e));
-        }
-        let mut messages = 100;
-        is_ok = false;
-        for _ in 0..500 {
-            time::sleep(Duration::from_millis(10)).await;
-            match rabbitmq::stats(client, opts, host, user, name).await {
-                Err(e) => return Err(format!("get TTL {} stats error: {}", ttl, e)),
-                Ok(stats) => {
-                    messages = stats.messages;
-                    if stats.messages == 3 {
-                        is_ok = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if !is_ok {
-            return Err(format!("queue not TTL to {}: {}", ttl, messages));
-        }
         let start = Timestamp::now();
-        let mut end = Timestamp::now();
-        for _ in 0..(ttl / 10 + 5000) {
-            time::sleep(Duration::from_millis(10)).await;
-            match rabbitmq::stats(client, opts, host, user, name).await {
-                Err(e) => return Err(format!("get TTL {} stats error: {}", ttl, e)),
-                Ok(stats) => {
-                    end = Timestamp::now();
-                    if stats.messages == 0 {
-                        break;
-                    }
-                }
+        for i in 1..=4 {
+            let payload = general_purpose::STANDARD.encode(format!("{}", i));
+            if let Err(e) = rabbitmq::publish_message(client, opts, host, user, name, payload).await
+            {
+                return Err(format!("publish message {} error: {}", i, e));
             }
         }
-        let diff = end.as_millisecond() - start.as_millisecond();
-        if diff >= ((ttl + 10000) as i64) || diff <= (ttl_prev as i64) {
-            return Err(format!(
-                "TTL {}/{} has something wrong: {}",
-                ttl, ttl_prev, diff
-            ));
+        wait_for_messages(client, user, queue, length, length, start, 5000).await?;
+        let diff = wait_for_messages(client, user, queue, 0, length, start, ttl + 10000).await?;
+        if diff < (ttl as i64) {
+            return Err(format!("TTL {} has something wrong: {}", ttl, diff));
         }
 
         // Step 6.
@@ -1070,5 +994,57 @@ async fn put_queue(
                 }
             }
         },
+    }
+}
+
+/// Get the number of messages in the queue without consuming them.
+async fn get_messages(client: &Client, vhost: &str, queue: &str) -> Result<usize, String> {
+    let uri = format!(
+        "http://{}:15672/api/queues/{}/{}/get",
+        crate::TEST_MQ_HOST,
+        vhost,
+        queue
+    );
+    let body = serde_json::json!({"count": 100, "ackmode": "ack_requeue_true", "encoding": "auto"});
+    let req = match client
+        .request(Method::POST, uri)
+        .basic_auth(crate::TEST_RABBITMQ_USER, Some(crate::TEST_RABBITMQ_PASS))
+        .json(&body)
+        .build()
+    {
+        Err(e) => return Err(format!("create request for get {} error: {}", queue, e)),
+        Ok(req) => req,
+    };
+    match client.execute(req).await {
+        Err(e) => Err(format!("execute get {} request error: {}", queue, e)),
+        Ok(resp) => match resp.json::<Vec<serde_json::Value>>().await {
+            Err(e) => Err(format!("read get {} response error: {}", queue, e)),
+            Ok(messages) => Ok(messages.len()),
+        },
+    }
+}
+
+/// Wait until the queue contains `count` messages and return the elapsed milliseconds from
+/// `start`.
+async fn wait_for_messages(
+    client: &Client,
+    vhost: &str,
+    queue: &str,
+    count: usize,
+    length: usize,
+    start: Timestamp,
+    timeout: usize,
+) -> Result<i64, String> {
+    loop {
+        let messages = get_messages(client, vhost, queue).await?;
+        let elapsed = Timestamp::now().as_millisecond() - start.as_millisecond();
+        if messages > length {
+            return Err(format!("queue exceeds length {}: {}", length, messages));
+        } else if messages == count {
+            return Ok(elapsed);
+        } else if elapsed >= timeout as i64 {
+            return Err(format!("queue not {} messages: {}", count, messages));
+        }
+        time::sleep(Duration::from_millis(100)).await;
     }
 }

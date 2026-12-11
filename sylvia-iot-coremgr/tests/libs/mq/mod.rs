@@ -76,6 +76,7 @@ pub fn suite() -> Suite<TestState> {
                 emqx::delete_topic_metrics_error,
             );
             context.it("stats", emqx::stats);
+            context.it("stats with consumers", emqx::stats_consumers);
             context.it("stats with error", emqx::stats_error);
             context.it("add_superuser", emqx::add_superuser);
             context.it("add_superuser with error", emqx::add_superuser_error);

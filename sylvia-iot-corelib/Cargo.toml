@@ -1,6 +1,6 @@
 [package]
 name = "sylvia-iot-corelib"
-version = "0.5.4"
+version = "0.5.5"
 authors = ["Chien-Hong Chan"]
 categories = ["web-programming::http-server"]
 description = "Common libraries of Sylvia-IoT core modules."
@@ -71,11 +71,3 @@ tokio = { version = "1.54.1", features = [
     "time",
 ] }
 tokio-rustls = "0.26.6"
-
-[profile.release]
-codegen-units = 1
-lto = true
-strip = true
-
-[profile.test]
-incremental = true

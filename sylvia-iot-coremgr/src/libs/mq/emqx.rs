@@ -35,11 +35,6 @@ pub struct Stats {
     pub deliver_rate: f64,
 }
 
-#[derive(Deserialize)]
-struct Meta {
-    count: usize,
-}
-
 #[derive(Serialize)]
 struct PostAuthUsersBody<'a> {
     user_id: &'a str,
@@ -81,7 +76,12 @@ struct PostTopicMetricsBody {
 
 #[derive(Deserialize)]
 struct GetSubscriptionsResBody {
-    meta: Meta,
+    data: Vec<Subscription>,
+}
+
+#[derive(Deserialize)]
+struct Subscription {
+    topic: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -105,6 +105,8 @@ struct ErrResBody {
 
 /// Authenticator ID.
 const AUTH_ID: &'static str = "password_based:built_in_database";
+/// The maximum number of subscriptions to get for statistics.
+const SUBSCRIPTIONS_LIMIT: usize = 10000;
 
 /// To create an account.
 pub async fn post_user(
@@ -556,8 +558,8 @@ pub async fn stats(
 ) -> Result<Stats, ErrResp> {
     let queue_name = format!("broker.{}.{}", username, queue);
     let uri = format!(
-        "{}://{}:{}/api/v5/subscriptions?topic={}",
-        opts.api_scheme, hostname, opts.api_port, queue_name
+        "{}://{}:{}/api/v5/subscriptions?match_topic={}&limit={}",
+        opts.api_scheme, hostname, opts.api_port, queue_name, SUBSCRIPTIONS_LIMIT
     );
     let req = match client
         .request(Method::GET, uri)
@@ -594,7 +596,11 @@ pub async fn stats(
         Ok(stats) => stats,
     };
     let mut stats = Stats {
-        consumers: resp_stats.meta.count,
+        consumers: resp_stats
+            .data
+            .iter()
+            .filter(|s| is_queue_subscription(s.topic.as_str(), queue_name.as_str()))
+            .count(),
         ..Default::default()
     };
 
@@ -646,4 +652,14 @@ pub async fn stats(
     };
 
     Ok(stats)
+}
+
+/// To check if the topic filter subscribes the queue directly or with a shared subscription.
+fn is_queue_subscription(topic: &str, queue: &str) -> bool {
+    match topic.strip_prefix("$share/") {
+        None => topic == queue,
+        Some(shared) => shared
+            .split_once('/')
+            .is_some_and(|(_, topic)| topic == queue),
+    }
 }

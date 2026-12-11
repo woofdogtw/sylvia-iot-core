@@ -929,6 +929,74 @@ pub fn stats(context: &mut SpecContext<TestState>) -> Result<(), String> {
     })
 }
 
+/// Test consumers of direct and shared subscriptions.
+pub fn stats_consumers(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let client = state.client.as_ref().unwrap();
+    let opts = &state.mq_opts.as_ref().unwrap().1;
+
+    runtime.block_on(async move {
+        let host = crate::TEST_MQ_HOST;
+        let user = crate::TEST_MQ_USER;
+        let user_super = crate::TEST_MQ_USER_SUPER;
+        let pass = crate::TEST_MQ_PASS;
+        if let Err(e) = emqx::post_user(client, opts, host, user_super, pass, true).await {
+            return Err(format!("add_superuser error: {}", e));
+        }
+
+        let q_opts = MqttConnectionOptions::new(format!("mqtt://{}:{}@{}", user_super, pass, host));
+        let mut conn = MqttConnection::new(q_opts)?;
+        if let Err(e) = conn.connect() {
+            return Err(format!("connect error: {}", e));
+        }
+        // Direct, two shared groups and another queue.
+        let subscriptions = vec![
+            ("uldata", None),
+            ("uldata", Some("$share/group1/")),
+            ("uldata", Some("$share/group2/")),
+            ("dldata", None),
+        ];
+        let mut queues = vec![];
+        for (name, prefix) in subscriptions {
+            let q_opts = MqttQueueOptions::new(format!("broker.{}.{}", user, name))
+                .is_recv(true)
+                .reliable(true)
+                .broadcast(false)
+                .shared_prefix(prefix.map(|p| p.to_string()));
+            let mut queue = MqttQueue::new(q_opts, &conn)?;
+            queue.set_msg_handler(Arc::new(TestDummyHandler {}));
+            if let Err(e) = queue.connect() {
+                return Err(format!("connect queue error: {}", e));
+            }
+            queues.push(queue);
+        }
+
+        let mut consumers = 0;
+        for _ in 0..WAIT_COUNT {
+            time::sleep(Duration::from_millis(WAIT_TICK)).await;
+            match emqx::stats(client, opts, host, user, "uldata").await {
+                Err(e) => return Err(format!("stats {} error: {}", user, e)),
+                Ok(stats) => {
+                    consumers = stats.consumers;
+                    if consumers == 3 {
+                        break;
+                    }
+                }
+            }
+        }
+        for mut queue in queues {
+            let _ = queue.close().await;
+        }
+        let _ = conn.close().await;
+        match consumers {
+            3 => Ok(()),
+            _ => Err(format!("consumers not 3: {}", consumers)),
+        }
+    })
+}
+
 pub fn stats_error(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
     let state = state.get(STATE).unwrap();
