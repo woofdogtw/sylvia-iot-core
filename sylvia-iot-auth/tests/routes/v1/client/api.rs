@@ -13,7 +13,10 @@ use sqlx::{self, AssertSqlSafe};
 use tokio::runtime::Runtime;
 
 use sylvia_iot_auth::{
-    models::client::{Client, QueryCond},
+    models::{
+        access_token::{self, AccessToken},
+        client::{Client, QueryCond},
+    },
     routes,
 };
 use sylvia_iot_corelib::{err, role::Role, timestamp};
@@ -1219,6 +1222,14 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         None,
     )?;
     add_client_model(runtime, &routes_state, "client_user", "user", None, None)?;
+    add_access_token(
+        runtime,
+        routes_state,
+        "token_public",
+        "client_public",
+        "user",
+    )?;
+    add_access_token(runtime, routes_state, "token_user", "client_user", "public")?;
 
     let admin_token = get_token(runtime, routes_state, "admin")?;
     let public_token = get_token(runtime, routes_state, "public")?;
@@ -1246,6 +1257,9 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
         Err(e) => expect(e.contains(NO_ID_ERR_STR)).to_equal(true)?,
         Ok(_) => return Err("public cannot delete client_public".to_string()),
     }
+    if access_token_exists(runtime, routes_state, "token_public")? {
+        return Err("tokens of client_public are not deleted".to_string());
+    }
 
     let req = server.delete("/auth/api/v1/client/client_user").add_header(
         header::AUTHORIZATION,
@@ -1254,6 +1268,9 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let resp = runtime.block_on(async { req.await });
     expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
     get_client_model(runtime, &routes_state, "client_user")?;
+    if !access_token_exists(runtime, routes_state, "token_user")? {
+        return Err("public deletes tokens of client_user".to_string());
+    }
 
     let req = server.delete("/auth/api/v1/client/client_user").add_header(
         header::AUTHORIZATION,
@@ -1264,6 +1281,9 @@ pub fn delete(context: &mut SpecContext<TestState>) -> Result<(), String> {
     match get_client_model(runtime, &routes_state, "client_user") {
         Err(e) => expect(e.contains(NO_ID_ERR_STR)).to_equal(true)?,
         Ok(_) => return Err("admin cannot delete client_user".to_string()),
+    }
+    if access_token_exists(runtime, routes_state, "token_user")? {
+        return Err("tokens of client_user are not deleted".to_string());
     }
 
     let req = server.delete("/auth/api/v1/client/public").add_header(
@@ -1328,6 +1348,14 @@ pub fn delete_user(context: &mut SpecContext<TestState>) -> Result<(), String> {
         None,
     )?;
     add_client_model(runtime, &routes_state, "client_user", "user", None, None)?;
+    add_access_token(
+        runtime,
+        routes_state,
+        "token_public",
+        "client_public",
+        "user",
+    )?;
+    add_access_token(runtime, routes_state, "token_user", "client_user", "public")?;
 
     let token = get_token(runtime, routes_state, "admin")?;
 
@@ -1343,6 +1371,14 @@ pub fn delete_user(context: &mut SpecContext<TestState>) -> Result<(), String> {
     match get_client_model(runtime, &routes_state, "client_user") {
         Err(e) => expect(e.contains(NO_ID_ERR_STR)).to_equal(true)?,
         Ok(_) => return Err("admin cannot delete user's clients".to_string()),
+    }
+    if access_token_exists(runtime, routes_state, "token_user")? {
+        return Err("tokens of user's clients are not deleted".to_string());
+    }
+    let exists = access_token_exists(runtime, routes_state, "token_public")?;
+    del_access_tokens(runtime, routes_state, "client_public")?;
+    if !exists {
+        return Err("tokens of other user's clients are deleted".to_string());
     }
     Ok(())
 }
@@ -1951,6 +1987,57 @@ fn add_client_model(
         state.model.client().add(&client).await
     }) {
         Err(e) => Err(format!("add client model info error: {}", e)),
+        Ok(_) => Ok(()),
+    }
+}
+
+fn add_access_token(
+    runtime: &Runtime,
+    state: &routes::State,
+    token: &str,
+    client_id: &str,
+    user_id: &str,
+) -> Result<(), String> {
+    let access = AccessToken {
+        access_token: token.to_string(),
+        refresh_token: None,
+        expires_at: Timestamp::now() + SignedDuration::from_hours(1),
+        scope: None,
+        client_id: client_id.to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        user_id: user_id.to_string(),
+    };
+    match runtime.block_on(async { state.model.access_token().add(&access).await }) {
+        Err(e) => Err(format!("add access token {} error: {}", token, e)),
+        Ok(_) => Ok(()),
+    }
+}
+
+fn access_token_exists(
+    runtime: &Runtime,
+    state: &routes::State,
+    token: &str,
+) -> Result<bool, String> {
+    match runtime.block_on(async { state.model.access_token().get(token).await }) {
+        Err(e) => Err(format!("get access token {} error: {}", token, e)),
+        Ok(token) => Ok(token.is_some()),
+    }
+}
+
+fn del_access_tokens(
+    runtime: &Runtime,
+    state: &routes::State,
+    client_id: &str,
+) -> Result<(), String> {
+    let cond = access_token::QueryCond {
+        client_id: Some(client_id),
+        ..Default::default()
+    };
+    match runtime.block_on(async { state.model.access_token().del(&cond).await }) {
+        Err(e) => Err(format!(
+            "delete access tokens of {} error: {}",
+            client_id, e
+        )),
         Ok(_) => Ok(()),
     }
 }

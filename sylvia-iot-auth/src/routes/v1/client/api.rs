@@ -22,13 +22,17 @@ use super::{
     super::super::{ErrReq, State as AppState},
     request, response,
 };
-use crate::models::{
-    Model, access_token, authorization_code,
-    client::{
-        Client, ListOptions, ListQueryCond, QueryCond, SortCond, SortKey, UpdateQueryCond, Updates,
+use crate::{
+    libs::user as libs_user,
+    models::{
+        Model, access_token, authorization_code,
+        client::{
+            Client, ListOptions, ListQueryCond, QueryCond, SortCond, SortKey, UpdateQueryCond,
+            Updates,
+        },
+        refresh_token,
+        user::{QueryCond as UserQueryCond, User},
     },
-    refresh_token,
-    user::{QueryCond as UserQueryCond, User},
 };
 
 const LIST_LIMIT_DEFAULT: u64 = 100;
@@ -402,6 +406,15 @@ pub async fn delete_client(
         },
         client_id: Some(param.client_id.as_str()),
     };
+    match state.model.client().get(&cond).await {
+        Err(e) => {
+            error!("[{}] get error: {}", FN_NAME, e);
+            return Err(ErrResp::ErrDb(Some(e.to_string())));
+        }
+        Ok(None) => return Ok(StatusCode::NO_CONTENT),
+        Ok(Some(_)) => (),
+    }
+    remove_tokens(&FN_NAME, &state.model, param.client_id.as_str()).await;
     match state.model.client().del(&cond).await {
         Err(e) => {
             error!("[{}] del error: {}", FN_NAME, e);
@@ -418,14 +431,10 @@ pub async fn delete_client_user(
 ) -> impl IntoResponse {
     const FN_NAME: &'static str = "delete_client_user";
 
-    let cond = QueryCond {
-        user_id: Some(param.user_id.as_str()),
-        ..Default::default()
-    };
-    match state.model.client().del(&cond).await {
+    match libs_user::del_clients(&state.model, param.user_id.as_str()).await {
         Err(e) => {
             error!("[{}] del error: {}", FN_NAME, e);
-            return Err(ErrResp::ErrDb(Some(e.to_string())));
+            return Err(ErrResp::ErrDb(Some(e)));
         }
         Ok(_) => Ok(StatusCode::NO_CONTENT),
     }
