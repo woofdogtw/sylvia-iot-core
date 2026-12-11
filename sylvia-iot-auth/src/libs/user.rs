@@ -19,6 +19,23 @@ const LIST_CURSOR_MAX: u64 = 100;
 /// access tokens, refresh tokens and login sessions. The user is deleted last so that a failed
 /// deletion can be retried.
 pub async fn del_user(model: &Arc<dyn Model>, user_id: &str) -> Result<(), String> {
+    del_clients(model, user_id).await?;
+    del_tokens(model, Some(user_id), None).await?;
+    let cond = login_session::QueryCond {
+        user_id: Some(user_id),
+        ..Default::default()
+    };
+    if let Err(e) = model.login_session().del(&cond).await {
+        return Err(format!("delete login session error: {}", e));
+    }
+    if let Err(e) = model.user().del(user_id).await {
+        return Err(format!("delete user error: {}", e));
+    }
+    Ok(())
+}
+
+/// Deletes all clients of the user and the tokens issued by these clients.
+pub async fn del_clients(model: &Arc<dyn Model>, user_id: &str) -> Result<(), String> {
     let mut client_ids = vec![];
     let cond = client::ListQueryCond {
         user_id: Some(user_id),
@@ -52,17 +69,6 @@ pub async fn del_user(model: &Arc<dyn Model>, user_id: &str) -> Result<(), Strin
     };
     if let Err(e) = model.client().del(&cond).await {
         return Err(format!("delete client error: {}", e));
-    }
-    del_tokens(model, Some(user_id), None).await?;
-    let cond = login_session::QueryCond {
-        user_id: Some(user_id),
-        ..Default::default()
-    };
-    if let Err(e) = model.login_session().del(&cond).await {
-        return Err(format!("delete login session error: {}", e));
-    }
-    if let Err(e) = model.user().del(user_id).await {
-        return Err(format!("delete user error: {}", e));
     }
     Ok(())
 }

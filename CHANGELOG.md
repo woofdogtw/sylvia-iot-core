@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.6 - 2026-12-11
+
+### Fixed
+
+- **Cleanup of deleted resources**: Deleting units, users and clients removes all related resources.
+  - **sylvia-iot-auth**: `DELETE /client/{clientId}` and `DELETE /client/user/{userId}` revoke the tokens issued by the deleted clients.
+  - **sylvia-iot-coremgr**: `DELETE /unit/{unitId}` and `DELETE /user/{userId}` remove the RabbitMQ vhosts and the EMQX ACLs and topic metrics of the applications and networks in the units, not only their accounts.
+
 ## 0.5.5 - 2026-12-11
 
 ### Added

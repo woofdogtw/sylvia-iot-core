@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use sylvia_iot_auth::models::Model as AuthModel;
 use sylvia_iot_broker::models::{Model, unit::QueryCond as UnitQueryCond};
+use sylvia_iot_coremgr::libs::mq::{self, QueueType};
 
 use super::{
     super::libs::{
@@ -210,12 +211,17 @@ pub fn delete_not_owner(context: &mut SpecContext<TestState>) -> Result<(), Stri
         application::check_queue(host_uri.as_str(), password.as_str(), unit_id, app_code).await
     })?;
 
+    let vhost = mq::to_username(QueueType::Application, unit_id, app_code);
+    expect(runtime.block_on(rabbitmq_vhost_exists(vhost.as_str()))?).to_equal(true)?;
+
     let req = server.delete(uri.as_str()).add_header(
         header::AUTHORIZATION,
         HeaderValue::from_str(format!("Bearer {}", TOKEN_OWNER).as_str()).unwrap(),
     );
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)
+    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    // Deleting the unit also deletes the vhosts of its applications and networks.
+    expect(runtime.block_on(rabbitmq_vhost_exists(vhost.as_str()))?).to_equal(false)
 }
 
 /// Deleting users by coremgr deletes their units and message broker resources. Only users that can
@@ -330,4 +336,23 @@ pub fn member_bridges(context: &mut SpecContext<TestState>) -> Result<(), String
         test_invalid_token(runtime, routes_state, method, uri)?;
     }
     Ok(())
+}
+
+/// To check if the vhost exists in RabbitMQ.
+async fn rabbitmq_vhost_exists(vhost: &str) -> Result<bool, String> {
+    let uri = format!("http://{}:15672/api/vhosts/{}", crate::TEST_MQ_HOST, vhost);
+    let resp = match reqwest::Client::new()
+        .get(uri)
+        .basic_auth(crate::TEST_RABBITMQ_USER, Some(crate::TEST_RABBITMQ_PASS))
+        .send()
+        .await
+    {
+        Err(e) => return Err(format!("get vhost {} error: {}", vhost, e)),
+        Ok(resp) => resp,
+    };
+    match resp.status() {
+        reqwest::StatusCode::OK => Ok(true),
+        reqwest::StatusCode::NOT_FOUND => Ok(false),
+        status => Err(format!("get vhost {} status: {}", vhost, status)),
+    }
 }
