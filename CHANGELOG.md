@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.5.5 - 2026-12-11
+
+### Added
+
+- **Windows binaries**: Release x86_64 Windows binaries of `sylvia-iot-auth`, `sylvia-iot-broker`, `sylvia-iot-coremgr`, `sylvia-iot-coremgr-cli`, `sylvia-iot-data` and `sylvia-iot-core` as `{name}-x86_64-windows.zip`. `sylvia-router` is not included because it depends on Linux network management.
+  - Binaries are cross-compiled with MinGW-w64 and depend only on system DLLs.
+  - CI checks that all packages except `sylvia-router` build for Windows.
+
+### Changed
+
+- Update dependencies.
+- **Build profiles**: Move build profiles to the workspace root because profiles of member packages were ignored in workspace builds.
+  - Release builds enable fat LTO with one codegen unit and strip symbols.
+  - Debug builds keep only line tables of workspace packages and no debug information of dependencies to reduce linker memory and build time.
+
+### Fixed
+
+- **Consumers of MQTT queues**: Statistics of MQTT queues count shared subscriptions.
+  - **sylvia-iot-coremgr**: `consumers` of `GET /application/{applicationId}/stats` and `GET /network/{networkId}/stats` with EMQX include `$share/{group}/` subscriptions, which were always 0 because the broker and general-mq receive with shared subscriptions.
+
 ## 0.5.4 - 2026-12-09
 
 ### Changed

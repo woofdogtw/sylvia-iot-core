@@ -1,6 +1,6 @@
 [package]
 name = "sylvia-iot-sdk"
-version = "0.5.4"
+version = "0.5.5"
 authors = ["Chien-Hong Chan"]
 categories = ["web-programming::http-server"]
 description = "SDK for developing networks (adapters) and applications on Sylvia-IoT."
@@ -47,11 +47,3 @@ laboratory = "2.0.0"
 sylvia-iot-auth = "0.5.4"
 sylvia-iot-broker = "0.5.4"
 sylvia-iot-coremgr = "0.5.4"
-
-[profile.release]
-codegen-units = 1
-lto = true
-strip = true
-
-[profile.test]
-incremental = true

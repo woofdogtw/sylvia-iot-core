@@ -1,6 +1,6 @@
 [package]
 name = "general-mq"
-version = "0.5.4"
+version = "0.5.5"
 authors = ["Chien-Hong Chan"]
 categories = ["network-programming"]
 description = "General purposed interfaces for message queues."
@@ -35,11 +35,3 @@ laboratory = "2.0.0"
 reqwest = { version = "0.13.5", default-features = false, features = ["json"] }
 rustls = "0.23.48"
 serde = { version = "1.0.230", features = ["derive"] }
-
-[profile.release]
-codegen-units = 1
-lto = true
-strip = true
-
-[profile.test]
-incremental = true
