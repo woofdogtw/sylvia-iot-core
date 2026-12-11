@@ -20,11 +20,10 @@ use url::Url;
 use sylvia_iot_corelib::{err::ErrResp, telemetry};
 
 use super::{
-    super::{AmqpState, MqttState, State as AppState},
-    ListResp, api_bridge, check_unit_owner, get_stream_resp, get_unit_inner, list_api_bridge,
-    response,
+    super::State as AppState, ClearQueueResource, ListResp, api_bridge, check_unit_owner,
+    clear_queue_rsc, get_stream_resp, get_unit_inner, list_api_bridge, response,
 };
-use crate::libs::mq::{self, QueueType, emqx, rabbitmq};
+use crate::libs::mq::{self, QueueType};
 
 #[derive(Deserialize)]
 struct UnitIdPath {
@@ -486,72 +485,15 @@ async fn delete_application_resources(
         let mut finish = false;
         loop {
             if let Some(Ok(v)) = json_stream.next() {
-                if v.host_uri.starts_with("amqp") {
-                    match &state.amqp {
-                        AmqpState::RabbitMq(opts) => {
-                            let host = match Url::parse(v.host_uri.as_str()) {
-                                Err(e) => {
-                                    let msg = format!("{} is not valid URI: {}", v.host_uri, e);
-                                    error!("[{}] {}", fn_name, msg);
-                                    return Err(ErrResp::ErrUnknown(Some(msg)).into_response());
-                                }
-                                Ok(url) => match url.host_str() {
-                                    None => {
-                                        let msg = format!("{} is not valid URI", v.host_uri);
-                                        error!("[{}] {}", fn_name, msg);
-                                        return Err(ErrResp::ErrUnknown(Some(msg)).into_response());
-                                    }
-                                    Some(host) => host.to_string(),
-                                },
-                            };
-                            let username =
-                                mq::to_username(QueueType::Application, unit_code, v.code.as_str());
-                            if let Err(e) = rabbitmq::delete_user(
-                                &client,
-                                opts,
-                                host.as_str(),
-                                username.as_str(),
-                            )
-                            .await
-                            {
-                                let msg = format!("delete RabbitMQ user {} error: {}", username, e);
-                                error!("[{}] {}", fn_name, msg);
-                                return Err(ErrResp::ErrIntMsg(Some(msg)).into_response());
-                            }
-                        }
-                    }
-                } else if v.host_uri.starts_with("mqtt") {
-                    match &state.mqtt {
-                        MqttState::Emqx(opts) => {
-                            let host = match Url::parse(v.host_uri.as_str()) {
-                                Err(e) => {
-                                    let msg = format!("{} is not valid URI: {}", v.host_uri, e);
-                                    error!("[{}] {}", fn_name, msg);
-                                    return Err(ErrResp::ErrUnknown(Some(msg)).into_response());
-                                }
-                                Ok(url) => match url.host_str() {
-                                    None => {
-                                        let msg = format!("{} is not valid URI", v.host_uri);
-                                        error!("[{}] {}", fn_name, msg);
-                                        return Err(ErrResp::ErrUnknown(Some(msg)).into_response());
-                                    }
-                                    Some(host) => host.to_string(),
-                                },
-                            };
-                            let username =
-                                mq::to_username(QueueType::Application, unit_code, v.code.as_str());
-                            if let Err(e) =
-                                emqx::delete_user(&client, opts, host.as_str(), username.as_str())
-                                    .await
-                            {
-                                let msg = format!("delete EMQX user {} error: {}", username, e);
-                                error!("[{}] {}", fn_name, msg);
-                                return Err(ErrResp::ErrIntMsg(Some(msg)).into_response());
-                            }
-                        }
-                        MqttState::Rumqttd => {}
-                    }
-                }
+                clear_unit_queue_rsc(
+                    fn_name,
+                    state,
+                    QueueType::Application,
+                    unit_code,
+                    v.code.as_str(),
+                    v.host_uri.as_str(),
+                )
+                .await?;
             }
             let offset = json_stream.byte_offset();
             if buffer.len() <= index + offset {
@@ -617,72 +559,15 @@ async fn delete_network_resources(
         let mut finish = false;
         loop {
             if let Some(Ok(v)) = json_stream.next() {
-                if v.host_uri.starts_with("amqp") {
-                    match &state.amqp {
-                        AmqpState::RabbitMq(opts) => {
-                            let host = match Url::parse(v.host_uri.as_str()) {
-                                Err(e) => {
-                                    let msg = format!("{} is not valid URI: {}", v.host_uri, e);
-                                    error!("[{}] {}", fn_name, msg);
-                                    return Err(ErrResp::ErrUnknown(Some(msg)).into_response());
-                                }
-                                Ok(url) => match url.host_str() {
-                                    None => {
-                                        let msg = format!("{} is not valid URI", v.host_uri);
-                                        error!("[{}] {}", fn_name, msg);
-                                        return Err(ErrResp::ErrUnknown(Some(msg)).into_response());
-                                    }
-                                    Some(host) => host.to_string(),
-                                },
-                            };
-                            let username =
-                                mq::to_username(QueueType::Network, unit_code, v.code.as_str());
-                            if let Err(e) = rabbitmq::delete_user(
-                                &client,
-                                opts,
-                                host.as_str(),
-                                username.as_str(),
-                            )
-                            .await
-                            {
-                                let msg = format!("delete RabbitMQ user {} error: {}", username, e);
-                                error!("[{}] {}", fn_name, msg);
-                                return Err(ErrResp::ErrIntMsg(Some(msg)).into_response());
-                            }
-                        }
-                    }
-                } else if v.host_uri.starts_with("mqtt") {
-                    match &state.mqtt {
-                        MqttState::Emqx(opts) => {
-                            let host = match Url::parse(v.host_uri.as_str()) {
-                                Err(e) => {
-                                    let msg = format!("{} is not valid URI: {}", v.host_uri, e);
-                                    error!("[{}] {}", fn_name, msg);
-                                    return Err(ErrResp::ErrUnknown(Some(msg)).into_response());
-                                }
-                                Ok(url) => match url.host_str() {
-                                    None => {
-                                        let msg = format!("{} is not valid URI", v.host_uri);
-                                        error!("[{}] {}", fn_name, msg);
-                                        return Err(ErrResp::ErrUnknown(Some(msg)).into_response());
-                                    }
-                                    Some(host) => host.to_string(),
-                                },
-                            };
-                            let username =
-                                mq::to_username(QueueType::Network, unit_code, v.code.as_str());
-                            if let Err(e) =
-                                emqx::delete_user(&client, opts, host.as_str(), username.as_str())
-                                    .await
-                            {
-                                let msg = format!("delete EMQX user {} error: {}", username, e);
-                                error!("[{}] {}", fn_name, msg);
-                                return Err(ErrResp::ErrIntMsg(Some(msg)).into_response());
-                            }
-                        }
-                        MqttState::Rumqttd => {}
-                    }
-                }
+                clear_unit_queue_rsc(
+                    fn_name,
+                    state,
+                    QueueType::Network,
+                    unit_code,
+                    v.code.as_str(),
+                    v.host_uri.as_str(),
+                )
+                .await?;
             }
             let offset = json_stream.byte_offset();
             if buffer.len() <= index + offset {
@@ -711,4 +596,39 @@ async fn delete_network_resources(
     }
 
     Ok(())
+}
+
+/// To clear queue resources of an application or a network of the unit.
+async fn clear_unit_queue_rsc(
+    fn_name: &str,
+    state: &AppState,
+    q_type: QueueType,
+    unit_code: &str,
+    code: &str,
+    host_uri: &str,
+) -> Result<(), Response> {
+    let uri = match Url::parse(host_uri) {
+        Err(e) => {
+            let msg = format!("{} is not valid URI: {}", host_uri, e);
+            error!("[{}] {}", fn_name, msg);
+            return Err(ErrResp::ErrUnknown(Some(msg)).into_response());
+        }
+        Ok(uri) => uri,
+    };
+    let host = match uri.host_str() {
+        None => {
+            let msg = format!("{} is not valid URI", host_uri);
+            error!("[{}] {}", fn_name, msg);
+            return Err(ErrResp::ErrUnknown(Some(msg)).into_response());
+        }
+        Some(host) => host,
+    };
+    let username = mq::to_username(q_type, unit_code, code);
+    let rsc = ClearQueueResource {
+        scheme: uri.scheme(),
+        host,
+        username: username.as_str(),
+        q_type,
+    };
+    clear_queue_rsc(fn_name, state, &rsc).await
 }
