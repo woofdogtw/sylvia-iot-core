@@ -1,6 +1,6 @@
 [package]
 name = "sylvia-iot-coremgr-cli"
-version = "0.5.6"
+version = "0.6.0"
 authors = ["Chien-Hong Chan"]
 categories = ["web-programming::http-client"]
 description = "The command-line tool for Sylvia-IoT core manager."
@@ -35,7 +35,7 @@ serde_json = "1.0.157"
 serde_urlencoded = "0.7.1"
 sha2 = "0.11.3"
 sylvia-iot-corelib = { path = "../sylvia-iot-corelib" }
-tokio = { version = "1.54.1", features = [
+tokio = { version = "1.54.2", features = [
     "io-util",
     "macros",
     "rt-multi-thread",
