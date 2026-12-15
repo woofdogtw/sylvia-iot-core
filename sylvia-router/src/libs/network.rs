@@ -336,7 +336,9 @@ pub fn set_wan_conf(
     match conf.conf_type.as_str() {
         ConnType::DISABLE => {
             // The connection may not be active.
-            let _ = Command::new("nmcli").args(&["c", "down", wan_id]).output()?;
+            let _ = Command::new("nmcli")
+                .args(&["c", "down", wan_id])
+                .output()?;
         }
         ConnType::PPPOE => {
             activate(wan_id)?;
@@ -630,7 +632,10 @@ pub fn set_wlan_conf(
             return Err(IoError::new(ErrorKind::Other, format!("up code {}", code)));
         }
     }
-    run_nmcli(&["c", "mod", wlan_id, "connection.autoconnect", "yes"], "mod")?;
+    run_nmcli(
+        &["c", "mod", wlan_id, "connection.autoconnect", "yes"],
+        "mod",
+    )?;
 
     Ok(Some(()))
 }
@@ -863,7 +868,9 @@ fn read_conn_type(name: &str) -> Result<Option<String>, IoError> {
             return Err(IoError::new(ErrorKind::Other, format!("code {}", code)));
         }
     }
-    Ok(Some(String::from_utf8_lossy(&output.stdout).trim().to_string()))
+    Ok(Some(
+        String::from_utf8_lossy(&output.stdout).trim().to_string(),
+    ))
 }
 
 /// To run nmcli and return the error with the step name if the exit code is not zero.

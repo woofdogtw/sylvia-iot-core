@@ -299,6 +299,9 @@ fn get_list_query_filter(cond: &ListQueryCond) -> Document {
             filter.insert("disabledAt", Bson::Null);
         }
     }
+    if let Some(value) = cond.expired_before.as_ref() {
+        filter.insert("expiredAt", doc! {"$lt": to_bson_time(value)});
+    }
     if let Some(value) = cond.name_contains {
         let escaped = strings::escape_regex_str(value);
         if let Ok(pattern) = CString::try_from(escaped.as_str()) {

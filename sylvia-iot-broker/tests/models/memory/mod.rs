@@ -21,6 +21,7 @@ pub fn suite() -> Suite<TestState> {
         context.describe("cache new/close", |context| {
             context.it("new", fn_new);
             context.it("new_cache", fn_new_cache);
+            context.it("new_cache with zero sizes", fn_new_cache_zero);
             context.it("close", fn_close);
 
             context
@@ -187,6 +188,41 @@ fn fn_new_cache(context: &mut SpecContext<TestState>) -> Result<(), String> {
     state.cache_model = Some(model);
     state.cache = Some(cache);
     Ok(())
+}
+
+fn fn_new_cache_zero(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let mut state = context.state.borrow_mut();
+    let state = state.get_mut(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+
+    let model = match runtime.block_on(async {
+        let mut path = std::env::temp_dir();
+        path.push(crate::TEST_SQLITE_PATH);
+        let opts = ConnOptions::Sqlite(SqliteOptions {
+            path: path.to_str().unwrap().to_string(),
+        });
+        models::new(&opts).await
+    }) {
+        Err(e) => return Err(format!("create model error: {}", e)),
+        Ok(model) => model,
+    };
+    let result = runtime.block_on(async {
+        let opts = CacheConnOptions::Memory {
+            device: DeviceOptions { uldata_size: 0 },
+            device_route: DeviceRouteOptions {
+                uldata_size: 0,
+                dldata_size: 0,
+                dldata_pub_size: 0,
+            },
+            network_route: NetworkRouteOptions { uldata_size: 0 },
+        };
+        models::new_cache(&opts, &model).await
+    });
+    let _ = runtime.block_on(async { model.close().await });
+    match result {
+        Err(e) => Err(format!("create cache error: {}", e)),
+        Ok(_) => Ok(()),
+    }
 }
 
 fn fn_close(context: &mut SpecContext<TestState>) -> Result<(), String> {

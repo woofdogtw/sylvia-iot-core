@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0 - 2026-12-15
+
+### Changed
+
+- **Client secrets**: Client secrets are shown only once and stored as hashes.
+  - **sylvia-iot-corelib**: Add `strings::secret_hash()`, `strings::secret_verify()` and `strings::secret_need_rehash()` for client secrets in `$sha256$[hex]` format.
+  - **sylvia-iot-auth**:
+    - `POST /client` responds the secret of private clients, and `PATCH /client/{clientId}` with `regenSecret` responds 200 with the new secret instead of 204. The secret cannot be read afterwards.
+    - `GET /client/{clientId}` and `GET /client/list` respond `credentials` (whether the client has a secret) instead of `clientSecret`.
+    - Store hashes of client secrets. Existing plaintext secrets are hashed in batches by a background task after startup, and plaintext secrets are also hashed after verified.
+  - **sylvia-iot-coremgr**: The CSV list of clients has the `credentials` column instead of `clientSecret`.
+  - **sylvia-iot-coremgr-cli**: `client add` and `client update --regen` print the secret, and `client get` and `client list` print `credentials`.
+
+### Fixed
+
+- **Cache sizes**: Remove `unsafe` code of cache sizes.
+  - **sylvia-iot-broker**: Memory caches use the default size for zero sizes instead of creating `NonZeroUsize` with zero (undefined behavior) through public `models::new_cache()`.
+- **Unverified user cleanup**: Bound the memory usage of deleting expired unverified users.
+  - **sylvia-iot-auth**: Add `expired_before` to the list condition of users, and the cleanup task deletes matching users in batches of 100 instead of collecting all user IDs first.
+
 ## 0.5.6 - 2026-12-11
 
 ### Fixed

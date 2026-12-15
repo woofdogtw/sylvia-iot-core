@@ -76,6 +76,8 @@ pub struct ListQueryCond<'a> {
     pub verified_at: Option<bool>,
     /// To get users that are only disabled or only not disabled.
     pub disabled_at: Option<bool>,
+    /// To get users that expired before the specified time.
+    pub expired_before: Option<Timestamp>,
     /// To get users which name with the specified word.
     pub name_contains: Option<&'a str>,
 }

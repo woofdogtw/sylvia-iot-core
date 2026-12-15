@@ -2,7 +2,7 @@
 
 use std::{num::NonZeroU32, sync::LazyLock};
 
-use aws_lc_rs::pbkdf2;
+use aws_lc_rs::{constant_time, pbkdf2};
 use hex;
 use jiff::Timestamp;
 use rand::{RngExt, distr::Alphanumeric};
@@ -16,6 +16,8 @@ const PASSWORD_ROUNDS: u32 = 600000;
 const PASSWORD_ROUNDS_LEGACY: u32 = 10000;
 /// The prefix of the password hash format: `$pbkdf2-sha256$i=[rounds]$[hex]`.
 const PASSWORD_HASH_PREFIX: &'static str = "$pbkdf2-sha256$i=";
+/// The prefix of the client secret hash format: `$sha256$[hex]`.
+const SECRET_HASH_PREFIX: &'static str = "$sha256$";
 
 static CODE_REGEX: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z0-9]{1}[a-z0-9_-]*$").unwrap());
@@ -138,6 +140,28 @@ pub fn password_verify(password: &str, salt: &str, hash: &str) -> bool {
 pub fn password_need_rehash(hash: &str) -> bool {
     let current = format!("{}{}$", PASSWORD_HASH_PREFIX, PASSWORD_ROUNDS);
     !hash.starts_with(current.as_str())
+}
+
+/// To hash the client secret with SHA-256 in `$sha256$[hex]` format.
+pub fn secret_hash(secret: &str) -> String {
+    format!("{}{}", SECRET_HASH_PREFIX, sha256_hex(secret))
+}
+
+/// To verify the client secret with the hash from [`secret_hash`] or the legacy plaintext.
+pub fn secret_verify(secret: &str, hash: &str) -> bool {
+    match hash.strip_prefix(SECRET_HASH_PREFIX) {
+        None => constant_time::verify_slices_are_equal(secret.as_bytes(), hash.as_bytes()).is_ok(),
+        Some(hash_hex) => {
+            let derived = sha256_hex(secret);
+            constant_time::verify_slices_are_equal(derived.as_bytes(), hash_hex.as_bytes()).is_ok()
+        }
+    }
+}
+
+/// To check if the client secret is the legacy plaintext, not the hash from [`secret_hash`].
+/// Re-hash the secret after verified to upgrade it.
+pub fn secret_need_rehash(hash: &str) -> bool {
+    !hash.starts_with(SECRET_HASH_PREFIX)
 }
 
 /// To generate item ID in `[timestamp-milliseconds]-[random-alphanumeric]` format.

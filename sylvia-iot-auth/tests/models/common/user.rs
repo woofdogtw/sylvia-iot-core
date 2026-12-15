@@ -481,6 +481,7 @@ pub fn count(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
         user.account = "account_count3_1".to_string();
         user.verified_at = None;
         user.disabled_at = Some(now);
+        user.expired_at = Some(now);
         user.name = "name_count_1".to_string();
         model.add(&user).await
     }) {
@@ -568,6 +569,26 @@ pub fn count(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
     expect(count).to_equal(3)?;
 
     let cond = ListQueryCond {
+        expired_before: Some(now + SignedDuration::from_millis(1)),
+        ..Default::default()
+    };
+    let count = match runtime.block_on(async { model.count(&cond).await }) {
+        Err(e) => return Err(format!("count expired_before result error: {}", e)),
+        Ok(count) => count,
+    };
+    expect(count).to_equal(1)?;
+
+    let cond = ListQueryCond {
+        expired_before: Some(now),
+        ..Default::default()
+    };
+    let count = match runtime.block_on(async { model.count(&cond).await }) {
+        Err(e) => return Err(format!("count expired_before now result error: {}", e)),
+        Ok(count) => count,
+    };
+    expect(count).to_equal(0)?;
+
+    let cond = ListQueryCond {
         verified_at: Some(true),
         name_contains: Some("_1"),
         ..Default::default()
@@ -612,6 +633,7 @@ pub fn list(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
         user.account = "account_list3_1".to_string();
         user.verified_at = None;
         user.disabled_at = Some(now);
+        user.expired_at = Some(now);
         user.name = "name\\\\%%''_list_1".to_string();
         model.add(&user).await
     }) {
@@ -711,6 +733,29 @@ pub fn list(runtime: &Runtime, model: &dyn UserModel) -> Result<(), String> {
         Ok((list, _)) => list,
     };
     expect(list.len()).to_equal(3)?;
+
+    let cond = ListQueryCond {
+        expired_before: Some(now + SignedDuration::from_millis(1)),
+        ..Default::default()
+    };
+    opts.cond = &cond;
+    let list = match runtime.block_on(async { model.list(&opts, None).await }) {
+        Err(e) => return Err(format!("list expired_before result error: {}", e)),
+        Ok((list, _)) => list,
+    };
+    expect(list.len()).to_equal(1)?;
+    expect(list[0].user_id.as_str()).to_equal("user_id_list3_1")?;
+
+    let cond = ListQueryCond {
+        expired_before: Some(now),
+        ..Default::default()
+    };
+    opts.cond = &cond;
+    let list = match runtime.block_on(async { model.list(&opts, None).await }) {
+        Err(e) => return Err(format!("list expired_before now result error: {}", e)),
+        Ok((list, _)) => list,
+    };
+    expect(list.len()).to_equal(0)?;
 
     let cond = ListQueryCond {
         verified_at: Some(true),

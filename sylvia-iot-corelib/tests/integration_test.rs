@@ -87,6 +87,9 @@ pub fn integration_test() -> LabResult {
             context.it("password_hash", strings::password_hash);
             context.it("password_verify", strings::password_verify);
             context.it("password_need_rehash", strings::password_need_rehash);
+            context.it("secret_hash", strings::secret_hash);
+            context.it("secret_verify", strings::secret_verify);
+            context.it("secret_need_rehash", strings::secret_need_rehash);
             context.it("random_id", strings::random_id);
             context.it("random_id_sha", strings::random_id_sha);
             context.it("randomstring", strings::randomstring);

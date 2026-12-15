@@ -114,17 +114,22 @@ pub async fn post_client(
             Some(url) => Some(url.clone()),
         },
     };
-    if let Some(credentials) = body.credentials {
-        if credentials {
-            client.client_secret = Some(strings::randomstring(SECRET_LEN));
-        }
+    let client_secret = match body.credentials {
+        Some(true) => Some(strings::randomstring(SECRET_LEN)),
+        _ => None,
+    };
+    if let Some(secret) = client_secret.as_ref() {
+        client.client_secret = Some(strings::secret_hash(secret.as_str()));
     }
     if let Err(e) = state.model.client().add(&client).await {
         error!("[{}] add error: {}", FN_NAME, e);
         return Err(ErrResp::ErrDb(Some(e.to_string())));
     }
     Ok(Json(response::PostClient {
-        data: response::PostClientData { client_id },
+        data: response::PostClientData {
+            client_id,
+            client_secret,
+        },
     }))
 }
 
@@ -369,15 +374,21 @@ pub async fn patch_client(
         user_id: client.user_id.as_str(),
         client_id: param.client_id.as_str(),
     };
-    let updates = get_updates(&body, client.client_secret.is_some())?;
+    let (updates, client_secret) = get_updates(&body, client.client_secret.is_some())?;
     if let Err(e) = state.model.client().update(&cond, &updates).await {
         error!("[{}] update error: {}", FN_NAME, e);
         return Err(ErrResp::ErrDb(Some(e.to_string())));
     }
-    if updates.client_secret.is_some() {
-        remove_tokens(&FN_NAME, &state.model, cond.client_id).await;
+    match client_secret {
+        None => Ok(StatusCode::NO_CONTENT.into_response()),
+        Some(client_secret) => {
+            remove_tokens(&FN_NAME, &state.model, cond.client_id).await;
+            Ok(Json(response::PatchClient {
+                data: response::PatchClientData { client_secret },
+            })
+            .into_response())
+        }
     }
-    Ok(StatusCode::NO_CONTENT)
 }
 
 /// `DELETE /{base}/api/v1/client/{clientId}`
@@ -490,13 +501,15 @@ fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {
     }
 }
 
+/// To get the updates from the request body. The second value is the re-generated secret.
 fn get_updates(
     body: &'_ request::PatchClientBody,
     has_secret: bool,
-) -> Result<Updates<'_>, ErrResp> {
+) -> Result<(Updates<'_>, Option<String>), ErrResp> {
     let mut updates = Updates {
         ..Default::default()
     };
+    let mut client_secret = None;
     let mut count = 0;
     if let Some(body) = body.data.as_ref() {
         if let Some(redirect_uris) = body.redirect_uris.as_ref() {
@@ -526,7 +539,9 @@ fn get_updates(
                     "cannot re-generate secret for public client".to_string(),
                 )));
             }
-            updates.client_secret = Some(Some(strings::randomstring(SECRET_LEN)));
+            let secret = strings::randomstring(SECRET_LEN);
+            updates.client_secret = Some(Some(strings::secret_hash(secret.as_str())));
+            client_secret = Some(secret);
             count += 1;
         }
     }
@@ -536,7 +551,7 @@ fn get_updates(
         )));
     }
     updates.modified_at = Some(Timestamp::now());
-    Ok(updates)
+    Ok((updates, client_secret))
 }
 
 fn client_list_transform(list: &Vec<Client>, is_admin: bool) -> Vec<response::GetClientData> {
@@ -590,10 +605,7 @@ fn client_transform(client: &Client, is_admin: bool) -> response::GetClientData 
         client_id: client.client_id.clone(),
         created_at: time_str(&client.created_at),
         modified_at: time_str(&client.modified_at),
-        client_secret: match client.client_secret.as_ref() {
-            None => None,
-            Some(secret) => Some(secret.clone()),
-        },
+        credentials: client.client_secret.is_some(),
         redirect_uris: client.redirect_uris.clone(),
         scopes: client.scopes.clone(),
         user_id: match is_admin {

@@ -470,7 +470,12 @@ pub fn init(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     logger::init("test", &conf, &telemetry_conf, None);
 
     // The default level without the filter and the level, and no endpoint does not export spans.
-    logger::init("test", &Config::default(), &telemetry::Config::default(), None);
+    logger::init(
+        "test",
+        &Config::default(),
+        &telemetry::Config::default(),
+        None,
+    );
     Ok(())
 }
 
