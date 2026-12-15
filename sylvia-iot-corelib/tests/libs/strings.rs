@@ -47,6 +47,9 @@ const PASSWORD_HASH: &'static str =
 /// The legacy password hash (10000 rounds) of `password` with salt `salt`.
 const PASSWORD_HASH_LEGACY: &'static str =
     "5ec02b91a4b59c6f59dd5fbe4ca649ece4fa8568cdb8ba36cf41426e8805522b";
+/// The client secret hash of `abc`.
+const SECRET_HASH: &'static str =
+    "$sha256$ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
 /// Test [`strings::json_has_nul`].
 pub fn json_has_nul(_context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -116,6 +119,28 @@ pub fn password_need_rehash(_context: &mut SpecContext<TestState>) -> Result<(),
         "$pbkdf2-sha256$i=10000$5ec02b91a4b59c6f59dd5fbe4ca649ece4fa8568cdb8ba36cf41426e8805522b";
     expect(strings::password_need_rehash(hash)).to_equal(true)?;
     expect(strings::password_need_rehash("$pbkdf2-sha256$i=6000000$00")).to_equal(true)
+}
+
+/// Test [`strings::secret_hash`].
+pub fn secret_hash(_context: &mut SpecContext<TestState>) -> Result<(), String> {
+    expect(strings::secret_hash("abc")).to_equal(SECRET_HASH.to_string())
+}
+
+/// Test [`strings::secret_verify`].
+pub fn secret_verify(_context: &mut SpecContext<TestState>) -> Result<(), String> {
+    expect(strings::secret_verify("abc", SECRET_HASH)).to_equal(true)?;
+    expect(strings::secret_verify("abd", SECRET_HASH)).to_equal(false)?;
+    expect(strings::secret_verify("", SECRET_HASH)).to_equal(false)?;
+    expect(strings::secret_verify("abc", "abc")).to_equal(true)?;
+    expect(strings::secret_verify("abd", "abc")).to_equal(false)?;
+    expect(strings::secret_verify(SECRET_HASH, SECRET_HASH)).to_equal(false)?;
+    expect(strings::secret_verify("abc", "$sha256$")).to_equal(false)
+}
+
+/// Test [`strings::secret_need_rehash`].
+pub fn secret_need_rehash(_context: &mut SpecContext<TestState>) -> Result<(), String> {
+    expect(strings::secret_need_rehash(SECRET_HASH)).to_equal(false)?;
+    expect(strings::secret_need_rehash("abc")).to_equal(true)
 }
 
 /// Test [`strings::random_id`].

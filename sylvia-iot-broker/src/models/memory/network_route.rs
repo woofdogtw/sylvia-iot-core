@@ -1,4 +1,4 @@
-use std::{error::Error as StdError, num::NonZeroUsize, sync::Arc};
+use std::{error::Error as StdError, sync::Arc};
 
 use async_trait::async_trait;
 use lru::LruCache;
@@ -8,6 +8,7 @@ use super::super::{
     Model,
     network_route::{ListOptions, ListQueryCond, NetworkRouteCache, NetworkRouteCacheUlData},
 };
+use super::cache_size;
 
 pub struct Cache {
     model: Arc<dyn Model>,
@@ -22,7 +23,7 @@ const DEF_SIZE: usize = 10_000;
 
 impl Cache {
     pub fn new(opts: &Options, model: Arc<dyn Model>) -> Self {
-        let uldata = unsafe { NonZeroUsize::new_unchecked(opts.uldata_size) };
+        let uldata = cache_size(opts.uldata_size);
         Cache {
             model,
             uldata: Arc::new(RwLock::new(LruCache::new(uldata))),

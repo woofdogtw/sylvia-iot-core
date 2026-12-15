@@ -41,6 +41,8 @@ struct PostRes {
 struct PostResData {
     #[serde(rename = "clientId")]
     client_id: String,
+    #[serde(rename = "clientSecret", skip_serializing_if = "Option::is_none")]
+    client_secret: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -91,6 +93,17 @@ struct PatchReq<'a> {
     regen_secret: Option<bool>,
 }
 
+#[derive(Deserialize)]
+struct PatchRes {
+    data: PatchResData,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PatchResData {
+    #[serde(rename = "clientSecret")]
+    client_secret: String,
+}
+
 #[derive(Serialize)]
 struct PatchReqData<'a> {
     #[serde(rename = "redirectUris", skip_serializing_if = "Option::is_none")]
@@ -111,8 +124,7 @@ struct GetResData {
     created_at: String,
     #[serde(rename = "modifiedAt")]
     modified_at: String,
-    #[serde(rename = "clientSecret")]
-    client_secret: Option<String>,
+    credentials: bool,
     #[serde(rename = "redirectUris")]
     redirect_uris: Vec<String>,
     scopes: Vec<String>,
@@ -336,7 +348,9 @@ pub async fn run(conf: &Config, args: &ArgMatches) -> Result<Option<()>, Box<dyn
             Ok(Some(()))
         }
         Some(("update", args)) => {
-            update(conf, args).await?;
+            if let Some(data) = update(conf, args).await? {
+                println!("{}", serde_json::to_string_pretty(&data)?);
+            }
             Ok(Some(()))
         }
         Some(("delete", args)) => {
@@ -688,7 +702,7 @@ async fn get(config: &Config, args: &ArgMatches) -> Result<GetResData, ErrResp> 
     }
 }
 
-async fn update(config: &Config, args: &ArgMatches) -> Result<(), ErrResp> {
+async fn update(config: &Config, args: &ArgMatches) -> Result<Option<PatchResData>, ErrResp> {
     let storage = match config::read_storage() {
         Err(e) => {
             let msg = format!("[storage] read storage error: {}", e);
@@ -768,7 +782,15 @@ async fn update(config: &Config, args: &ArgMatches) -> Result<(), ErrResp> {
                 Ok(body) => body,
             },
         };
-        if status_code != StatusCode::NO_CONTENT {
+        if status_code == StatusCode::OK {
+            return match serde_json::from_str::<PatchRes>(body.as_str()) {
+                Err(e) => {
+                    let msg = format!("[API] unexpected response: {}, body: {}", e, body);
+                    Err(ErrResp::ErrIntMsg(Some(msg)))
+                }
+                Ok(res) => Ok(Some(res.data)),
+            };
+        } else if status_code != StatusCode::NO_CONTENT {
             retry += 1;
             if retry <= API_RETRY && status_code == StatusCode::UNAUTHORIZED {
                 token = refresh(config).await?.access_token;
@@ -777,7 +799,7 @@ async fn update(config: &Config, args: &ArgMatches) -> Result<(), ErrResp> {
             let msg = format!("[API] unexpected status: {}, body: {}", status_code, body);
             return Err(ErrResp::ErrIntMsg(Some(msg)));
         }
-        return Ok(());
+        return Ok(None);
     }
 }
 

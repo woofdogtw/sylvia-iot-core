@@ -14,13 +14,16 @@ use tracing::error;
 use sylvia_iot_corelib::strings;
 
 use super::endpoint;
-use crate::models::{
-    Model,
-    access_token::{self, AccessToken, QueryCond as AccessTokenQuery},
-    authorization_code::{self, AuthorizationCode, QueryCond as AuthorizationCodeQuery},
-    client::QueryCond,
-    refresh_token::{self, QueryCond as RefreshTokenQuery, RefreshToken},
-    user::QueryCond as UserQueryCond,
+use crate::{
+    libs::client as libs_client,
+    models::{
+        Model,
+        access_token::{self, AccessToken, QueryCond as AccessTokenQuery},
+        authorization_code::{self, AuthorizationCode, QueryCond as AuthorizationCodeQuery},
+        client::QueryCond,
+        refresh_token::{self, QueryCond as RefreshTokenQuery, RefreshToken},
+        user::QueryCond as UserQueryCond,
+    },
 };
 
 #[derive(Clone)]
@@ -458,13 +461,29 @@ impl Registrar for Primitive {
             },
         };
 
-        match (passphrase, client.client_secret) {
+        match (passphrase, client.client_secret.as_ref()) {
             (None, None) => Ok(()),
             (Some(passphrase), Some(client_secret)) => {
-                match constant_time_eq(passphrase, client_secret.as_bytes()) {
-                    true => Ok(()),
-                    false => Err(RegistrarError::Unspecified),
+                let passphrase = match std::str::from_utf8(passphrase) {
+                    Err(_) => return Err(RegistrarError::Unspecified),
+                    Ok(passphrase) => passphrase,
+                };
+                if !strings::secret_verify(passphrase, client_secret.as_str()) {
+                    return Err(RegistrarError::Unspecified);
                 }
+                if strings::secret_need_rehash(client_secret.as_str()) {
+                    if let Err(e) = libs_client::rehash_secret(
+                        &self.model,
+                        client.user_id.as_str(),
+                        client_id,
+                        passphrase,
+                    )
+                    .await
+                    {
+                        error!("[{}] {}", FN_NAME, e);
+                    }
+                }
+                Ok(())
             }
             _ => Err(RegistrarError::Unspecified),
         }
@@ -495,18 +514,6 @@ impl Registrar for ClientCredentialsRegistrar {
     ) -> Result<(), RegistrarError> {
         self.primitive.check(client_id, passphrase).await
     }
-}
-
-/// To compare two byte strings in constant time for the same length.
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let diff = a
-        .iter()
-        .zip(b.iter())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y));
-    std::hint::black_box(diff) == 0
 }
 
 /// To convert the time to chrono's time for oxide-auth, which uses chrono in its interfaces.

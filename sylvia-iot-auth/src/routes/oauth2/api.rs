@@ -620,7 +620,10 @@ async fn check_auth_params(
     }
 
     // PKCE with the S256 method is required for all clients.
-    match (req.code_challenge.as_ref(), req.code_challenge_method.as_deref()) {
+    match (
+        req.code_challenge.as_ref(),
+        req.code_challenge_method.as_deref(),
+    ) {
         (None, _) => Err(redirect_invalid_request(
             &req.redirect_uri,
             "code_challenge required",

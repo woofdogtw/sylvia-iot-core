@@ -645,17 +645,19 @@ Create a client.
 
 #### Response
 
-- **200 OK**: The client ID. Parameters are:
+- **200 OK**: The client ID and secret. Parameters are:
 
     - *object* `data`:
         - *string* `clientId`: The ID of the created client.
+        - *string* `clientSecret`: (**present for `credentials=true`**) The client secret. This is the only time to get the secret. Only the hash is stored, so use `regenSecret` of [Update client information](#patch_client) if the secret is lost.
 
     - **Example**
 
         ```json
         {
             "data": {
-                "clientId": "1641040728318-zyAnDK9I"
+                "clientId": "1641040728318-zyAnDK9I",
+                "clientSecret": "w2NBXIx8Ua1kWcLt"
             }
         }
         ```
@@ -720,7 +722,7 @@ Get client list.
         - *string* `clientId`: Client ID.
         - *string* `createdAt`: Creation time in RFC 3339 format.
         - *string* `modifiedAt`: Modification time in RFC 3339 format.
-        - *string | null* `clientSecret`: Client secret. **null** means that this is a public client.
+        - *boolean* `credentials`: **true** means that this is a private client with a secret. The secret is not returned.
         - *string[]* `redirectUris`: Allowed redirect URIs.
         - *string[]* `scopes`: Allowed scopes.
         - *string* `userId`: (**optional for administrators**) User ID that is associated with the client.
@@ -736,7 +738,7 @@ Get client list.
                     "clientId": "1641040728318-zyAnDK9I",
                     "createdAt": "2022-01-01T12:38:48.318Z",
                     "modifiedAt": "2022-01-01T12:38:48.318Z",
-                    "clientSecret": "G3LCtKsJvB3nrkA4CnIH3IUVF+BKMHXHTXbzgNF6REU",
+                    "credentials": true,
                     "redirectUris": [ "https://localhost/oauth2/desktop" ],
                     "scopes": [ "user.rw", "client.rw" ],
                     "name": "OAuth2 App",
@@ -746,6 +748,7 @@ Get client list.
                     "clientId": "1641042262366-1HTBqdPg",
                     "createdAt": "2022-01-01T13:04:22.366Z",
                     "modifiedAt": "2022-01-02T07:52:38.129Z",
+                    "credentials": false,
                     "redirectUris": [ "https://exmaple.com/oauth2/redirect/uri" ],
                     "scopes": [ "user.rw", "client.rw" ],
                     "name": "OAuth2 Web",
@@ -763,7 +766,7 @@ Get client list.
                 "clientId": "1641040728318-zyAnDK9I",
                 "createdAt": "2022-01-01T12:38:48.318Z",
                 "modifiedAt": "2022-01-01T12:38:48.318Z",
-                "clientSecret": "G3LCtKsJvB3nrkA4CnIH3IUVF+BKMHXHTXbzgNF6REU",
+                "credentials": true,
                 "redirectUris": [ "https://localhost/oauth2/desktop" ],
                 "scopes": [ "user.rw", "client.rw" ],
                 "name": "OAuth2 App",
@@ -826,7 +829,22 @@ Update the specified client information.
 
 #### Response
 
-- **204 No Content**
+- **200 OK**: The secret is re-generated with `regenSecret=true`. Parameters are:
+
+    - *object* `data`:
+        - *string* `clientSecret`: The new client secret. This is the only time to get the secret.
+
+    - **Example**
+
+        ```json
+        {
+            "data": {
+                "clientSecret": "w2NBXIx8Ua1kWcLt"
+            }
+        }
+        ```
+
+- **204 No Content**: The client is updated without re-generating the secret.
 - **400, 401, 403, 500, 503**: See [Notes](#notes).
 - **404 Not Found**: The specified client does not exist.
 

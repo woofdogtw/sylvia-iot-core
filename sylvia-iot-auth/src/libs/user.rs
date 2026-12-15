@@ -9,8 +9,7 @@ use tracing::{error, info};
 use crate::models::{
     Model, access_token, authorization_code,
     client::{self, Cursor as ClientCursor},
-    login_session, refresh_token,
-    user::{self, Cursor as UserCursor},
+    login_session, refresh_token, user,
 };
 
 const LIST_CURSOR_MAX: u64 = 100;
@@ -36,7 +35,6 @@ pub async fn del_user(model: &Arc<dyn Model>, user_id: &str) -> Result<(), Strin
 
 /// Deletes all clients of the user and the tokens issued by these clients.
 pub async fn del_clients(model: &Arc<dyn Model>, user_id: &str) -> Result<(), String> {
-    let mut client_ids = vec![];
     let cond = client::ListQueryCond {
         user_id: Some(user_id),
         ..Default::default()
@@ -54,14 +52,13 @@ pub async fn del_clients(model: &Arc<dyn Model>, user_id: &str) -> Result<(), St
             Err(e) => return Err(format!("list client error: {}", e)),
             Ok(result) => result,
         };
-        client_ids.extend(list.into_iter().map(|c| c.client_id));
+        for client in list.iter() {
+            del_tokens(model, None, Some(client.client_id.as_str())).await?;
+        }
         match next {
             None => break,
             Some(next) => cursor = Some(next),
         }
-    }
-    for client_id in client_ids.iter() {
-        del_tokens(model, None, Some(client_id.as_str())).await?;
     }
     let cond = client::QueryCond {
         user_id: Some(user_id),
@@ -93,41 +90,39 @@ async fn cleanup(model: &Arc<dyn Model>, retention: Duration) {
     let deadline = Timestamp::now()
         .checked_sub(retention)
         .unwrap_or(Timestamp::MIN);
-    let mut user_ids = vec![];
     let cond = user::ListQueryCond {
         verified_at: Some(false),
+        expired_before: Some(deadline),
         ..Default::default()
     };
     let opts = user::ListOptions {
         cond: &cond,
         offset: None,
-        limit: None,
+        limit: Some(LIST_CURSOR_MAX),
         sort: None,
         cursor_max: Some(LIST_CURSOR_MAX),
     };
-    let mut cursor: Option<Box<dyn UserCursor>> = None;
+    // Deleted users leave the result, so always read the first batch until it is empty.
     loop {
-        let (list, next) = match model.user().list(&opts, cursor).await {
+        let list = match model.user().list(&opts, None).await {
             Err(e) => {
                 error!("[{}] list user error: {}", FN_NAME, e);
                 return;
             }
-            Ok(result) => result,
+            Ok((list, _)) => list,
         };
-        user_ids.extend(
-            list.into_iter()
-                .filter(|u| u.expired_at.is_some_and(|t| t < deadline))
-                .map(|u| u.user_id),
-        );
-        match next {
-            None => break,
-            Some(next) => cursor = Some(next),
+        if list.is_empty() {
+            return;
         }
-    }
-    for user_id in user_ids.iter() {
-        match del_user(model, user_id.as_str()).await {
-            Err(e) => error!("[{}] delete user {} error: {}", FN_NAME, user_id, e),
-            Ok(_) => info!("[{}] deleted unverified user {}", FN_NAME, user_id),
+        for user in list.iter() {
+            match del_user(model, user.user_id.as_str()).await {
+                Err(e) => {
+                    // Stop here to avoid reading the same user forever; retry in the next round.
+                    error!("[{}] delete user {} error: {}", FN_NAME, user.user_id, e);
+                    return;
+                }
+                Ok(_) => info!("[{}] deleted unverified user {}", FN_NAME, user.user_id),
+            }
         }
     }
 }

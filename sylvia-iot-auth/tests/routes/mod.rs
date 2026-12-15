@@ -1,4 +1,4 @@
-use std::{collections::HashMap, env, fs, sync::Arc};
+use std::{collections::HashMap, env, fs, sync::Arc, time::Duration};
 
 use axum::http::header;
 use axum_test::TestResponse;
@@ -10,10 +10,10 @@ use sylvia_iot_auth::{
         config::{self, Config},
         limiter::LoginLimiter,
     },
-    models::{self, ConnOptions, SqliteOptions},
+    models::{self, ConnOptions, SqliteOptions, client::QueryCond as ClientQueryCond},
     routes,
 };
-use sylvia_iot_corelib::constants::DbEngine;
+use sylvia_iot_corelib::{constants::DbEngine, strings};
 
 use crate::TestState;
 
@@ -21,13 +21,14 @@ mod libs;
 pub mod oauth2;
 pub mod v1;
 
-use libs::new_state;
+use libs::{create_client, new_state};
 
 pub const STATE: &'static str = "routes";
 
 pub fn suite() -> Suite<TestState> {
     describe("routes", |context| {
         context.it("new_state", fn_new_state);
+        context.it("new_state hashes client secrets", fn_new_state_hash_secrets);
         context.it("new_service", fn_new_service);
         context.it("new_service with API scopes", fn_api_scopes);
         context.before_all(|state| {
@@ -146,6 +147,96 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         },
     };
     expect(state.scope_path).to_equal("/")
+}
+
+fn fn_new_state_hash_secrets(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+
+    let conf = Config {
+        db: Some(config::Db {
+            engine: Some(DbEngine::SQLITE.to_string()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // More plaintext secrets than one batch (100).
+    let mut plain_ids = vec!["secret-plain".to_string()];
+    plain_ids.extend((0..100).map(|i| format!("secret-plain-{:03}", i)));
+    let hashed = strings::secret_hash("hashed");
+    let mut clients: Vec<_> = plain_ids
+        .iter()
+        .map(|client_id| create_client(client_id, "user", Some("plain".to_string())))
+        .collect();
+    clients.push(create_client("secret-hashed", "user", Some(hashed.clone())));
+    clients.push(create_client("secret-none", "user", None));
+    match runtime.block_on(async {
+        let state = routes::new_state("scope", &conf).await?;
+        let cond = ClientQueryCond {
+            user_id: Some("user"),
+            ..Default::default()
+        };
+        state.model.client().del(&cond).await?;
+        for client in clients.iter() {
+            state.model.client().add(client).await?;
+        }
+        state.model.close().await
+    }) {
+        Err(e) => return Err(format!("add clients error: {}", e)),
+        Ok(_) => (),
+    }
+
+    let state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+        Err(e) => return Err(format!("new state error: {}", e)),
+        Ok(state) => state,
+    };
+    // Wait for the background task to hash the plaintext secrets.
+    let plain_hash = Some(strings::secret_hash("plain"));
+    let mut plain_secrets = vec![];
+    for _ in 0..50 {
+        plain_secrets.clear();
+        for client_id in plain_ids.iter() {
+            let cond = ClientQueryCond {
+                client_id: Some(client_id.as_str()),
+                ..Default::default()
+            };
+            match runtime.block_on(async { state.model.client().get(&cond).await }) {
+                Err(e) => return Err(format!("get client {} error: {}", client_id, e)),
+                Ok(client) => plain_secrets.push(client.and_then(|c| c.client_secret)),
+            }
+        }
+        if plain_secrets.iter().all(|secret| *secret == plain_hash) {
+            break;
+        }
+        runtime.block_on(async { tokio::time::sleep(Duration::from_millis(100)).await });
+    }
+    let mut secrets = vec![];
+    for client_id in ["secret-hashed", "secret-none"] {
+        let cond = ClientQueryCond {
+            client_id: Some(client_id),
+            ..Default::default()
+        };
+        match runtime.block_on(async { state.model.client().get(&cond).await }) {
+            Err(e) => return Err(format!("get client {} error: {}", client_id, e)),
+            Ok(None) => return Err(format!("client {} not found", client_id)),
+            Ok(Some(client)) => secrets.push(client.client_secret),
+        }
+    }
+    if let Err(e) = runtime.block_on(async {
+        let cond = ClientQueryCond {
+            user_id: Some("user"),
+            ..Default::default()
+        };
+        state.model.client().del(&cond).await?;
+        state.model.close().await
+    }) {
+        return Err(format!("delete clients error: {}", e));
+    }
+    expect(plain_secrets.len()).to_equal(plain_ids.len())?;
+    expect(plain_secrets.iter().all(|secret| *secret == plain_hash)).to_equal(true)?;
+    expect(secrets[0].clone()).to_equal(Some(hashed))?;
+    expect(secrets[1].clone()).to_equal(None)
 }
 
 fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {

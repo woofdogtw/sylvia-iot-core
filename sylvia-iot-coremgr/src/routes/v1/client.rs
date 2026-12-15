@@ -36,8 +36,7 @@ struct Client {
     created_at: String,
     #[serde(rename = "modifiedAt")]
     modified_at: String,
-    #[serde(rename = "clientSecret")]
-    client_secret: Option<String>,
+    credentials: bool,
     #[serde(rename = "redirectUris", skip_serializing)]
     redirect_uris: Vec<String>,
     #[serde(rename(serialize = "redirectUris"))]
@@ -53,7 +52,7 @@ struct Client {
 }
 
 const CSV_FIELDS: &'static [u8] =
-    b"\xEF\xBB\xBFclientId,createdAt,modifiedAt,clientSecret,redirectUris,scopes,userId,name,image\n";
+    b"\xEF\xBB\xBFclientId,createdAt,modifiedAt,credentials,redirectUris,scopes,userId,name,image\n";
 
 pub fn new_service(scope_path: &str, state: &AppState) -> Router {
     Router::new().nest(

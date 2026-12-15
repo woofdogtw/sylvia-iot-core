@@ -23,7 +23,7 @@
         id: string,                     // (unique) client ID
         createdAt: Date,                // creation time
         modifiedAt: Date,               // modification time
-        clientSecret: string | null,    // client secret
+        clientSecret: string | null,    // client secret hash in `$sha256$[hex]` format
         redirectUris: string[],         // allowed redirect URIs
         scopes: string[],               // allowed scopes.
         userId: string,                 // developer's user ID corresponding to the `user` collection

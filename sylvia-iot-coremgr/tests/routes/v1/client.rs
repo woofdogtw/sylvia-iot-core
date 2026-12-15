@@ -46,7 +46,7 @@ pub fn get_list(context: &mut SpecContext<TestState>) -> Result<(), String> {
         routes_state,
         "/coremgr/api/v1/client/list",
         TOKEN_MANAGER,
-        "clientId,createdAt,modifiedAt,clientSecret,redirectUris,scopes,userId,name,image",
+        "clientId,createdAt,modifiedAt,credentials,redirectUris,scopes,userId,name,image",
     )
 }
 

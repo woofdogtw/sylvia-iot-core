@@ -9,6 +9,8 @@ pub struct PostClient {
 pub struct PostClientData {
     #[serde(rename = "clientId")]
     pub client_id: String,
+    #[serde(rename = "clientSecret")]
+    pub client_secret: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -34,8 +36,7 @@ pub struct GetClientListData {
     pub created_at: String,
     #[serde(rename = "modifiedAt")]
     pub modified_at: String,
-    #[serde(rename = "clientSecret")]
-    pub client_secret: Option<String>,
+    pub credentials: bool,
     #[serde(rename = "redirectUris")]
     pub redirect_uris: Vec<String>,
     pub scopes: Vec<String>,
@@ -48,4 +49,15 @@ pub struct GetClientListData {
 #[derive(Debug, Deserialize)]
 pub struct GetClient {
     pub data: GetClientListData,
+}
+
+#[derive(Deserialize)]
+pub struct PatchClient {
+    pub data: PatchClientData,
+}
+
+#[derive(Deserialize)]
+pub struct PatchClientData {
+    #[serde(rename = "clientSecret")]
+    pub client_secret: String,
 }

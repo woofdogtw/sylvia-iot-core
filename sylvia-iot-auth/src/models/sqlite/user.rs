@@ -362,6 +362,11 @@ fn build_list_where(sql: &mut Sql, cond: &ListQueryCond) {
             sql.and_where().push("disabled_at IS NULL");
         }
     }
+    if let Some(value) = cond.expired_before.as_ref() {
+        sql.and_where()
+            .push("expired_at<")
+            .push_bind(value.as_millisecond());
+    }
     if let Some(value) = cond.name_contains {
         sql.and_where_like("name", value);
     }

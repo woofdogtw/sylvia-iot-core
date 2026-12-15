@@ -6,6 +6,7 @@ use sylvia_iot_corelib::constants::DbEngine;
 
 use crate::{
     libs::{
+        client,
         config::{self, Config},
         limiter::LoginLimiter,
         user,
@@ -69,6 +70,7 @@ pub async fn new_state(
         }
     };
     let model = models::new(&db_opts).await?;
+    client::spawn_hash_secrets(model.clone());
     let login = conf.login.as_ref().unwrap();
     let login_limiter = LoginLimiter::new(
         login.trusted_proxies.as_ref().unwrap(),

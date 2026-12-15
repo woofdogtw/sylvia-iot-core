@@ -5,6 +5,7 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
 };
 use axum_test::TestServer;
+use base64::Engine;
 use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::Document;
@@ -19,7 +20,7 @@ use sylvia_iot_auth::{
     },
     routes,
 };
-use sylvia_iot_corelib::{err, role::Role, timestamp};
+use sylvia_iot_corelib::{err, role::Role, strings, timestamp};
 
 use crate::routes::v1::libs::get_token_client_id;
 
@@ -1478,11 +1479,16 @@ fn test_post(
     expect(client_info.modified_at.ge(&time_before)).to_equal(true)?;
     expect(client_info.modified_at.le(&time_after)).to_equal(true)?;
     match param.credentials {
-        None => expect(client_info.client_secret.is_none()).to_equal(true)?,
-        Some(false) => expect(client_info.client_secret.is_none()).to_equal(true)?,
         Some(true) => {
-            expect(client_info.client_secret.is_some()).to_equal(true)?;
-            expect(client_info.client_secret.as_ref().unwrap().len() > 0).to_equal(true)?;
+            expect(body.data.client_secret.is_some()).to_equal(true)?;
+            let secret = body.data.client_secret.as_ref().unwrap();
+            expect(secret.len() > 0).to_equal(true)?;
+            expect(client_info.client_secret.clone())
+                .to_equal(Some(strings::secret_hash(secret.as_str())))?;
+        }
+        _ => {
+            expect(body.data.client_secret.is_none()).to_equal(true)?;
+            expect(client_info.client_secret.is_none()).to_equal(true)?;
         }
     }
     let mut redirect_uris = param.data.redirect_uris.clone();
@@ -1755,13 +1761,7 @@ fn test_get(
             .as_millisecond(),
     )
     .to_equal(client_info.modified_at.as_millisecond())?;
-    match client_info.client_secret.as_ref() {
-        None => expect(body.data.client_secret.is_none()).to_equal(true)?,
-        Some(secret) => {
-            expect(body.data.client_secret.is_some()).to_equal(true)?;
-            expect(body.data.client_secret.as_ref().unwrap().as_str()).to_equal(secret.as_str())?;
-        }
-    }
+    expect(body.data.credentials).to_equal(client_info.client_secret.is_some())?;
     expect(body.data.redirect_uris.clone()).to_equal(client_info.redirect_uris.clone())?;
     expect(body.data.scopes.clone()).to_equal(client_info.scopes.clone())?;
     match is_admin {
@@ -1807,6 +1807,11 @@ fn test_patch(
         },
         Some(client_id),
     )?;
+    if use_secret {
+        // The legacy plaintext secret is replaced with its hash after verified.
+        let client_info = get_client_model(runtime, state, client_id)?;
+        expect(client_info.client_secret).to_equal(Some(strings::secret_hash("secret")))?;
+    }
 
     let app = Router::new().merge(routes::new_service(state));
     let server = TestServer::new(app);
@@ -1842,7 +1847,17 @@ fn test_patch(
         )
         .json(&body);
     let resp = runtime.block_on(async { req.await });
-    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    let new_secret = match use_secret {
+        false => {
+            expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+            None
+        }
+        true => {
+            expect(resp.status_code()).to_equal(StatusCode::OK)?;
+            let body: response::PatchClient = resp.json();
+            Some(body.data.client_secret)
+        }
+    };
 
     let time_after = timestamp::now_ms();
     let client_info = get_client_model(runtime, state, client_id)?;
@@ -1857,9 +1872,21 @@ fn test_patch(
     expect(client_info.name.as_str()).to_equal("name changes")?;
     expect(client_info.image_url.is_some()).to_equal(true)?;
     expect(client_info.image_url.as_ref().unwrap().as_str()).to_equal("image url")?;
-    if use_secret {
-        expect(client_info.client_secret.is_some()).to_equal(true)?;
-        expect(client_info.client_secret.as_ref().unwrap().as_str()).to_not_equal("secret")?;
+    if let Some(new_secret) = new_secret.as_ref() {
+        expect(new_secret.as_str()).to_not_equal("secret")?;
+        expect(client_info.client_secret.clone())
+            .to_equal(Some(strings::secret_hash(new_secret.as_str())))?;
+        let auth = base64::engine::general_purpose::STANDARD
+            .encode(format!("{}:{}", client_id, new_secret).as_str());
+        let req = server
+            .post("/auth/oauth2/token")
+            .add_header(
+                header::AUTHORIZATION,
+                HeaderValue::from_str(format!("Basic {}", auth).as_str()).unwrap(),
+            )
+            .form(&[("grant_type", "client_credentials")]);
+        let resp = runtime.block_on(async { req.await });
+        expect(resp.status_code()).to_equal(StatusCode::OK)?;
     }
 
     let req = server.get("/auth/api/v1/user").add_header(
