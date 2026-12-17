@@ -64,6 +64,14 @@ pub fn new_service(state: &AppState) -> Router {
             routing::get(api::get_signup).post(api::post_signup),
         );
     }
+    if state.oidc.is_some() {
+        router = router
+            .route("/oidc/{provider}", routing::get(api::get_oidc))
+            .route(
+                "/oidc/{provider}/callback",
+                routing::get(api::get_oidc_callback),
+            );
+    }
     router.layer(Extension(tera)).with_state(state.clone())
 }
 

@@ -57,6 +57,7 @@ pub fn new_service(scope_path: &str, state: &AppState) -> Router {
                     .patch(patch_user)
                     .post(post_admin_user),
             )
+            .route("/identity", routing::get(get_user_identity))
             .route("/count", routing::get(get_admin_user_count))
             .route("/list", routing::get(get_admin_user_list))
             .route(
@@ -65,6 +66,7 @@ pub fn new_service(scope_path: &str, state: &AppState) -> Router {
                     .patch(patch_admin_user)
                     .delete(delete_admin_user),
             )
+            .route("/{user_id}/identity", routing::get(get_admin_user_identity))
             .with_state(state.clone()),
     )
 }
@@ -82,6 +84,15 @@ async fn get_user(state: State<AppState>, req: Request) -> impl IntoResponse {
 async fn patch_user(state: State<AppState>, req: Request) -> impl IntoResponse {
     const FN_NAME: &'static str = "patch_user";
     let api_path = format!("{}/api/v1/user", state.auth_base);
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
+}
+
+/// `GET /{base}/api/v1/user/identity`
+async fn get_user_identity(state: State<AppState>, req: Request) -> impl IntoResponse {
+    const FN_NAME: &'static str = "get_user_identity";
+    let api_path = format!("{}/api/v1/user/identity", state.auth_base);
     let client = state.client.clone();
 
     api_bridge(FN_NAME, &client, req, api_path.as_str()).await
@@ -246,4 +257,17 @@ async fn delete_admin_user(
         }
     }
     resp
+}
+
+/// `GET /{base}/api/v1/user/{userId}/identity`
+async fn get_admin_user_identity(
+    state: State<AppState>,
+    Path(param): Path<UserIdPath>,
+    req: Request,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "get_admin_user_identity";
+    let api_path = format!("{}/api/v1/user/{}/identity", state.auth_base, param.user_id);
+    let client = state.client.clone();
+
+    api_bridge(FN_NAME, &client, req, api_path.as_str()).await
 }

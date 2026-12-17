@@ -2,13 +2,14 @@ use std::{collections::HashMap, error::Error as StdError, sync::Arc, time::Durat
 
 use axum::Router;
 
-use sylvia_iot_corelib::constants::DbEngine;
+use sylvia_iot_corelib::{client_config, constants::DbEngine};
 
 use crate::{
     libs::{
         client,
         config::{self, Config},
         limiter::{LoginLimiter, SignUpLimiter},
+        oidc::Provider as OidcProvider,
         user,
     },
     models::{self, ConnOptions, Model, MongoDbOptions, SqliteOptions},
@@ -40,6 +41,8 @@ pub struct State {
     pub self_dev: bool,
     /// The sign-up options. `None` disables sign-up.
     pub sign_up: Option<SignUpOptions>,
+    /// The OpenID Connect options. `None` disables logging in with external accounts.
+    pub oidc: Option<OidcOptions>,
 }
 
 /// The sign-up options.
@@ -52,6 +55,15 @@ pub struct SignUpOptions {
     /// Maximum unverified users to accept sign-ups. 0 disables the limit.
     pub max_pending: u64,
     /// The sign-up limiter.
+    pub limiter: Arc<SignUpLimiter>,
+}
+
+/// The OpenID Connect options.
+#[derive(Clone)]
+pub struct OidcOptions {
+    /// The providers sorted by their IDs.
+    pub providers: Vec<Arc<OidcProvider>>,
+    /// The limiter of redirections to providers for each IP address.
     pub limiter: Arc<SignUpLimiter>,
 }
 
@@ -107,6 +119,26 @@ pub async fn new_state(
             )),
         }),
     };
+    let oidc_conf = conf.oidc.as_ref().unwrap();
+    let oidc = match oidc_conf.is_empty() {
+        true => None,
+        false => {
+            let client = client_config::http_client(&Default::default(), None)?;
+            let mut providers = vec![];
+            for (id, provider) in oidc_conf.iter() {
+                providers.push(Arc::new(OidcProvider::new(
+                    id.as_str(),
+                    provider,
+                    client.clone(),
+                )?));
+            }
+            providers.sort_by(|a, b| a.id().cmp(b.id()));
+            Some(OidcOptions {
+                providers,
+                limiter: Arc::new(SignUpLimiter::new(login.ip_max_attempts.unwrap(), 0)),
+            })
+        }
+    };
     let unverified_user = conf.unverified_user.as_ref().unwrap();
     user::spawn_cleanup(
         model.clone(),
@@ -124,6 +156,7 @@ pub async fn new_state(
         login_limiter: Arc::new(login_limiter),
         self_dev: conf.self_dev.unwrap(),
         sign_up,
+        oidc,
     })
 }
 

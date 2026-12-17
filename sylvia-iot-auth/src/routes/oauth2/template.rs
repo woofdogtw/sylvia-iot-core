@@ -55,6 +55,11 @@ pub const LOGIN: &'static str = "\
         <div class=\"form-group\">\
             <button type=\"submit\" class=\"btn btn-primary btn-block\">Log in</button>\
         </div>\
+        {% for provider in oidc %}\
+        <div class=\"form-group\">\
+            <a class=\"btn btn-default btn-block\" href=\"{{scope_path}}/oauth2/oidc/{{provider.id}}?{{state_query}}\">Log in with {{provider.name}}</a>\
+        </div>\
+        {% endfor %}\
     </form>\
 </div>\
 </body>\

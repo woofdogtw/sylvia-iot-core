@@ -2,7 +2,7 @@ use std::{borrow::Cow, collections::HashMap, net::SocketAddr, sync::Arc};
 
 use axum::{
     Extension,
-    extract::{ConnectInfo, State},
+    extract::{ConnectInfo, Path, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -17,6 +17,7 @@ use oxide_auth::{
     primitives::scope::Scope,
 };
 use oxide_auth_async::code_grant;
+use serde::Serialize;
 use serde_json::Map;
 use serde_urlencoded;
 use tera::{Context, Tera};
@@ -26,27 +27,39 @@ use url::{Url, form_urlencoded};
 use sylvia_iot_corelib::{constants::ContentType, http::Json, strings};
 
 use super::{
-    super::State as AppState,
+    super::{OidcOptions, State as AppState},
     endpoint::Endpoint,
     primitive::SECRET_LEN,
     request::{
         self, AccessTokenRequest, AuthorizationRequest, GetAuthRequest, GetLoginRequest,
-        PostLoginRequest, PostSignUpRequest, RefreshTokenRequest,
+        GetOidcCallbackRequest, PostLoginRequest, PostSignUpRequest, RefreshTokenRequest,
     },
     response::{OAuth2Error, PostSignUp, PostSignUpData},
 };
 use crate::{
-    libs::password,
+    libs::{
+        oidc::{Error as OidcError, Identity, Provider},
+        password,
+    },
     models::{
         Model,
         client::QueryCond as ClientQueryCond,
         login_session::{self, LoginSession, QueryCond as SessionQueryCond},
+        oidc_state::{self, OidcState},
         user::{
             ListQueryCond as UserListQueryCond, QueryCond as UserQueryCond, Updates as UserUpdates,
             User,
         },
+        user_identity::UserIdentity,
     },
 };
+
+/// Errors of [`add_oidc_user()`].
+enum AddOidcUserError {
+    /// Renders the login page with the status code and the error message.
+    Page(StatusCode, &'static str),
+    Response(Response),
+}
 
 /// The variables of the sign-up page.
 #[derive(Default)]
@@ -55,6 +68,13 @@ struct SignUpPage<'a> {
     name: &'a str,
     error: Option<&'a str>,
     message: Option<&'a str>,
+}
+
+/// The provider button of the login page.
+#[derive(Serialize)]
+struct OidcButton<'a> {
+    id: &'a str,
+    name: &'a str,
 }
 
 pub const TMPL_LOGIN: &'static str = "login.html";
@@ -70,7 +90,18 @@ const ERR_ACCOUNT_EXIST: &'static str = "The account already exists.";
 const MSG_SIGNED_UP: &'static str = "The account is created. Please log in.";
 const MSG_SIGNED_UP_PENDING: &'static str =
     "The account is created. Please wait for an administrator to verify it.";
+const ERR_OIDC_UNAVAILABLE: &'static str =
+    "Failed to connect to the external account provider. Please try again later.";
+const ERR_OIDC_FAILED: &'static str = "Failed to log in with the external account.";
+const ERR_OIDC_NOT_ALLOWED: &'static str = "The domain of the external account is not allowed.";
+const ERR_OIDC_NOT_REGISTERED: &'static str = "The external account is not registered.";
+const ERR_OIDC_NO_EMAIL: &'static str = "The external account has no verified email.";
+const ERR_OIDC_ACCOUNT_EXIST: &'static str =
+    "The account already exists. Please use another account.";
+const ERR_OIDC_UNAVAILABLE_USER: &'static str = "The account is not available.";
 const ID_RAND_LEN: usize = 8;
+const OIDC_RAND_LEN: usize = 32;
+const PKCE_VERIFIER_LEN: usize = 64;
 
 /// `GET /{base}/oauth2/auth`
 ///
@@ -131,26 +162,14 @@ pub async fn get_login(
         Err(resp) => return resp,
         Ok(result) => result,
     };
-
-    let mut context = Context::new();
-    context.insert("scope_path", &state.scope_path);
-    context.insert("state", &login_state);
-    context.insert("signup", &state.sign_up.is_some());
-    context.insert("state_query", &state_query(login_state.as_str()));
-    let page = match tera.render(TMPL_LOGIN, &context) {
-        Err(e) => {
-            let err_str = e.to_string();
-            error!(
-                "[{}] render login template error: {}",
-                FN_NAME,
-                err_str.as_str()
-            );
-            return resp_temporary_unavailable(Some(err_str));
-        }
-        Ok(page) => page,
-    };
-
-    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], page).into_response()
+    render_login(
+        FN_NAME,
+        &tera,
+        &state,
+        login_state.as_str(),
+        StatusCode::OK,
+        None,
+    )
 }
 
 /// `POST /{base}/oauth2/login`
@@ -181,29 +200,14 @@ pub async fn post_login(
     let ip = limiter.client_ip(peer, &headers);
     if !limiter.try_attempt(account, ip) {
         warn!("[{}] too many attempts of {:?}", FN_NAME, ip);
-        let mut context = Context::new();
-        context.insert("scope_path", &state.scope_path);
-        context.insert("state", &login_state);
-        context.insert("signup", &state.sign_up.is_some());
-        context.insert("state_query", &state_query(login_state.as_str()));
-        context.insert("error", ERR_TOO_MANY_ATTEMPTS);
-        return match tera.render(TMPL_LOGIN, &context) {
-            Err(e) => {
-                let err_str = e.to_string();
-                error!(
-                    "[{}] render login template error: {}",
-                    FN_NAME,
-                    err_str.as_str()
-                );
-                resp_temporary_unavailable(Some(err_str))
-            }
-            Ok(page) => (
-                StatusCode::TOO_MANY_REQUESTS,
-                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-                page,
-            )
-                .into_response(),
-        };
+        return render_login(
+            FN_NAME,
+            &tera,
+            &state,
+            login_state.as_str(),
+            StatusCode::TOO_MANY_REQUESTS,
+            Some(ERR_TOO_MANY_ATTEMPTS),
+        );
     }
 
     let user_cond = UserQueryCond {
@@ -261,22 +265,14 @@ pub async fn post_login(
         }
     }
 
-    let session = LoginSession {
-        session_id: strings::randomstring(SECRET_LEN),
-        expires_at: Timestamp::now() + SignedDuration::from_secs(login_session::EXPIRES),
-        user_id: user.user_id,
-        client_id: inner_req.client_id,
-        redirect_uri: inner_req.redirect_uri,
-    };
-    if let Err(e) = state.model.login_session().add(&session).await {
-        let err_str = e.to_string();
-        error!("[{}] add login session error: {}", FN_NAME, e);
-        return resp_temporary_unavailable(Some(err_str));
-    }
-    resp_found(format!(
-        "{}/oauth2/authorize?{}&session_id={}",
-        state.scope_path, login_state, session.session_id
-    ))
+    resp_login_session(
+        FN_NAME,
+        &state,
+        user.user_id,
+        inner_req,
+        login_state.as_str(),
+    )
+    .await
 }
 
 /// `GET /{base}/oauth2/signup`
@@ -470,6 +466,208 @@ pub async fn post_signup(
         true => MSG_SIGNED_UP,
     };
     render(StatusCode::OK, None, Some(message))
+}
+
+/// `GET /{base}/oauth2/oidc/{provider}`
+///
+/// To redirect to the OpenID Connect provider.
+pub async fn get_oidc(
+    State(state): State<AppState>,
+    Extension(tera): Extension<Tera>,
+    Path(provider_id): Path<String>,
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    req: GetLoginRequest,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "get_oidc";
+
+    let (_, login_state) = match check_login_state(FN_NAME, req.state.as_str(), &state.model).await
+    {
+        Err(resp) => return resp,
+        Ok(result) => result,
+    };
+    let (oidc, provider) = match find_provider(&state, provider_id.as_str()) {
+        None => return resp_invalid_request(Some("unknown provider")),
+        Some(result) => result,
+    };
+    let render = |status: StatusCode, error: &str| {
+        render_login(
+            FN_NAME,
+            &tera,
+            &state,
+            login_state.as_str(),
+            status,
+            Some(error),
+        )
+    };
+
+    // Check limits before any database operation and connection to the provider.
+    let peer = connect_info.map(|Extension(ConnectInfo(addr))| addr.ip());
+    let ip = state.login_limiter.client_ip(peer, &headers);
+    if !oidc.limiter.try_attempt(ip) {
+        warn!("[{}] too many attempts of {:?}", FN_NAME, ip);
+        return render(StatusCode::TOO_MANY_REQUESTS, ERR_TOO_MANY_ATTEMPTS);
+    }
+
+    let item = OidcState {
+        state_id: strings::randomstring(OIDC_RAND_LEN),
+        expires_at: Timestamp::now() + SignedDuration::from_secs(oidc_state::EXPIRES),
+        provider: provider_id.clone(),
+        nonce: strings::randomstring(OIDC_RAND_LEN),
+        code_verifier: strings::randomstring(PKCE_VERIFIER_LEN),
+        login_state: login_state.clone(),
+    };
+    let url = match provider
+        .auth_url(
+            item.state_id.as_str(),
+            item.nonce.as_str(),
+            item.code_verifier.as_str(),
+        )
+        .await
+    {
+        Err(e) => {
+            error!("[{}] provider {} error: {}", FN_NAME, provider_id, e);
+            return render(StatusCode::SERVICE_UNAVAILABLE, ERR_OIDC_UNAVAILABLE);
+        }
+        Ok(url) => url,
+    };
+    if let Err(e) = state.model.oidc_state().add(&item).await {
+        let err_str = e.to_string();
+        error!("[{}] add OIDC state error: {}", FN_NAME, err_str.as_str());
+        return resp_temporary_unavailable(Some(err_str));
+    }
+    resp_found(url)
+}
+
+/// `GET /{base}/oauth2/oidc/{provider}/callback`
+///
+/// To log in with the identity from the OpenID Connect provider.
+pub async fn get_oidc_callback(
+    State(state): State<AppState>,
+    Extension(tera): Extension<Tera>,
+    Path(provider_id): Path<String>,
+    req: GetOidcCallbackRequest,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "get_oidc_callback";
+
+    let state_id = match req.state.as_deref() {
+        None | Some("") => return resp_invalid_request(Some("invalid state")),
+        Some(state_id) => state_id,
+    };
+    let item = match state.model.oidc_state().get(state_id).await {
+        Err(e) => {
+            let err_str = e.to_string();
+            error!("[{}] get OIDC state error: {}", FN_NAME, err_str.as_str());
+            return resp_temporary_unavailable(Some(err_str));
+        }
+        Ok(None) => return resp_invalid_request(Some("invalid state")),
+        Ok(Some(item)) => item,
+    };
+    // The state is used only once.
+    if let Err(e) = state.model.oidc_state().del(state_id).await {
+        let err_str = e.to_string();
+        error!(
+            "[{}] delete OIDC state error: {}",
+            FN_NAME,
+            err_str.as_str()
+        );
+        return resp_temporary_unavailable(Some(err_str));
+    }
+    if item.provider != provider_id || item.expires_at < Timestamp::now() {
+        return resp_invalid_request(Some("invalid state"));
+    }
+    let (inner_req, login_state) =
+        match check_login_state(FN_NAME, item.login_state.as_str(), &state.model).await {
+            Err(resp) => return resp,
+            Ok(result) => result,
+        };
+    let provider = match find_provider(&state, provider_id.as_str()) {
+        None => return resp_invalid_request(Some("unknown provider")),
+        Some((_, provider)) => provider,
+    };
+    let render = |status: StatusCode, error: &str| {
+        render_login(
+            FN_NAME,
+            &tera,
+            &state,
+            login_state.as_str(),
+            status,
+            Some(error),
+        )
+    };
+
+    if let Some(error) = req.error.as_ref() {
+        warn!(
+            "[{}] provider {} error: {} {}",
+            FN_NAME,
+            provider_id,
+            error,
+            req.error_description.as_deref().unwrap_or("")
+        );
+        return render(StatusCode::UNAUTHORIZED, ERR_OIDC_FAILED);
+    }
+    let code = match req.code.as_deref() {
+        None | Some("") => return render(StatusCode::BAD_REQUEST, ERR_OIDC_FAILED),
+        Some(code) => code,
+    };
+    let identity = match provider
+        .identity(code, item.code_verifier.as_str(), item.nonce.as_str())
+        .await
+    {
+        Err(OidcError::Unavailable(e)) => {
+            error!("[{}] provider {} error: {}", FN_NAME, provider_id, e);
+            return render(StatusCode::SERVICE_UNAVAILABLE, ERR_OIDC_UNAVAILABLE);
+        }
+        Err(OidcError::Invalid(e)) => {
+            warn!("[{}] provider {} invalid: {}", FN_NAME, provider_id, e);
+            return render(StatusCode::UNAUTHORIZED, ERR_OIDC_FAILED);
+        }
+        Ok(identity) => identity,
+    };
+    if !provider.allows(identity.email.as_deref()) {
+        return render(StatusCode::FORBIDDEN, ERR_OIDC_NOT_ALLOWED);
+    }
+
+    let binding = match state
+        .model
+        .user_identity()
+        .get(provider_id.as_str(), identity.subject.as_str())
+        .await
+    {
+        Err(e) => {
+            let err_str = e.to_string();
+            error!(
+                "[{}] get user identity error: {}",
+                FN_NAME,
+                err_str.as_str()
+            );
+            return resp_temporary_unavailable(Some(err_str));
+        }
+        Ok(binding) => binding,
+    };
+    let user_id = match binding {
+        None => match add_oidc_user(FN_NAME, &state.model, provider.as_ref(), &identity).await {
+            Err(AddOidcUserError::Page(status, error)) => return render(status, error),
+            Err(AddOidcUserError::Response(resp)) => return resp,
+            Ok(user_id) => user_id,
+        },
+        Some(binding) => {
+            let cond = UserQueryCond {
+                user_id: Some(binding.user_id.as_str()),
+                account: None,
+            };
+            match state.model.user().get(&cond).await {
+                Err(e) => {
+                    let err_str = e.to_string();
+                    error!("[{}] get user DB error: {}", FN_NAME, err_str.as_str());
+                    return resp_temporary_unavailable(Some(err_str));
+                }
+                Ok(Some(user)) if user.is_active() => user.user_id,
+                Ok(_) => return render(StatusCode::FORBIDDEN, ERR_OIDC_UNAVAILABLE_USER),
+            }
+        }
+    };
+    resp_login_session(FN_NAME, &state, user_id, inner_req, login_state.as_str()).await
 }
 
 /// `GET /{base}/oauth2/authorize` and `POST /{base}/oauth2/authorize`
@@ -858,6 +1056,187 @@ async fn check_auth_params(
             "code_challenge_method must be S256",
         )),
     }
+}
+
+/// To render the login page with the status code.
+fn render_login(
+    fn_name: &str,
+    tera: &Tera,
+    state: &AppState,
+    login_state: &str,
+    status: StatusCode,
+    error: Option<&str>,
+) -> Response {
+    let oidc: Vec<OidcButton> = match state.oidc.as_ref() {
+        None => vec![],
+        Some(oidc) => oidc
+            .providers
+            .iter()
+            .map(|p| OidcButton {
+                id: p.id(),
+                name: p.name(),
+            })
+            .collect(),
+    };
+    let mut context = Context::new();
+    context.insert("scope_path", &state.scope_path);
+    context.insert("state", login_state);
+    context.insert("signup", &state.sign_up.is_some());
+    context.insert("state_query", &state_query(login_state));
+    context.insert("oidc", &oidc);
+    if let Some(error) = error {
+        context.insert("error", error);
+    }
+    match tera.render(TMPL_LOGIN, &context) {
+        Err(e) => {
+            let err_str = e.to_string();
+            error!(
+                "[{}] render login template error: {}",
+                fn_name,
+                err_str.as_str()
+            );
+            resp_temporary_unavailable(Some(err_str))
+        }
+        Ok(page) => (
+            status,
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            page,
+        )
+            .into_response(),
+    }
+}
+
+/// To create the login session of the user and to redirect to the grant page.
+async fn resp_login_session(
+    fn_name: &str,
+    state: &AppState,
+    user_id: String,
+    inner_req: GetAuthRequest,
+    login_state: &str,
+) -> Response {
+    let session = LoginSession {
+        session_id: strings::randomstring(SECRET_LEN),
+        expires_at: Timestamp::now() + SignedDuration::from_secs(login_session::EXPIRES),
+        user_id,
+        client_id: inner_req.client_id,
+        redirect_uri: inner_req.redirect_uri,
+    };
+    if let Err(e) = state.model.login_session().add(&session).await {
+        let err_str = e.to_string();
+        error!("[{}] add login session error: {}", fn_name, e);
+        return resp_temporary_unavailable(Some(err_str));
+    }
+    resp_found(format!(
+        "{}/oauth2/authorize?{}&session_id={}",
+        state.scope_path, login_state, session.session_id
+    ))
+}
+
+/// To find the OpenID Connect options and the provider.
+fn find_provider<'a>(
+    state: &'a AppState,
+    provider_id: &str,
+) -> Option<(&'a OidcOptions, &'a Arc<Provider>)> {
+    let oidc = state.oidc.as_ref()?;
+    let provider = oidc.providers.iter().find(|p| p.id() == provider_id)?;
+    Some((oidc, provider))
+}
+
+/// To create a verified user without a password for the new external account and to bind the
+/// identity. Returns the user ID.
+async fn add_oidc_user(
+    fn_name: &str,
+    model: &Arc<dyn Model>,
+    provider: &Provider,
+    identity: &Identity,
+) -> Result<String, AddOidcUserError> {
+    if !provider.auto_create() {
+        return Err(AddOidcUserError::Page(
+            StatusCode::FORBIDDEN,
+            ERR_OIDC_NOT_REGISTERED,
+        ));
+    }
+    let account = match identity.email.as_deref() {
+        Some(email) if strings::is_account(email) => email,
+        _ => {
+            return Err(AddOidcUserError::Page(
+                StatusCode::FORBIDDEN,
+                ERR_OIDC_NO_EMAIL,
+            ));
+        }
+    };
+    let cond = UserQueryCond {
+        user_id: None,
+        account: Some(account),
+    };
+    match model.user().get(&cond).await {
+        Err(e) => {
+            let err_str = e.to_string();
+            error!("[{}] get user DB error: {}", fn_name, err_str.as_str());
+            return Err(AddOidcUserError::Response(resp_temporary_unavailable(
+                Some(err_str),
+            )));
+        }
+        Ok(Some(_)) => {
+            return Err(AddOidcUserError::Page(
+                StatusCode::BAD_REQUEST,
+                ERR_OIDC_ACCOUNT_EXIST,
+            ));
+        }
+        Ok(None) => (),
+    }
+
+    let now = Timestamp::now();
+    let user_id = strings::random_id(&now, ID_RAND_LEN);
+    let user = User {
+        user_id: user_id.clone(),
+        account: account.to_string(),
+        created_at: now,
+        modified_at: now,
+        verified_at: Some(now),
+        expired_at: None,
+        disabled_at: None,
+        roles: HashMap::new(),
+        // No password: an empty hash always fails to verify.
+        password: "".to_string(),
+        salt: "".to_string(),
+        name: identity.name.clone().unwrap_or_default(),
+        info: Map::new(),
+    };
+    if let Err(e) = model.user().add(&user).await {
+        let err_str = e.to_string();
+        error!("[{}] add user DB error: {}", fn_name, err_str.as_str());
+        return Err(AddOidcUserError::Response(resp_temporary_unavailable(
+            Some(err_str),
+        )));
+    }
+    let item = UserIdentity {
+        provider: provider.id().to_string(),
+        subject: identity.subject.clone(),
+        user_id: user_id.clone(),
+        email: account.to_string(),
+        created_at: now,
+    };
+    if let Err(err_str) = model
+        .user_identity()
+        .add(&item)
+        .await
+        .map_err(|e| e.to_string())
+    {
+        error!(
+            "[{}] add user identity error: {}",
+            fn_name,
+            err_str.as_str()
+        );
+        // Remove the user so that the next login can create it again.
+        if let Err(e) = model.user().del(user_id.as_str()).await {
+            error!("[{}] delete user DB error: {}", fn_name, e);
+        }
+        return Err(AddOidcUserError::Response(resp_temporary_unavailable(
+            Some(err_str),
+        )));
+    }
+    Ok(user_id)
 }
 
 /// To render the sign-up page with the status code.

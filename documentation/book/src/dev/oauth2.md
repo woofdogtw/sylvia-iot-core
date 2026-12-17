@@ -202,6 +202,31 @@ Here are the endpoints involved in the OAuth2 authentication flow:
           user waits for verification.
         - Failure: `{"error":"invalid_request","error_description":"..."}`, or `error` is
           `temporarily_unavailable` for `429 Too Many Requests`.
+- `GET /auth/oauth2/oidc/{provider}`
+    - Redirects to the OpenID Connect provider to log in with an external account. Available only
+      when `auth.oidc` has providers, and the login page shows a "Log in with ..." button for each
+      provider.
+    - Query parameters:
+        - `state`: Content of the state of the login page.
+    - Redirections of one IP address are limited by `auth.login.ipMaxAttempts`. The endpoint
+      responds `429 Too Many Requests` with the login page when exceeding the limit, and
+      `503 Service Unavailable` with the login page when the provider cannot be connected.
+- `GET /auth/oauth2/oidc/{provider}/callback`
+    - The provider redirects here after the user logs in. **sylvia-iot-auth** exchanges the code,
+      verifies the ID token, and redirects to `GET /auth/oauth2/authorize` like
+      `POST /auth/oauth2/login`.
+    - Query parameters (from the provider):
+        - `state`: The state created by `GET /auth/oauth2/oidc/{provider}`. It is used only once
+          within 10 minutes.
+        - `code`: The authorization code of the provider.
+        - `error`, `error_description`: The error of the provider.
+    - Errors are shown on the login page:
+        - `401 Unauthorized`: The provider rejects the login or the ID token is invalid.
+        - `403 Forbidden`: The email domain is not allowed, the external account is not registered
+          (`autoCreate` is **false**), it has no verified email, or the user is not available.
+        - `400 Bad Request`: The account of the email exists.
+        - `503 Service Unavailable`: The provider cannot be connected.
+    - See `auth.oidc` in the [**Configuration File**](../guide/configuration.md).
 - `GET /auth/oauth2/authorize`
     - Authenticates the client parameters and session ID, and displays the client's permission
       requirements.
@@ -269,6 +294,8 @@ For the account login page, please reserve the following variables:
 - `signup`: **true** when sign-up is enabled to show the "Sign up" link.
 - `state_query`: The URL query string `state=...` of the state for the links such as
   `{{scope_path}}/oauth2/signup?{{state_query}}`.
+- `oidc`: The list of OpenID Connect providers with `id` and `name`. Show a link
+  `{{scope_path}}/oauth2/oidc/{{provider.id}}?{{state_query}}` for each provider.
 
 For the sign-up page, please reserve the following variables:
 

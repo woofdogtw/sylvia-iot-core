@@ -113,6 +113,13 @@ provided in the **Authentication Service** section for more details.
 | auth.signUp.maxPending        | auth.sign-up.max-pending        | AUTH_SIGN_UP_MAX_PENDING        | 1000                      | Maximum unverified users to accept sign-ups, 0 to disable |
 | auth.signUp.ipMaxAttempts     | auth.sign-up.ip-max-attempts    | AUTH_SIGN_UP_IP_MAX_ATTEMPTS    | 5                         | Maximum sign-ups of one IP address per minute, 0 to disable |
 | auth.signUp.maxAttempts       | auth.sign-up.max-attempts       | AUTH_SIGN_UP_MAX_ATTEMPTS       | 60                        | Maximum sign-ups of all IP addresses per minute, 0 to disable |
+| auth.oidc.{id}.name           | auth.oidc                       | AUTH_OIDC                       | provider ID               | Provider name on the login page |
+| auth.oidc.{id}.issuer         | auth.oidc                       | AUTH_OIDC                       |                           | Issuer URL to discover endpoints |
+| auth.oidc.{id}.clientId       | auth.oidc                       | AUTH_OIDC                       |                           | Client ID registered at the provider |
+| auth.oidc.{id}.clientSecret   | auth.oidc                       | AUTH_OIDC                       |                           | Client secret registered at the provider |
+| auth.oidc.{id}.redirectUri    | auth.oidc                       | AUTH_OIDC                       |                           | Callback URL registered at the provider |
+| auth.oidc.{id}.autoCreate     | auth.oidc                       | AUTH_OIDC                       | true                      | Create users for new external accounts |
+| auth.oidc.{id}.allowedDomains | auth.oidc                       | AUTH_OIDC                       |                           | Domains of verified emails to accept |
 
 ### Detailed Explanation
 
@@ -163,6 +170,31 @@ provided in the **Authentication Service** section for more details.
       `unverifiedUser.retention` to accept sign-ups again sooner.
     - The client IP address follows `login.trustedProxies`. The counters are kept in memory of each
       instance.
+- External accounts (OpenID Connect):
+    - Each key of `oidc` is a provider ID with lowercase letters, digits or `-`, such as `google`.
+      The login page shows a "Log in with {name}" button for each provider.
+    - Register a web application client at the provider with the redirect URI
+      `SCHEME://SERVER_HOST/auth/oauth2/oidc/{id}/callback`, and set the same `redirectUri`. For
+      Google, the `issuer` is `https://accounts.google.com`, and the redirect URI must use HTTPS
+      and a public domain name.
+    - Users are identified by the `sub` claim of the provider. When an external account logs in for
+      the first time and `autoCreate` is **true**, a verified user is created with the verified email
+      (in lowercase) as the account, the `name` claim as the name, no roles and no password.
+    - The login is refused when the external account has no verified email, or when the account of
+      the email exists. Users are never bound by emails, because the existing account may belong to
+      someone else.
+    - Set `autoCreate` to **false** to stop creating users. Users created before can still log in.
+    - `allowedDomains` limits the domains of verified emails on every login. For example,
+      `["gmail.com"]` accepts personal Gmail accounts only. Empty or not set accepts all domains.
+    - Users without passwords cannot log in with passwords. Users can set their passwords with
+      `PATCH /api/v1/user`, and administrators with `PATCH /api/v1/user/{userId}`.
+    - The server connects to the provider to discover endpoints, get keys and exchange codes, with
+      the system CA certificates. Redirections to providers of one IP address are limited by
+      `login.ipMaxAttempts`.
+    - Both command-line parameters and environment variables should use JSON strings. For example:
+```
+        --auth.oidc='{"google":{"name":"Google","issuer":"https://accounts.google.com","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/google/callback","allowedDomains":["gmail.com"]}}'
+```
 - Trusted proxies:
     - IP addresses or CIDR networks of reverse proxies, such as `["10.0.0.0/8", "127.0.0.1"]`.
     - The client IP address is read from `X-Forwarded-For` only when the request comes from a

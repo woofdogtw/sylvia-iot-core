@@ -155,6 +155,23 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
     - 程式可以帶 `Accept: application/json` 取得 JSON 而不是頁面，狀態碼相同：
         - 成功：`{"data":{"userId":"...","verified":true}}`。等待驗證時 `verified` 為 **false**。
         - 失敗：`{"error":"invalid_request","error_description":"..."}`，`429 Too Many Requests` 時 `error` 為 `temporarily_unavailable`。
+- `GET /auth/oauth2/oidc/{provider}`
+    - 重新導向至 OpenID Connect provider，用外部帳號登入。只有 `auth.oidc` 有 provider 時才有，登入畫面會為每個 provider 顯示「Log in with ...」按鈕。
+    - Query 參數：
+        - `state`: 登入畫面的 state 內容。
+    - 同一 IP 的導向次數依 `auth.login.ipMaxAttempts` 限制，超過時會回應 `429 Too Many Requests` 並顯示登入頁面；連不到 provider 時回應 `503 Service Unavailable` 並顯示登入頁面。
+- `GET /auth/oauth2/oidc/{provider}/callback`
+    - 使用者登入後，provider 會重新導向到這裡。**sylvia-iot-auth** 交換 code、驗證 ID token，然後像 `POST /auth/oauth2/login` 一樣重新導向至 `GET /auth/oauth2/authorize`。
+    - Query 參數（來自 provider）：
+        - `state`: `GET /auth/oauth2/oidc/{provider}` 產生的 state，10 分鐘內只能使用一次。
+        - `code`: provider 的 authorization code。
+        - `error`、`error_description`: provider 的錯誤。
+    - 錯誤會顯示在登入頁面：
+        - `401 Unauthorized`: provider 拒絕登入，或 ID token 無效。
+        - `403 Forbidden`: email 的網域不允許、外部帳號沒有註冊（`autoCreate` 為 **false**）、沒有已驗證的 email，或使用者無法使用。
+        - `400 Bad Request`: email 對應的帳號已存在。
+        - `503 Service Unavailable`: 連不到 provider。
+    - 請參考 [**設定檔**](../guide/configuration.md) 中的 `auth.oidc`。
 - `GET /auth/oauth2/authorize`
     - 認證客戶端參數與 session ID，然後顯示客戶端的權限需求。
     - Query 參數會在前一個步驟後自動帶入。
@@ -207,6 +224,7 @@ curl -X POST http://localhost:1080/auth/oauth2/token -d 'grant_type=authorizatio
 - `error`:（選用）登入嘗試超過限制時的錯誤訊息，例如「嘗試次數太多」。其他情況下沒有定義。
 - `signup`: 開放註冊時為 **true**，用來顯示「Sign up」連結。
 - `state_query`: state 的 URL 查詢字串 `state=...`，用於連結，例如 `{{scope_path}}/oauth2/signup?{{state_query}}`。
+- `oidc`: OpenID Connect provider 的列表，包含 `id` 和 `name`。請為每個 provider 顯示連結 `{{scope_path}}/oauth2/oidc/{{provider.id}}?{{state_query}}`。
 
 在註冊畫面，請預留以下的變數：
 

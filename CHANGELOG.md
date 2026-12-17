@@ -12,11 +12,21 @@
   - **sylvia-iot-auth**: Sign-ups are rejected with 429 when unverified users reach `auth.signUp.maxPending`, or when one IP address or all IP addresses exceed the limits per minute. The limiter keeps at most 10000 IP addresses.
   - **sylvia-iot-auth**: `POST /oauth2/signup` responds JSON with `Accept: application/json` for programs.
   - **sylvia-iot-coremgr-cli**: Add the `signup` command.
+- **External accounts**: Users can log in with OpenID Connect providers such as Google.
+  - **sylvia-iot-auth**: Add the configuration `auth.oidc` of providers, `GET /oauth2/oidc/{provider}`, `GET /oauth2/oidc/{provider}/callback` and the provider buttons of the login page (the `oidc` template variable).
+  - **sylvia-iot-auth**: The first login of an external account creates a verified user without a password, with the verified email as the account, when `autoCreate` of the provider is true (default true). Existing accounts are never bound by emails. `allowedDomains` limits the email domains.
+  - **sylvia-iot-auth**: Add `GET /user/identity` and `GET /user/{userId}/identity` to list the bound external accounts. Deleting a user deletes the bindings.
+  - **sylvia-iot-auth**: Users bound with external accounts cannot set passwords of themselves with `PATCH /user` (403). Administrators can set them with `PATCH /user/{userId}`, for example after removing the provider.
+  - **sylvia-iot-auth**: Add the `oidc_state` and `user_identity` models. The `Model` trait has default methods for them, so other implementations still build.
+  - **sylvia-iot-coremgr**: Add `GET /user/identity` and `GET /user/{userId}/identity` that forward to auth.
+  - **sylvia-iot-coremgr-cli**: Add the `user identity` command.
 
 ### Changed
 
 - **Account input**: The login and sign-up pages ignore spaces around the account that users may type by mistake.
   - **sylvia-iot-auth**: `POST /oauth2/login` and `POST /oauth2/signup` trim the account. Passwords are not trimmed.
+- **Login timing**: Users without passwords take the same time to fail password logins as nonexistent users.
+  - **sylvia-iot-auth**: Empty password hashes are verified with the dummy hash.
 
 ### Fixed
 

@@ -12,8 +12,10 @@ mod authorization_code;
 mod client;
 mod conn;
 mod login_session;
+mod oidc_state;
 mod refresh_token;
 mod user;
+mod user_identity;
 
 pub const STATE: &'static str = "models/sqlite";
 
@@ -22,6 +24,7 @@ pub fn suite() -> Suite<TestState> {
         context.describe("conn", |context| {
             context.it("connect", conn::conn);
             context.it("models::new()", conn::models_new);
+            context.it("default methods of Model", conn::models_default);
         });
 
         context.describe_import(describe("tables", |context| {
@@ -95,6 +98,19 @@ pub fn suite() -> Suite<TestState> {
                 context.after_each(login_session::after_each_fn);
             });
 
+            context.describe("oidc_state", |context| {
+                context.it("init()", oidc_state::init);
+                context.it("add() and get()", oidc_state::add_get);
+                context.it("add() with duplicate key", oidc_state::add_dup);
+                context.it(
+                    "add() removes expired states",
+                    oidc_state::add_remove_expired,
+                );
+                context.it("del()", oidc_state::del);
+
+                context.after_each(oidc_state::after_each_fn);
+            });
+
             context.describe("refresh_token", |context| {
                 context.it("init()", refresh_token::init);
                 context.it("get()", refresh_token::get);
@@ -131,6 +147,16 @@ pub fn suite() -> Suite<TestState> {
                 context.it("list() cursor", user::list_cursor);
 
                 context.after_each(user::after_each_fn);
+            });
+
+            context.describe("user_identity", |context| {
+                context.it("init()", user_identity::init);
+                context.it("add() and get()", user_identity::add_get);
+                context.it("add() with duplicate keys", user_identity::add_dup);
+                context.it("list()", user_identity::list);
+                context.it("del()", user_identity::del);
+
+                context.after_each(user_identity::after_each_fn);
             });
 
             context

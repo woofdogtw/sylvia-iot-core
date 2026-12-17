@@ -8,7 +8,7 @@ use axum_test::TestServer;
 use jiff::{SignedDuration, Timestamp};
 use laboratory::{SpecContext, expect};
 use mongodb::bson::Document;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sqlx::{self, AssertSqlSafe};
 use tokio::runtime::Runtime;
 
@@ -20,6 +20,7 @@ use sylvia_iot_auth::{
         login_session::LoginSession,
         refresh_token::RefreshToken,
         user::{QueryCond, User},
+        user_identity::UserIdentity,
     },
     routes,
 };
@@ -65,6 +66,8 @@ pub fn before_each_fn(state: &mut HashMap<&'static str, TestState>) {
 pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     const USER_NAME: &'static str = "user";
     const CLIENT_NAME: &'static str = "client";
+    const IDENTITY_COL: &'static str = "userIdentity";
+    const IDENTITY_TABLE: &'static str = "user_identity";
 
     let state = state.get_mut(STATE).unwrap();
     let runtime = state.runtime.as_ref().unwrap();
@@ -81,6 +84,10 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
                 .collection::<Doc>(CLIENT_NAME)
                 .delete_many(Document::new())
                 .await;
+            let _ = conn
+                .collection::<Doc>(IDENTITY_COL)
+                .delete_many(Document::new())
+                .await;
         });
     }
     if let Some(model) = state.sqlite.as_ref() {
@@ -89,6 +96,8 @@ pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
             let sql = format!("DELETE FROM {}", USER_NAME);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
             let sql = format!("DELETE FROM {}", CLIENT_NAME);
+            let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
+            let sql = format!("DELETE FROM {}", IDENTITY_TABLE);
             let _ = sqlx::query(AssertSqlSafe(sql)).execute(conn).await;
         });
     }
@@ -239,6 +248,61 @@ pub fn patch_self_dev(context: &mut SpecContext<TestState>) -> Result<(), String
     let mut body = Map::<String, Value>::new();
     body.insert("roles".to_string(), Value::Object(roles));
     test_patch_invalid_param(runtime, state, token.as_str(), Some(&body))
+}
+
+pub fn patch_external(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+
+    add_user_model(runtime, routes_state, "user")?;
+    add_user_model(runtime, routes_state, "admin")?;
+    let token = get_token(runtime, routes_state, "user")?;
+    let admin_token = get_token(runtime, routes_state, "admin")?;
+    let identity = new_identity("google", "user");
+    if let Err(e) =
+        runtime.block_on(async { routes_state.model.user_identity().add(&identity).await })
+    {
+        return Err(format!("add identity error: {}", e));
+    }
+    let before = get_user_model(runtime, routes_state, "user")?;
+
+    let app = Router::new().merge(routes::new_service(routes_state));
+    let server = TestServer::new(app);
+    let patch = |uri: &str, token: &str, body: Value| {
+        let req = server
+            .patch(uri)
+            .add_header(
+                header::AUTHORIZATION,
+                HeaderValue::from_str(format!("Bearer {}", token).as_str()).unwrap(),
+            )
+            .json(&body);
+        runtime.block_on(async { req.await })
+    };
+
+    // Users cannot set passwords of themselves.
+    let body = json!({"data": {"password": "password", "name": "name"}});
+    let resp = patch("/auth/api/v1/user", token.as_str(), body);
+    expect(resp.status_code()).to_equal(StatusCode::FORBIDDEN)?;
+    let body: ApiError = resp.json();
+    expect(body.code.as_str()).to_equal(err::E_PERM)?;
+    let user = get_user_model(runtime, routes_state, "user")?;
+    expect(user.password.as_str()).to_equal(before.password.as_str())?;
+    expect(user.name.as_str()).to_equal(before.name.as_str())?;
+
+    // Other fields can be changed.
+    let body = json!({"data": {"name": "name"}});
+    let resp = patch("/auth/api/v1/user", token.as_str(), body);
+    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    expect(get_user_model(runtime, routes_state, "user")?.name).to_equal("name".to_string())?;
+
+    // Administrators can set passwords.
+    let body = json!({"data": {"password": "password"}});
+    let resp = patch("/auth/api/v1/user/user", admin_token.as_str(), body);
+    expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT)?;
+    let user = get_user_model(runtime, routes_state, "user")?;
+    expect(user.password != before.password).to_equal(true)
 }
 
 pub fn patch_invalid_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -1447,6 +1511,81 @@ pub fn patch_admin_invalid_perm(context: &mut SpecContext<TestState>) -> Result<
     test_patch_admin_manager_invalid_perm(runtime, &routes_state, manager_token.as_str())
 }
 
+pub fn get_identity(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+
+    add_user_model(runtime, routes_state, "user")?;
+    add_user_model(runtime, routes_state, "manager")?;
+    let token = get_token(runtime, routes_state, "user")?;
+    let manager_token = get_token(runtime, routes_state, "manager")?;
+    for provider in ["mock", "google"] {
+        let identity = new_identity(provider, "user");
+        if let Err(e) =
+            runtime.block_on(async { routes_state.model.user_identity().add(&identity).await })
+        {
+            return Err(format!("add identity error: {}", e));
+        }
+    }
+
+    let app = Router::new().merge(routes::new_service(routes_state));
+    let server = TestServer::new(app);
+    let get = |uri: &str, token: &str| {
+        let req = server.get(uri).add_header(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(format!("Bearer {}", token).as_str()).unwrap(),
+        );
+        runtime.block_on(async { req.await })
+    };
+
+    for (uri, token) in [
+        ("/auth/api/v1/user/identity", token.as_str()),
+        ("/auth/api/v1/user/user/identity", manager_token.as_str()),
+    ] {
+        let resp = get(uri, token);
+        expect(resp.status_code()).to_equal(StatusCode::OK)?;
+        let body: response::GetUserIdentityList = resp.json();
+        let list: Vec<(&str, &str, &str)> = body
+            .data
+            .iter()
+            .map(|i| (i.provider.as_str(), i.subject.as_str(), i.email.as_str()))
+            .collect();
+        expect(list).to_equal(vec![
+            ("google", "user-google", "user@gmail.com"),
+            ("mock", "user-mock", "user@gmail.com"),
+        ])?;
+        expect(body.data[0].created_at.ends_with("Z")).to_equal(true)?;
+    }
+    let resp = get("/auth/api/v1/user/identity", manager_token.as_str());
+    expect(resp.status_code()).to_equal(StatusCode::OK)?;
+    let body: response::GetUserIdentityList = resp.json();
+    expect(body.data.len()).to_equal(0)?;
+    let resp = get("/auth/api/v1/user/test/identity", manager_token.as_str());
+    expect(resp.status_code()).to_equal(StatusCode::NOT_FOUND)?;
+
+    test_invalid_perm(
+        runtime,
+        routes_state,
+        token.as_str(),
+        Method::GET,
+        "/auth/api/v1/user/user/identity",
+    )?;
+    test_invalid_token(
+        runtime,
+        routes_state,
+        Method::GET,
+        "/auth/api/v1/user/identity",
+    )?;
+    test_invalid_token(
+        runtime,
+        routes_state,
+        Method::GET,
+        "/auth/api/v1/user/user/identity",
+    )
+}
+
 pub fn delete_admin(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
     let state = state.get(STATE).unwrap();
@@ -1541,6 +1680,10 @@ pub fn delete_admin(context: &mut SpecContext<TestState>) -> Result<(), String> 
                 client_id: "public".to_string(),
                 redirect_uri: "".to_string(),
             })
+            .await?;
+        model
+            .user_identity()
+            .add(&new_identity("google", "user"))
             .await
     }) {
         return Err(format!("add user data error: {}", e));
@@ -1586,6 +1729,14 @@ pub fn delete_admin(context: &mut SpecContext<TestState>) -> Result<(), String> 
         }
         if model.login_session().get("user-session").await?.is_some() {
             remains.push("login session".to_string());
+        }
+        if model
+            .user_identity()
+            .get("google", "user-google")
+            .await?
+            .is_some()
+        {
+            remains.push("user identity".to_string());
         }
         Ok::<Vec<String>, Box<dyn std::error::Error>>(remains)
     }) {
@@ -2606,6 +2757,17 @@ fn add_service_user(runtime: &Runtime, state: &routes::State) -> Result<String, 
         return Err(format!("add service user error: {}", e));
     }
     get_token(runtime, state, "svc")
+}
+
+/// Creates the identity of the user with the subject `{user_id}-{provider}`.
+fn new_identity(provider: &str, user_id: &str) -> UserIdentity {
+    UserIdentity {
+        provider: provider.to_string(),
+        subject: format!("{}-{}", user_id, provider),
+        user_id: user_id.to_string(),
+        email: format!("{}@gmail.com", user_id),
+        created_at: Timestamp::now(),
+    }
 }
 
 fn add_user_model(runtime: &Runtime, state: &routes::State, user_id: &str) -> Result<(), String> {

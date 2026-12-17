@@ -26,6 +26,8 @@ pub struct Config {
     pub self_dev: Option<bool>,
     #[serde(rename = "signUp")]
     pub sign_up: Option<SignUp>,
+    /// OpenID Connect providers with their IDs.
+    pub oidc: Option<HashMap<String, OidcProvider>>,
 }
 
 /// Database configuration object.
@@ -98,6 +100,28 @@ pub struct SignUp {
     /// Maximum sign-ups of all IP addresses per minute. 0 disables the limit.
     #[serde(rename = "maxAttempts")]
     pub max_attempts: Option<u32>,
+}
+
+/// OpenID Connect provider configuration object.
+#[derive(Clone, Default, Deserialize)]
+pub struct OidcProvider {
+    /// The provider name on the login page. Default is the provider ID.
+    pub name: Option<String>,
+    /// The issuer URL to discover endpoints.
+    pub issuer: Option<String>,
+    #[serde(rename = "clientId")]
+    pub client_id: Option<String>,
+    #[serde(rename = "clientSecret")]
+    pub client_secret: Option<String>,
+    /// The callback URL `{base}/oauth2/oidc/{provider}/callback` registered at the provider.
+    #[serde(rename = "redirectUri")]
+    pub redirect_uri: Option<String>,
+    /// Creates users for new external accounts.
+    #[serde(rename = "autoCreate")]
+    pub auto_create: Option<bool>,
+    /// Domains of verified emails to accept. Empty accepts all domains.
+    #[serde(rename = "allowedDomains")]
+    pub allowed_domains: Option<Vec<String>>,
 }
 
 pub const DEF_ENGINE: &'static str = DbEngine::SQLITE;
@@ -241,6 +265,12 @@ pub fn reg_args(cmd: Command) -> Command {
             .help("maximum sign-ups of all IP addresses per minute, 0 to disable")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(0..=u32::MAX as u64)),
+    )
+    .arg(
+        Arg::new("auth.oidc")
+            .long("auth.oidc")
+            .help("OpenID Connect providers in JSON object")
+            .num_args(1),
     )
 }
 
@@ -419,6 +449,13 @@ pub fn read_args(args: &ArgMatches) -> Config {
                 Some(v) => Some(*v as u32),
             },
         }),
+        oidc: match args.get_one::<String>("auth.oidc") {
+            None => match env::var("AUTH_OIDC") {
+                Err(_) => None,
+                Ok(v) => serde_json::from_str::<HashMap<String, OidcProvider>>(v.as_str()).ok(),
+            },
+            Some(v) => serde_json::from_str::<HashMap<String, OidcProvider>>(v.as_str()).ok(),
+        },
     })
 }
 
@@ -539,5 +576,20 @@ pub fn apply_default(config: &Config) -> Config {
                 ),
             })
         },
+        oidc: Some(match config.oidc.as_ref() {
+            None => HashMap::new(),
+            Some(providers) => providers
+                .iter()
+                .map(|(id, p)| {
+                    let provider = OidcProvider {
+                        name: Some(p.name.clone().unwrap_or(id.clone())),
+                        auto_create: Some(p.auto_create.unwrap_or(true)),
+                        allowed_domains: Some(p.allowed_domains.clone().unwrap_or_default()),
+                        ..p.clone()
+                    };
+                    (id.clone(), provider)
+                })
+                .collect(),
+        }),
     }
 }

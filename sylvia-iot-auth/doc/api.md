@@ -16,11 +16,13 @@ API - Auth
 - [User information APIs](#user)
     - [`GET /auth/api/v1/user` Get user information](#get_user)
     - [`PATCH /auth/api/v1/user` Update user information](#patch_user)
+    - [`GET /auth/api/v1/user/identity` Get external identities](#get_user_identity)
 - [User administration APIs](#admin)
     - [`POST /auth/api/v1/user` Create user](#post_admin_user)
     - [`GET /auth/api/v1/user/count` User count](#get_admin_user_count)
     - [`GET /auth/api/v1/user/list` User list](#get_admin_user_list)
     - [`GET /auth/api/v1/user/{userId}` Get user information](#get_admin_user)
+    - [`GET /auth/api/v1/user/{userId}/identity` Get external identities of the user](#get_admin_user_identity)
     - [`PATCH /auth/api/v1/user/{userId}` Update user information](#patch_admin_user)
     - [`DELETE /auth/api/v1/user/{userId}` Delete user](#delete_admin_user)
 - [Client administration APIs](#client)
@@ -296,7 +298,7 @@ Update user self information.
 
 - *object* `data`:
     - *object* `roles`: (**optional**) The complete roles with `{role}:true/false` format, like `PATCH /auth/api/v1/user/{userId}`. Users can add or remove only the **dev** role of themselves when the configuration `auth.selfDev` is **true**: the **dev** role is removed if it is not **true**. Other roles in the content are ignored and the current ones are kept. Removing the **dev** role keeps the clients of the user, but the user cannot manage them.
-    - *string* `password`: (**optional**) User password.
+    - *string* `password`: (**optional**) User password. Users bound with external accounts (see [Get external identities](#get_user_identity)) cannot set passwords of themselves, but administrators can.
     - *string* `name`: (**optional**) The display name.
     - *object* `info`: (**optional**) Other information.
 
@@ -322,7 +324,40 @@ Update user self information.
 
 - **204 No Content**
 - **400, 401, 500, 503**: See [Notes](#notes).
-- **403**: Changing roles when `auth.selfDev` is **false**.
+- **403**: Changing roles when `auth.selfDev` is **false**, or setting the password of a user bound with external accounts.
+
+## <a name="get_user_identity"></a>Get external identities
+
+Get the external accounts (OpenID Connect) bound to the user self. Users created by logging in with external accounts have bindings. There are no APIs to add or delete bindings.
+
+    GET /auth/api/v1/user/identity
+
+#### Response
+
+- **200 OK**:
+
+    - *object[]* `data`: Bindings sorted by provider IDs.
+        - *string* `provider`: The provider ID of the configuration `auth.oidc`.
+        - *string* `subject`: The `sub` claim of the provider.
+        - *string* `email`: The verified email when binding.
+        - *string* `createdAt`: Binding time in RFC 3339 format.
+
+    - **Example**
+
+        ```json
+        {
+            "data": [
+                {
+                    "provider": "google",
+                    "subject": "110169484474386276334",
+                    "email": "michael.johnson@gmail.com",
+                    "createdAt": "2026-12-18T02:23:47.053Z"
+                }
+            ]
+        }
+        ```
+
+- **400, 401, 500, 503**: See [Notes](#notes).
 
 # <a name="admin"></a>User administration APIs
 
@@ -554,6 +589,20 @@ Get the specified user information.
 
     - *object* `data`: An object that contains the user information. See [User administration APIs - User list](#get_admin_user_list).
 
+- **400, 401, 403, 500, 503**: See [Notes](#notes).
+- **404 Not Found**: The specified user does not exist.
+
+## <a name="get_admin_user_identity"></a>Get external identities of the user
+
+Get the external accounts (OpenID Connect) bound to the specified user.
+
+    GET /auth/api/v1/user/{userId}/identity
+
+- *string* `userId`: The specified user ID.
+
+#### Response
+
+- **200 OK**: The same as [Get external identities](#get_user_identity).
 - **400, 401, 403, 500, 503**: See [Notes](#notes).
 - **404 Not Found**: The specified user does not exist.
 

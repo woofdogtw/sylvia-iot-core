@@ -43,6 +43,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         ),
     )?;
     expect_sign_up(&conf, false, def_sign_up())?;
+    expect_oidc(&conf, None)?;
 
     // Modified default by command-line arguments.
     let args = vec![
@@ -85,6 +86,8 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         "103",
         "--auth.sign-up.max-attempts",
         "104",
+        "--auth.oidc",
+        "{\"cli\":{\"issuer\":\"https://cli\",\"autoCreate\":false}}",
     ];
     let args = config::reg_args(Command::new("test")).get_matches_from(args);
     let conf = config::read_args(&args);
@@ -107,6 +110,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(conf.templates.as_ref()).to_equal(Some(&map))?;
     expect_extra(&conf, 100, 10, &["10.0.0.1"], (1, 11))?;
     expect_sign_up(&conf, true, (true, true, 101, 102, 103, 104))?;
+    expect_oidc(&conf, Some(("cli", "https://cli", false, vec![])))?;
 
     let args = vec![
         "test",
@@ -174,6 +178,10 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     set_env_var("AUTH_SIGN_UP_MAX_PENDING", "202");
     set_env_var("AUTH_SIGN_UP_IP_MAX_ATTEMPTS", "203");
     set_env_var("AUTH_SIGN_UP_MAX_ATTEMPTS", "204");
+    set_env_var(
+        "AUTH_OIDC",
+        "{\"env\":{\"issuer\":\"https://env\",\"allowedDomains\":[\"gmail.com\"]}}",
+    );
     let conf = config::read_args(&args);
     expect(conf.db.is_some()).to_equal(true)?;
     expect(conf.db.as_ref().unwrap().engine.as_ref().unwrap().as_str())
@@ -194,6 +202,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(conf.templates.as_ref()).to_equal(Some(&map))?;
     expect_extra(&conf, 200, 20, &["10.0.0.2"], (2, 12))?;
     expect_sign_up(&conf, true, (true, true, 201, 202, 203, 204))?;
+    expect_oidc(&conf, Some(("env", "https://env", true, vec!["gmail.com"])))?;
 
     set_env_var("AUTH_DB_ENGINE", "sqlite");
     set_env_var("AUTH_API_SCOPES", "");
@@ -222,6 +231,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     set_env_var("AUTH_SIGN_UP_MAX_PENDING", "x");
     set_env_var("AUTH_SIGN_UP_IP_MAX_ATTEMPTS", "-1");
     set_env_var("AUTH_SIGN_UP_MAX_ATTEMPTS", "x");
+    set_env_var("AUTH_OIDC", "{");
     let args = config::reg_args(Command::new("test")).get_matches_from(vec!["test"]);
     let conf = config::read_args(&args);
     expect(conf.db.is_some()).to_equal(true)?;
@@ -244,6 +254,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         ),
     )?;
     expect_sign_up(&conf, false, def_sign_up())?;
+    expect_oidc(&conf, None)?;
 
     // Test command-line arguments overwrite environment variables.
     let args = vec![
@@ -286,6 +297,8 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         "303",
         "--auth.sign-up.max-attempts",
         "304",
+        "--auth.oidc",
+        "{\"cli3\":{\"issuer\":\"https://cli3\"}}",
     ];
     set_env_var("AUTH_DB_ENGINE", "sqlite");
     set_env_var("AUTH_DB_MONGODB_URL", "url4");
@@ -306,6 +319,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     set_env_var("AUTH_SIGN_UP_MAX_PENDING", "402");
     set_env_var("AUTH_SIGN_UP_IP_MAX_ATTEMPTS", "403");
     set_env_var("AUTH_SIGN_UP_MAX_ATTEMPTS", "404");
+    set_env_var("AUTH_OIDC", "{\"env4\":{\"issuer\":\"https://env4\"}}");
     let args = config::reg_args(Command::new("test")).get_matches_from(args);
     let conf = config::read_args(&args);
     expect(conf.db.is_some()).to_equal(true)?;
@@ -326,7 +340,8 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     map.insert("key32".to_string(), "value32".to_string());
     expect(conf.templates.as_ref()).to_equal(Some(&map))?;
     expect_extra(&conf, 300, 30, &["10.0.0.3"], (3, 13))?;
-    expect_sign_up(&conf, false, (false, false, 301, 302, 303, 304))
+    expect_sign_up(&conf, false, (false, false, 301, 302, 303, 304))?;
+    expect_oidc(&conf, Some(("cli3", "https://cli3", true, vec![])))
 }
 
 /// Test [`config::apply_default`].
@@ -346,6 +361,7 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
         ),
     )?;
     expect_sign_up(&conf, false, def_sign_up())?;
+    expect_oidc(&conf, None)?;
     expect(conf.db.is_some()).to_equal(true)?;
     expect(conf.db.as_ref().unwrap().engine.as_ref().unwrap().as_str())
         .to_equal(config::DEF_ENGINE)?;
@@ -429,6 +445,16 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
             ip_max_attempts: Some(0),
             max_attempts: Some(0),
         }),
+        oidc: Some(HashMap::from([(
+            "google".to_string(),
+            config::OidcProvider {
+                name: Some("Google".to_string()),
+                issuer: Some("https://accounts.google.com".to_string()),
+                auto_create: Some(false),
+                allowed_domains: Some(vec!["gmail.com".to_string()]),
+                ..Default::default()
+            },
+        )])),
     };
     let conf = config::apply_default(&conf);
     expect(conf.db.is_some()).to_equal(true)?;
@@ -455,6 +481,17 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
         &conf,
         true,
         (true, true, config::DEF_SIGN_UP_EXPIRES, 0, 0, 0),
+    )?;
+    let provider = conf.oidc.as_ref().unwrap().get("google").unwrap();
+    expect(provider.name.as_deref()).to_equal(Some("Google"))?;
+    expect_oidc(
+        &conf,
+        Some((
+            "google",
+            "https://accounts.google.com",
+            false,
+            vec!["gmail.com"],
+        )),
     )
 }
 
@@ -502,6 +539,30 @@ fn expect_sign_up(
     expect(conf.max_pending).to_equal(Some(sign_up.3))?;
     expect(conf.ip_max_attempts).to_equal(Some(sign_up.4))?;
     expect(conf.max_attempts).to_equal(Some(sign_up.5))
+}
+
+/// To check the only OpenID Connect provider with the default name, or no providers.
+fn expect_oidc(
+    conf: &Config,
+    provider: Option<(&str, &str, bool, Vec<&str>)>,
+) -> Result<(), String> {
+    let providers = conf.oidc.as_ref().unwrap();
+    let (id, issuer, auto_create, domains) = match provider {
+        None => return expect(providers.len()).to_equal(0),
+        Some(provider) => provider,
+    };
+    expect(providers.len()).to_equal(1)?;
+    let provider = match providers.get(id) {
+        None => return Err(format!("no provider {}", id)),
+        Some(provider) => provider,
+    };
+    if id != "google" {
+        expect(provider.name.as_deref()).to_equal(Some(id))?;
+    }
+    expect(provider.issuer.as_deref()).to_equal(Some(issuer))?;
+    expect(provider.auto_create).to_equal(Some(auto_create))?;
+    let domains: Vec<String> = domains.iter().map(|d| d.to_string()).collect();
+    expect(provider.allowed_domains.as_ref()).to_equal(Some(&domains))
 }
 
 fn set_env_var(key: &str, val: &str) {

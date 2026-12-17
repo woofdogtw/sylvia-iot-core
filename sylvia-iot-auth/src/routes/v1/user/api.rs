@@ -28,6 +28,7 @@ use crate::{
     models::{
         Model, access_token, authorization_code, refresh_token,
         user::{ListOptions, ListQueryCond, QueryCond, SortCond, SortKey, Updates, User},
+        user_identity::QueryCond as IdentityQueryCond,
     },
 };
 
@@ -59,6 +60,16 @@ pub async fn get_user(Extension(user): Extension<User>) -> impl IntoResponse {
     })
 }
 
+/// `GET /{base}/api/v1/user/identity`
+pub async fn get_user_identity(
+    State(state): State<AppState>,
+    Extension(user): Extension<User>,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "get_user_identity";
+
+    list_identities(FN_NAME, &state.model, user.user_id.as_str()).await
+}
+
 /// `PATCH /{base}/api/v1/user`
 pub async fn patch_user(
     State(state): State<AppState>,
@@ -72,6 +83,26 @@ pub async fn patch_user(
         None => None,
         Some(roles) => Some(get_self_roles(state.self_dev, &user.roles, roles)?),
     };
+    // Users of external accounts log in with the providers only.
+    if body.data.password.is_some() {
+        let cond = IdentityQueryCond {
+            user_id: Some(user_id),
+            ..Default::default()
+        };
+        match state.model.user_identity().list(&cond).await {
+            Err(e) => {
+                error!("[{}] list identity error: {}", FN_NAME, e);
+                return Err(ErrResp::ErrDb(Some(e.to_string())));
+            }
+            Ok(list) => {
+                if list.len() > 0 {
+                    return Err(ErrResp::ErrPerm(Some(
+                        "users of external accounts cannot set passwords".to_string(),
+                    )));
+                }
+            }
+        }
+    }
     let updates = get_updates(&body.data, roles.as_ref()).await?;
     if let Err(e) = state.model.user().update(user_id, &updates).await {
         error!("[{}] {}", FN_NAME, e);
@@ -357,6 +388,28 @@ pub async fn get_admin_user(
             })),
         },
     }
+}
+
+/// `GET /{base}/api/v1/user/{userId}/identity`
+pub async fn get_admin_user_identity(
+    State(state): State<AppState>,
+    Path(param): Path<request::UserIdPath>,
+) -> impl IntoResponse {
+    const FN_NAME: &'static str = "get_admin_user_identity";
+
+    let cond = QueryCond {
+        user_id: Some(param.user_id.as_str()),
+        ..Default::default()
+    };
+    match state.model.user().get(&cond).await {
+        Err(e) => {
+            error!("[{}] get error: {}", FN_NAME, e);
+            return Err(ErrResp::ErrDb(Some(e.to_string())));
+        }
+        Ok(None) => return Err(ErrResp::ErrNotFound(None)),
+        Ok(Some(_)) => (),
+    }
+    list_identities(FN_NAME, &state.model, param.user_id.as_str()).await
 }
 
 /// `PATCH /{base}/api/v1/user/{userId}`
@@ -737,6 +790,35 @@ fn user_transform(user: &User, fields_cond: &GetAdminFields) -> response::GetAdm
 }
 
 /// To hash the password with [`password::hash`].
+/// To list external identities of the user.
+async fn list_identities(
+    fn_name: &str,
+    model: &Arc<dyn Model>,
+    user_id: &str,
+) -> Result<Json<response::GetUserIdentityList>, ErrResp> {
+    let cond = IdentityQueryCond {
+        user_id: Some(user_id),
+        ..Default::default()
+    };
+    match model.user_identity().list(&cond).await {
+        Err(e) => {
+            error!("[{}] list identity error: {}", fn_name, e);
+            Err(ErrResp::ErrDb(Some(e.to_string())))
+        }
+        Ok(list) => Ok(Json(response::GetUserIdentityList {
+            data: list
+                .into_iter()
+                .map(|item| response::GetUserIdentityData {
+                    provider: item.provider,
+                    subject: item.subject,
+                    email: item.email,
+                    created_at: time_str(&item.created_at),
+                })
+                .collect(),
+        })),
+    }
+}
+
 async fn hash_password(password: &str, salt: &str) -> Result<String, ErrResp> {
     match password::hash(password, salt).await {
         Err(e) => Err(ErrResp::ErrUnknown(Some(e))),

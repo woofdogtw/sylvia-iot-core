@@ -9,6 +9,7 @@ use sylvia_iot_auth::{
     libs::{
         config::{self, Config},
         limiter::{LoginLimiter, SignUpLimiter},
+        oidc::Provider as OidcProvider,
     },
     models::{self, ConnOptions, SqliteOptions, client::QueryCond as ClientQueryCond},
     routes,
@@ -164,6 +165,118 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(sign_up.auto_verify).to_equal(true)?;
     expect(sign_up.expires).to_equal(Duration::from_secs(10))?;
     expect(sign_up.max_pending).to_equal(20)?;
+    expect(state.oidc.is_none()).to_equal(true)?;
+
+    // OpenID Connect providers are sorted by their IDs.
+    let provider = config::OidcProvider {
+        issuer: Some("https://accounts.google.com".to_string()),
+        client_id: Some("client".to_string()),
+        client_secret: Some("secret".to_string()),
+        redirect_uri: Some("https://localhost/auth/oauth2/oidc/id/callback".to_string()),
+        ..Default::default()
+    };
+    let mut providers = HashMap::new();
+    providers.insert("z-provider".to_string(), provider.clone());
+    providers.insert(
+        "a-provider".to_string(),
+        config::OidcProvider {
+            name: Some("A".to_string()),
+            auto_create: Some(false),
+            ..provider.clone()
+        },
+    );
+    let conf = Config {
+        db: Some(config::Db {
+            engine: Some(DbEngine::SQLITE.to_string()),
+            ..Default::default()
+        }),
+        oidc: Some(providers),
+        ..Default::default()
+    };
+    let state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+        Err(e) => return Err(format!("OIDC config error: {}", e)),
+        Ok(state) => match runtime.block_on(async { state.model.close().await }) {
+            Err(e) => return Err(format!("disconnect OIDC model error: {}", e)),
+            Ok(_) => state,
+        },
+    };
+    let oidc = match state.oidc.as_ref() {
+        None => return Err("OIDC should be enabled".to_string()),
+        Some(oidc) => oidc,
+    };
+    let providers: Vec<(&str, &str, bool)> = oidc
+        .providers
+        .iter()
+        .map(|p| (p.id(), p.name(), p.auto_create()))
+        .collect();
+    expect(providers).to_equal(vec![
+        ("a-provider", "A", false),
+        ("z-provider", "z-provider", true),
+    ])?;
+
+    // Invalid providers.
+    let invalid = vec![
+        ("Upper", provider.clone()),
+        ("", provider.clone()),
+        (
+            "issuer",
+            config::OidcProvider {
+                issuer: None,
+                ..provider.clone()
+            },
+        ),
+        (
+            "issuer-url",
+            config::OidcProvider {
+                issuer: Some("issuer".to_string()),
+                ..provider.clone()
+            },
+        ),
+        (
+            "client-id",
+            config::OidcProvider {
+                client_id: Some("".to_string()),
+                ..provider.clone()
+            },
+        ),
+        (
+            "client-secret",
+            config::OidcProvider {
+                client_secret: None,
+                ..provider.clone()
+            },
+        ),
+        (
+            "redirect-uri",
+            config::OidcProvider {
+                redirect_uri: None,
+                ..provider.clone()
+            },
+        ),
+        (
+            "redirect-uri-url",
+            config::OidcProvider {
+                redirect_uri: Some("callback".to_string()),
+                ..provider.clone()
+            },
+        ),
+    ];
+    for (id, provider) in invalid {
+        let mut providers = HashMap::new();
+        providers.insert(id.to_string(), provider);
+        let conf = Config {
+            db: Some(config::Db {
+                engine: Some(DbEngine::SQLITE.to_string()),
+                ..Default::default()
+            }),
+            oidc: Some(providers),
+            ..Default::default()
+        };
+        if let Ok(state) = runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+            let _ = runtime.block_on(async { state.model.close().await });
+            return Err(format!("OIDC provider {} should be invalid", id));
+        }
+    }
 
     let conf = Config {
         db: Some(config::Db {
@@ -297,6 +410,7 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
         login_limiter: Arc::new(LoginLimiter::new(&[], 5, 20).unwrap()),
         self_dev: false,
         sign_up: None,
+        oidc: None,
     });
     if let Err(e) = runtime.block_on(async { model.close().await }) {
         return Err(format!("close model error: {}", e));
@@ -365,6 +479,25 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
             auto_verify: false,
             expires: Duration::from_secs(60),
             max_pending: 0,
+            limiter: Arc::new(SignUpLimiter::new(0, 0)),
+        }),
+        oidc: Some(routes::OidcOptions {
+            providers: vec![Arc::new(
+                OidcProvider::new(
+                    "google",
+                    &config::OidcProvider {
+                        issuer: Some("https://accounts.google.com".to_string()),
+                        client_id: Some("client".to_string()),
+                        client_secret: Some("secret".to_string()),
+                        redirect_uri: Some(
+                            "https://localhost/auth/oauth2/oidc/google/callback".to_string(),
+                        ),
+                        ..Default::default()
+                    },
+                    reqwest::Client::new(),
+                )
+                .unwrap(),
+            )],
             limiter: Arc::new(SignUpLimiter::new(0, 0)),
         }),
     });

@@ -40,6 +40,10 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
             );
             context.it("PATCH /user with roles", userapi::patch_self_dev);
             context.it(
+                "PATCH /user with external accounts",
+                userapi::patch_external,
+            );
+            context.it(
                 "PATCH /user with invalid token",
                 userapi::patch_invalid_token,
             );
@@ -127,6 +131,7 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
                 "PATCH /user/{userId} with invalid permission",
                 userapi::patch_admin_invalid_perm,
             );
+            context.it("GET /user/identity", userapi::get_identity);
             context.it("DELETE /user/{userId}", userapi::delete_admin);
             context.it(
                 "DELETE /user/{userId} with invalid token",

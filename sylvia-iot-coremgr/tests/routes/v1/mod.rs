@@ -93,6 +93,7 @@ pub fn suite(mqtt_engine: &'static str) -> Suite<TestState> {
             context.describe("user", |context| {
                 context.it("GET /user", user::get);
                 context.it("PATCH /user", user::patch);
+                context.it("GET /user/identity", user::get_identity);
                 context.it("POST /user", user::post_admin);
                 context.it("GET /user/count", user::get_admin_count);
                 context.it("GET /user/list", user::get_admin_list);

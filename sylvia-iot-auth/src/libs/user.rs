@@ -9,13 +9,13 @@ use tracing::{error, info};
 use crate::models::{
     Model, access_token, authorization_code,
     client::{self, Cursor as ClientCursor},
-    login_session, refresh_token, user,
+    login_session, refresh_token, user, user_identity,
 };
 
 const LIST_CURSOR_MAX: u64 = 100;
 
 /// Deletes the user and all data of the user: clients (with their tokens), authorization codes,
-/// access tokens, refresh tokens and login sessions. The user is deleted last so that a failed
+/// access tokens, refresh tokens, login sessions and external identities. The user is deleted last so that a failed
 /// deletion can be retried.
 pub async fn del_user(model: &Arc<dyn Model>, user_id: &str) -> Result<(), String> {
     del_clients(model, user_id).await?;
@@ -26,6 +26,13 @@ pub async fn del_user(model: &Arc<dyn Model>, user_id: &str) -> Result<(), Strin
     };
     if let Err(e) = model.login_session().del(&cond).await {
         return Err(format!("delete login session error: {}", e));
+    }
+    let cond = user_identity::QueryCond {
+        user_id: Some(user_id),
+        ..Default::default()
+    };
+    if let Err(e) = model.user_identity().del(&cond).await {
+        return Err(format!("delete user identity error: {}", e));
     }
     if let Err(e) = model.user().del(user_id).await {
         return Err(format!("delete user error: {}", e));
