@@ -177,6 +177,70 @@ pub fn patch_invalid_param(context: &mut SpecContext<TestState>) -> Result<(), S
     test_patch_invalid_param(runtime, &routes_state, token.as_str(), Some(&body))
 }
 
+/// Test `PATCH /user` with roles by users themselves.
+pub fn patch_self_dev(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+
+    add_user_model(runtime, routes_state, "user")?;
+    add_user_model(runtime, routes_state, "manager")?;
+    let token = get_token(runtime, routes_state, "user")?;
+    let manager_token = get_token(runtime, routes_state, "manager")?;
+    let dev_on = HashMap::from([(Role::DEV.to_string(), true)]);
+    let dev_off = HashMap::from([(Role::DEV.to_string(), false)]);
+
+    // Disabled by default.
+    test_patch_roles(runtime, routes_state, &token, &dev_on, Some(err::E_PERM))?;
+    expect(get_user_model(runtime, routes_state, "user")?.roles.len()).to_equal(0)?;
+
+    let mut self_dev_state = routes_state.clone();
+    self_dev_state.self_dev = true;
+    let state = &self_dev_state;
+    test_client_count(runtime, state, &token, StatusCode::FORBIDDEN)?;
+    test_patch_roles(runtime, state, &token, &dev_on, None)?;
+    expect(get_user_model(runtime, state, "user")?.roles).to_equal(dev_on.clone())?;
+    test_client_count(runtime, state, &token, StatusCode::OK)?;
+    test_patch_roles(runtime, state, &token, &dev_off, None)?;
+    expect(get_user_model(runtime, state, "user")?.roles).to_equal(dev_off.clone())?;
+    test_client_count(runtime, state, &token, StatusCode::FORBIDDEN)?;
+
+    // The roles are complete: no `dev` removes it. Other roles are ignored.
+    test_patch_roles(runtime, state, &token, &dev_on, None)?;
+    for role in [Role::ADMIN, Role::MANAGER, Role::SERVICE, "other"] {
+        let roles = HashMap::from([(role.to_string(), true)]);
+        test_patch_roles(runtime, state, &token, &roles, None)?;
+        expect(get_user_model(runtime, state, "user")?.roles).to_equal(dev_off.clone())?;
+        let roles = HashMap::from([(Role::DEV.to_string(), true), (role.to_string(), true)]);
+        test_patch_roles(runtime, state, &token, &roles, None)?;
+        expect(get_user_model(runtime, state, "user")?.roles).to_equal(dev_on.clone())?;
+    }
+    test_patch_roles(runtime, state, &token, &HashMap::new(), None)?;
+    expect(get_user_model(runtime, state, "user")?.roles).to_equal(dev_off)?;
+
+    // Other roles are kept.
+    test_patch_roles(runtime, state, &manager_token, &dev_on, None)?;
+    let roles = HashMap::from([
+        (Role::MANAGER.to_string(), true),
+        (Role::DEV.to_string(), true),
+    ]);
+    expect(get_user_model(runtime, state, "manager")?.roles).to_equal(roles)?;
+    test_patch_roles(runtime, state, &manager_token, &HashMap::new(), None)?;
+    let roles = HashMap::from([
+        (Role::MANAGER.to_string(), true),
+        (Role::DEV.to_string(), false),
+    ]);
+    expect(get_user_model(runtime, state, "manager")?.roles).to_equal(roles)?;
+
+    // Roles must be booleans.
+    let mut roles = Map::<String, Value>::new();
+    roles.insert(Role::DEV.to_string(), Value::String("true".to_string()));
+    let mut body = Map::<String, Value>::new();
+    body.insert("roles".to_string(), Value::Object(roles));
+    test_patch_invalid_param(runtime, state, token.as_str(), Some(&body))
+}
+
 pub fn patch_invalid_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
     let state = state.get(STATE).unwrap();
@@ -1635,6 +1699,7 @@ fn test_patch(
     );
     let body = request::PatchUser {
         data: request::PatchUserData {
+            roles: None,
             password: match patch_password {
                 false => None,
                 true => Some("password_update".to_string()),
@@ -1684,6 +1749,61 @@ fn test_patch(
         false => expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT),
         true => expect(resp.status_code()).to_equal(StatusCode::UNAUTHORIZED),
     }
+}
+
+/// To patch roles of the user and check the error code.
+fn test_patch_roles(
+    runtime: &Runtime,
+    state: &routes::State,
+    token: &str,
+    roles: &HashMap<String, bool>,
+    expect_error: Option<&str>,
+) -> Result<(), String> {
+    let app = Router::new().merge(routes::new_service(&state));
+    let server = TestServer::new(app);
+
+    let body = request::PatchUser {
+        data: request::PatchUserData {
+            roles: Some(roles.clone()),
+            password: None,
+            name: None,
+            info: None,
+        },
+    };
+    let req = server
+        .patch("/auth/api/v1/user")
+        .add_header(
+            header::AUTHORIZATION,
+            HeaderValue::from_str(format!("Bearer {}", token).as_str()).unwrap(),
+        )
+        .json(&body);
+    let resp = runtime.block_on(async { req.await });
+    match expect_error {
+        None => expect(resp.status_code()).to_equal(StatusCode::NO_CONTENT),
+        Some(code) => {
+            expect(resp.status_code()).to_equal(StatusCode::FORBIDDEN)?;
+            let body: ApiError = resp.json();
+            expect(body.code.as_str()).to_equal(code)
+        }
+    }
+}
+
+/// To check the status code of `GET /client/count` that requires the `dev` role.
+fn test_client_count(
+    runtime: &Runtime,
+    state: &routes::State,
+    token: &str,
+    expect_status: StatusCode,
+) -> Result<(), String> {
+    let app = Router::new().merge(routes::new_service(&state));
+    let server = TestServer::new(app);
+
+    let req = server.get("/auth/api/v1/client/count").add_header(
+        header::AUTHORIZATION,
+        HeaderValue::from_str(format!("Bearer {}", token).as_str()).unwrap(),
+    );
+    let resp = runtime.block_on(async { req.await });
+    expect(resp.status_code()).to_equal(expect_status)
 }
 
 fn test_patch_invalid_param(

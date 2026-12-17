@@ -1,4 +1,4 @@
-//! Login attempt limits by account and by source IP address.
+//! Login attempt limits by account and by source IP address, and sign-up limits.
 
 use std::{
     collections::HashMap,
@@ -19,6 +19,15 @@ pub struct LoginLimiter {
     inner: Mutex<Inner>,
 }
 
+/// The sign-up limiter. The counters are kept in memory of each instance.
+pub struct SignUpLimiter {
+    /// Maximum sign-ups of one IP address in one window. 0 disables the limit.
+    ip_max_attempts: u32,
+    /// Maximum sign-ups of all IP addresses in one window. 0 disables the limit.
+    max_attempts: u32,
+    inner: Mutex<SignUpInner>,
+}
+
 /// An IP network in CIDR notation.
 struct IpNet {
     addr: IpAddr,
@@ -28,6 +37,12 @@ struct IpNet {
 struct Inner {
     accounts: HashMap<String, AccountEntry>,
     ips: HashMap<IpAddr, IpEntry>,
+    swept_at: Instant,
+}
+
+struct SignUpInner {
+    ips: HashMap<IpAddr, IpEntry>,
+    all: IpEntry,
     swept_at: Instant,
 }
 
@@ -51,6 +66,8 @@ const ACCOUNT_LOCK_MAX: Duration = Duration::from_secs(3600);
 const ACCOUNT_IDLE: Duration = Duration::from_secs(900);
 const IP_WINDOW: Duration = Duration::from_secs(60);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
+/// Maximum IP addresses kept by the sign-up limiter. New IP addresses are rejected when full.
+const SIGN_UP_MAX_IPS: usize = 10000;
 
 impl LoginLimiter {
     /// Creates a limiter with trusted proxies (IP addresses or CIDR networks) and limits. 0 disables
@@ -114,14 +131,9 @@ impl LoginLimiter {
                 window_start: now,
                 count: 0,
             });
-            if now.duration_since(entry.window_start) >= IP_WINDOW {
-                entry.window_start = now;
-                entry.count = 0;
-            }
-            if entry.count >= self.ip_max_attempts {
+            if !entry.try_count(now, self.ip_max_attempts) {
                 return false;
             }
-            entry.count += 1;
         }
         match inner.accounts.get(account.to_lowercase().as_str()) {
             Some(AccountEntry {
@@ -175,6 +187,46 @@ impl LoginLimiter {
     }
 }
 
+impl SignUpLimiter {
+    /// Creates a limiter with limits per IP address and for all IP addresses. 0 disables the limit.
+    pub fn new(ip_max_attempts: u32, max_attempts: u32) -> Self {
+        let now = Instant::now();
+        SignUpLimiter {
+            ip_max_attempts,
+            max_attempts,
+            inner: Mutex::new(SignUpInner {
+                ips: HashMap::new(),
+                all: IpEntry {
+                    window_start: now,
+                    count: 0,
+                },
+                swept_at: now,
+            }),
+        }
+    }
+
+    /// Counts one sign-up. Returns `false` if the IP address or all IP addresses exceed the limit.
+    pub fn try_attempt(&self, ip: Option<IpAddr>) -> bool {
+        let now = Instant::now();
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.sweep(now);
+        // Check the IP address first so that rejected attempts do not use the limit of all.
+        if let (Some(ip), true) = (ip, self.ip_max_attempts > 0) {
+            if !inner.ips.contains_key(&ip) && inner.ips.len() >= SIGN_UP_MAX_IPS {
+                return false;
+            }
+            let entry = inner.ips.entry(ip).or_insert(IpEntry {
+                window_start: now,
+                count: 0,
+            });
+            if !entry.try_count(now, self.ip_max_attempts) {
+                return false;
+            }
+        }
+        self.max_attempts == 0 || inner.all.try_count(now, self.max_attempts)
+    }
+}
+
 impl IpNet {
     fn parse(value: &str) -> Result<Self, String> {
         let (addr, prefix) = match value.split_once('/') {
@@ -214,6 +266,21 @@ impl IpNet {
     }
 }
 
+impl IpEntry {
+    /// Counts one attempt in the current window. Returns `false` if it exceeds `max`.
+    fn try_count(&mut self, now: Instant, max: u32) -> bool {
+        if now.duration_since(self.window_start) >= IP_WINDOW {
+            self.window_start = now;
+            self.count = 0;
+        }
+        if self.count >= max {
+            return false;
+        }
+        self.count += 1;
+        true
+    }
+}
+
 impl Inner {
     fn sweep(&mut self, now: Instant) {
         if now.duration_since(self.swept_at) < SWEEP_INTERVAL {
@@ -221,6 +288,17 @@ impl Inner {
         }
         self.swept_at = now;
         self.accounts.retain(|_, entry| entry.expires_at > now);
+        self.ips
+            .retain(|_, entry| now.duration_since(entry.window_start) < IP_WINDOW);
+    }
+}
+
+impl SignUpInner {
+    fn sweep(&mut self, now: Instant) {
+        if now.duration_since(self.swept_at) < SWEEP_INTERVAL {
+            return;
+        }
+        self.swept_at = now;
         self.ips
             .retain(|_, entry| now.duration_since(entry.window_start) < IP_WINDOW);
     }

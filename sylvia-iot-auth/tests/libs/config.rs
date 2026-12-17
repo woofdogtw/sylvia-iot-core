@@ -42,6 +42,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
             config::DEF_LOGIN_IP_MAX_ATTEMPTS,
         ),
     )?;
+    expect_sign_up(&conf, false, def_sign_up())?;
 
     // Modified default by command-line arguments.
     let args = vec![
@@ -70,6 +71,20 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         "1",
         "--auth.login.ip-max-attempts",
         "11",
+        "--auth.self-dev",
+        "true",
+        "--auth.sign-up.enabled",
+        "true",
+        "--auth.sign-up.auto-verify",
+        "true",
+        "--auth.sign-up.expires",
+        "101",
+        "--auth.sign-up.max-pending",
+        "102",
+        "--auth.sign-up.ip-max-attempts",
+        "103",
+        "--auth.sign-up.max-attempts",
+        "104",
     ];
     let args = config::reg_args(Command::new("test")).get_matches_from(args);
     let conf = config::read_args(&args);
@@ -91,6 +106,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     map.insert("key12".to_string(), "value12".to_string());
     expect(conf.templates.as_ref()).to_equal(Some(&map))?;
     expect_extra(&conf, 100, 10, &["10.0.0.1"], (1, 11))?;
+    expect_sign_up(&conf, true, (true, true, 101, 102, 103, 104))?;
 
     let args = vec![
         "test",
@@ -133,6 +149,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
             config::DEF_LOGIN_IP_MAX_ATTEMPTS,
         ),
     )?;
+    expect_sign_up(&conf, false, def_sign_up())?;
 
     // Clear command-line arguments.
     let args = config::reg_args(Command::new("test")).get_matches_from(vec!["test"]);
@@ -150,6 +167,13 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     set_env_var("AUTH_LOGIN_TRUSTED_PROXIES", "[\"10.0.0.2\"]");
     set_env_var("AUTH_LOGIN_ACCOUNT_MAX_FAILURES", "2");
     set_env_var("AUTH_LOGIN_IP_MAX_ATTEMPTS", "12");
+    set_env_var("AUTH_SELF_DEV", "true");
+    set_env_var("AUTH_SIGN_UP_ENABLED", "true");
+    set_env_var("AUTH_SIGN_UP_AUTO_VERIFY", "true");
+    set_env_var("AUTH_SIGN_UP_EXPIRES", "201");
+    set_env_var("AUTH_SIGN_UP_MAX_PENDING", "202");
+    set_env_var("AUTH_SIGN_UP_IP_MAX_ATTEMPTS", "203");
+    set_env_var("AUTH_SIGN_UP_MAX_ATTEMPTS", "204");
     let conf = config::read_args(&args);
     expect(conf.db.is_some()).to_equal(true)?;
     expect(conf.db.as_ref().unwrap().engine.as_ref().unwrap().as_str())
@@ -169,6 +193,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     map.insert("key22".to_string(), "value22".to_string());
     expect(conf.templates.as_ref()).to_equal(Some(&map))?;
     expect_extra(&conf, 200, 20, &["10.0.0.2"], (2, 12))?;
+    expect_sign_up(&conf, true, (true, true, 201, 202, 203, 204))?;
 
     set_env_var("AUTH_DB_ENGINE", "sqlite");
     set_env_var("AUTH_API_SCOPES", "");
@@ -190,6 +215,13 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     set_env_var("AUTH_LOGIN_TRUSTED_PROXIES", "[");
     set_env_var("AUTH_LOGIN_ACCOUNT_MAX_FAILURES", "x");
     set_env_var("AUTH_LOGIN_IP_MAX_ATTEMPTS", "-1");
+    set_env_var("AUTH_SELF_DEV", "x");
+    set_env_var("AUTH_SIGN_UP_ENABLED", "1");
+    set_env_var("AUTH_SIGN_UP_AUTO_VERIFY", "x");
+    set_env_var("AUTH_SIGN_UP_EXPIRES", "0");
+    set_env_var("AUTH_SIGN_UP_MAX_PENDING", "x");
+    set_env_var("AUTH_SIGN_UP_IP_MAX_ATTEMPTS", "-1");
+    set_env_var("AUTH_SIGN_UP_MAX_ATTEMPTS", "x");
     let args = config::reg_args(Command::new("test")).get_matches_from(vec!["test"]);
     let conf = config::read_args(&args);
     expect(conf.db.is_some()).to_equal(true)?;
@@ -211,6 +243,7 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
             config::DEF_LOGIN_IP_MAX_ATTEMPTS,
         ),
     )?;
+    expect_sign_up(&conf, false, def_sign_up())?;
 
     // Test command-line arguments overwrite environment variables.
     let args = vec![
@@ -239,6 +272,20 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
         "3",
         "--auth.login.ip-max-attempts",
         "13",
+        "--auth.self-dev",
+        "false",
+        "--auth.sign-up.enabled",
+        "false",
+        "--auth.sign-up.auto-verify",
+        "false",
+        "--auth.sign-up.expires",
+        "301",
+        "--auth.sign-up.max-pending",
+        "302",
+        "--auth.sign-up.ip-max-attempts",
+        "303",
+        "--auth.sign-up.max-attempts",
+        "304",
     ];
     set_env_var("AUTH_DB_ENGINE", "sqlite");
     set_env_var("AUTH_DB_MONGODB_URL", "url4");
@@ -252,6 +299,13 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     set_env_var("AUTH_LOGIN_TRUSTED_PROXIES", "[\"10.0.0.4\"]");
     set_env_var("AUTH_LOGIN_ACCOUNT_MAX_FAILURES", "4");
     set_env_var("AUTH_LOGIN_IP_MAX_ATTEMPTS", "14");
+    set_env_var("AUTH_SELF_DEV", "true");
+    set_env_var("AUTH_SIGN_UP_ENABLED", "true");
+    set_env_var("AUTH_SIGN_UP_AUTO_VERIFY", "true");
+    set_env_var("AUTH_SIGN_UP_EXPIRES", "401");
+    set_env_var("AUTH_SIGN_UP_MAX_PENDING", "402");
+    set_env_var("AUTH_SIGN_UP_IP_MAX_ATTEMPTS", "403");
+    set_env_var("AUTH_SIGN_UP_MAX_ATTEMPTS", "404");
     let args = config::reg_args(Command::new("test")).get_matches_from(args);
     let conf = config::read_args(&args);
     expect(conf.db.is_some()).to_equal(true)?;
@@ -271,7 +325,8 @@ pub fn read_args(_context: &mut SpecContext<TestState>) -> Result<(), String> {
     let mut map: HashMap<String, String> = HashMap::new();
     map.insert("key32".to_string(), "value32".to_string());
     expect(conf.templates.as_ref()).to_equal(Some(&map))?;
-    expect_extra(&conf, 300, 30, &["10.0.0.3"], (3, 13))
+    expect_extra(&conf, 300, 30, &["10.0.0.3"], (3, 13))?;
+    expect_sign_up(&conf, false, (false, false, 301, 302, 303, 304))
 }
 
 /// Test [`config::apply_default`].
@@ -290,6 +345,7 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
             config::DEF_LOGIN_IP_MAX_ATTEMPTS,
         ),
     )?;
+    expect_sign_up(&conf, false, def_sign_up())?;
     expect(conf.db.is_some()).to_equal(true)?;
     expect(conf.db.as_ref().unwrap().engine.as_ref().unwrap().as_str())
         .to_equal(config::DEF_ENGINE)?;
@@ -364,6 +420,15 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
             account_max_failures: Some(0),
             ip_max_attempts: Some(0),
         }),
+        self_dev: Some(true),
+        sign_up: Some(config::SignUp {
+            enabled: Some(true),
+            auto_verify: Some(true),
+            expires: Some(0),
+            max_pending: Some(0),
+            ip_max_attempts: Some(0),
+            max_attempts: Some(0),
+        }),
     };
     let conf = config::apply_default(&conf);
     expect(conf.db.is_some()).to_equal(true)?;
@@ -385,6 +450,11 @@ pub fn apply_default(_context: &mut SpecContext<TestState>) -> Result<(), String
         config::DEF_UNVERIFIED_USER_INTERVAL,
         &["10.0.0.5"],
         (0, 0),
+    )?;
+    expect_sign_up(
+        &conf,
+        true,
+        (true, true, config::DEF_SIGN_UP_EXPIRES, 0, 0, 0),
     )
 }
 
@@ -404,6 +474,34 @@ fn expect_extra(
     expect(login.trusted_proxies.as_ref()).to_equal(Some(&proxies))?;
     expect(login.account_max_failures).to_equal(Some(limits.0))?;
     expect(login.ip_max_attempts).to_equal(Some(limits.1))
+}
+
+/// The default sign-up configurations.
+fn def_sign_up() -> (bool, bool, u64, u64, u32, u32) {
+    (
+        false,
+        false,
+        config::DEF_SIGN_UP_EXPIRES,
+        config::DEF_SIGN_UP_MAX_PENDING,
+        config::DEF_SIGN_UP_IP_MAX_ATTEMPTS,
+        config::DEF_SIGN_UP_MAX_ATTEMPTS,
+    )
+}
+
+/// To check the self dev and sign-up configurations.
+fn expect_sign_up(
+    conf: &Config,
+    self_dev: bool,
+    sign_up: (bool, bool, u64, u64, u32, u32),
+) -> Result<(), String> {
+    expect(conf.self_dev).to_equal(Some(self_dev))?;
+    let conf = conf.sign_up.as_ref().unwrap();
+    expect(conf.enabled).to_equal(Some(sign_up.0))?;
+    expect(conf.auto_verify).to_equal(Some(sign_up.1))?;
+    expect(conf.expires).to_equal(Some(sign_up.2))?;
+    expect(conf.max_pending).to_equal(Some(sign_up.3))?;
+    expect(conf.ip_max_attempts).to_equal(Some(sign_up.4))?;
+    expect(conf.max_attempts).to_equal(Some(sign_up.5))
 }
 
 fn set_env_var(key: &str, val: &str) {

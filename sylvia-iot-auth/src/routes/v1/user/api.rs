@@ -68,7 +68,11 @@ pub async fn patch_user(
     const FN_NAME: &'static str = "patch_user";
 
     let user_id = user.user_id.as_str();
-    let updates = get_updates(&body.data).await?;
+    let roles = match body.data.roles.as_ref() {
+        None => None,
+        Some(roles) => Some(get_self_roles(state.self_dev, &user.roles, roles)?),
+    };
+    let updates = get_updates(&body.data, roles.as_ref()).await?;
     if let Err(e) = state.model.user().update(user_id, &updates).await {
         error!("[{}] {}", FN_NAME, e);
         return Err(ErrResp::ErrDb(Some(e.to_string())));
@@ -410,11 +414,18 @@ pub async fn delete_admin_user(
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn get_updates(body: &'_ request::PatchUserData) -> Result<Updates<'_>, ErrResp> {
+async fn get_updates<'a>(
+    body: &'a request::PatchUserData,
+    roles: Option<&'a HashMap<String, bool>>,
+) -> Result<Updates<'a>, ErrResp> {
     let mut updates = Updates {
         ..Default::default()
     };
     let mut count = 0;
+    if let Some(roles) = roles {
+        updates.roles = Some(roles);
+        count += 1;
+    }
     if let Some(password) = body.password.as_ref() {
         if password.len() == 0 {
             return Err(ErrResp::ErrParam(Some(
@@ -448,6 +459,23 @@ async fn get_updates(body: &'_ request::PatchUserData) -> Result<Updates<'_>, Er
     }
     updates.modified_at = Some(Timestamp::now());
     Ok(updates)
+}
+
+/// Returns the user roles with the `dev` role from the complete roles given by the user. Other roles
+/// are kept.
+fn get_self_roles(
+    self_dev: bool,
+    user_roles: &HashMap<String, bool>,
+    roles: &HashMap<String, bool>,
+) -> Result<HashMap<String, bool>, ErrResp> {
+    if !self_dev {
+        return Err(ErrResp::ErrPerm(Some(
+            "cannot change roles by yourself".to_string(),
+        )));
+    }
+    let mut new_roles = user_roles.clone();
+    new_roles.insert(Role::DEV.to_string(), Role::is_role(roles, Role::DEV));
+    Ok(new_roles)
 }
 
 fn get_sort_cond(sort_args: &Option<String>) -> Result<Vec<SortCond>, ErrResp> {

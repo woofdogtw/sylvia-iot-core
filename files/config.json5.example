@@ -39,6 +39,7 @@
         "templates": {      // Jinja2 template paths.
             "login": "/home/user/rust/static/login.j2",
             "grant": "/home/user/rust/static/grant.j2",
+            "signup": "/home/user/rust/static/signup.j2",
         },
         "unverifiedUser": {
             "retention": 2592000,   // seconds to keep expired unverified users, default: 2592000 (30 days)
@@ -48,6 +49,15 @@
             "trustedProxies": [],       // reverse proxies (IP or CIDR) to trust X-Forwarded-For, default: []
             "accountMaxFailures": 5,    // consecutive failures to lock an account, 0 to disable, default: 5
             "ipMaxAttempts": 20,        // attempts of one IP address per minute, 0 to disable, default: 20
+        },
+        "selfDev": false,               // users can add or remove the dev role of themselves, default: false
+        "signUp": {
+            "enabled": false,           // users can create accounts on the sign-up page, default: false
+            "autoVerify": false,        // create verified users, default: false
+            "expires": 3600,            // seconds before an unverified user expires, default: 3600
+            "maxPending": 1000,         // unverified users to accept sign-ups, 0 to disable, default: 1000
+            "ipMaxAttempts": 5,         // sign-ups of one IP address per minute, 0 to disable, default: 5
+            "maxAttempts": 60,          // sign-ups of all IP addresses per minute, 0 to disable, default: 60
         },
         "apiScopes": {
             "auth.tokeninfo.get": [],

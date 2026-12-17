@@ -38,6 +38,7 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
                 "PATCH /user with invalid parameters",
                 userapi::patch_invalid_param,
             );
+            context.it("PATCH /user with roles", userapi::patch_self_dev);
             context.it(
                 "PATCH /user with invalid token",
                 userapi::patch_invalid_token,

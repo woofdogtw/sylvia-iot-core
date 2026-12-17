@@ -295,6 +295,7 @@ Update user self information.
 #### Parameters
 
 - *object* `data`:
+    - *object* `roles`: (**optional**) The complete roles with `{role}:true/false` format, like `PATCH /auth/api/v1/user/{userId}`. Users can add or remove only the **dev** role of themselves when the configuration `auth.selfDev` is **true**: the **dev** role is removed if it is not **true**. Other roles in the content are ignored and the current ones are kept. Removing the **dev** role keeps the clients of the user, but the user cannot manage them.
     - *string* `password`: (**optional**) User password.
     - *string* `name`: (**optional**) The display name.
     - *object* `info`: (**optional**) Other information.
@@ -321,6 +322,7 @@ Update user self information.
 
 - **204 No Content**
 - **400, 401, 500, 503**: See [Notes](#notes).
+- **403**: Changing roles when `auth.selfDev` is **false**.
 
 # <a name="admin"></a>User administration APIs
 
@@ -343,6 +345,8 @@ Services can register users with verification (such as email verification) by th
 3. Verify the user by `PATCH /auth/api/v1/user/{userId}` with `verifiedAt`.
 
 Unverified users cannot log in. Unverified users that are expired for a retention period are deleted periodically (see the configuration `auth.unverifiedUser`).
+
+Users can also create accounts by themselves on the sign-up page when the configuration `auth.signUp.enabled` is **true**. See `auth.signUp` in the configuration for verification and limits.
 
 ## <a name="post_admin_user"></a>Create user
 
@@ -585,7 +589,7 @@ Update the specified user information.
     {
         "data": {
             "roles": {
-                "developer": true
+                "dev": true
             },
             "info": {
                 "firstName": "Michael",

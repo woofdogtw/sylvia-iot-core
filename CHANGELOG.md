@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Self-service developers**: Users can add or remove the `dev` role of themselves.
+  - **sylvia-iot-auth**: `PATCH /user` accepts the complete `roles` like `PATCH /user/{userId}` and takes only the `dev` role when the new configuration `auth.selfDev` is true (default false). Other roles are ignored and kept, and removing the `dev` role keeps the clients of the user.
+- **Sign-up**: Users can create accounts by themselves.
+  - **sylvia-iot-auth**: Add `GET /oauth2/signup` and `POST /oauth2/signup`, the `signup` template and the "Sign up" link of the login page when the new configuration `auth.signUp.enabled` is true (default false).
+  - **sylvia-iot-auth**: `auth.signUp.autoVerify` creates verified users. Otherwise users are unverified and expire after `auth.signUp.expires` seconds until administrators, managers or services verify them.
+  - **sylvia-iot-auth**: Sign-ups are rejected with 429 when unverified users reach `auth.signUp.maxPending`, or when one IP address or all IP addresses exceed the limits per minute. The limiter keeps at most 10000 IP addresses.
+  - **sylvia-iot-auth**: `POST /oauth2/signup` responds JSON with `Accept: application/json` for programs.
+  - **sylvia-iot-coremgr-cli**: Add the `signup` command.
+
+### Changed
+
+- **Account input**: The login and sign-up pages ignore spaces around the account that users may type by mistake.
+  - **sylvia-iot-auth**: `POST /oauth2/login` and `POST /oauth2/signup` trim the account. Passwords are not trimmed.
+
+### Fixed
+
+- **API document**: The example of `PATCH /user/{userId}` of **sylvia-iot-auth** uses the `dev` role instead of the nonexistent `developer` role.
+
 ## 0.6.0 - 2026-12-15
 
 ### Changed

@@ -11,6 +11,8 @@ pub struct PatchUser {
 #[derive(Debug, Serialize)]
 pub struct PatchUserData {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub roles: Option<HashMap<String, bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,

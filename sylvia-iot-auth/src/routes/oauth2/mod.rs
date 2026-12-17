@@ -37,7 +37,18 @@ pub fn new_service(state: &AppState) -> Router {
         },
     };
 
-    Router::new()
+    let _ = match templates.get("signup") {
+        None => match tera.add_raw_template(api::TMPL_SIGNUP, template::SIGNUP) {
+            Err(e) => panic!("signup default template error: {}", e),
+            Ok(_) => (),
+        },
+        Some(template) => match tera.add_template_file(template.as_str(), Some(api::TMPL_SIGNUP)) {
+            Err(e) => panic!("signup template file {} error: {}", template.as_str(), e),
+            Ok(_) => (),
+        },
+    };
+
+    let mut router = Router::new()
         .route("/auth", routing::get(api::get_auth))
         .route("/login", routing::get(api::get_login).post(api::post_login))
         .route(
@@ -46,9 +57,14 @@ pub fn new_service(state: &AppState) -> Router {
         )
         .route("/token", routing::post(api::post_token))
         .route("/refresh", routing::post(api::post_refresh))
-        .route("/redirect", routing::get(redirect))
-        .layer(Extension(tera))
-        .with_state(state.clone())
+        .route("/redirect", routing::get(redirect));
+    if state.sign_up.is_some() {
+        router = router.route(
+            "/signup",
+            routing::get(api::get_signup).post(api::post_signup),
+        );
+    }
+    router.layer(Extension(tera)).with_state(state.clone())
 }
 
 /// The built-in redirect path for getting authorization codes.

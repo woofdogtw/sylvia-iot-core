@@ -2,7 +2,10 @@
 
 use std::{collections::HashMap, env};
 
-use clap::{Arg, ArgMatches, Command, builder::RangedU64ValueParser};
+use clap::{
+    Arg, ArgMatches, Command,
+    builder::{BoolValueParser, RangedU64ValueParser},
+};
 use serde::Deserialize;
 use serde_json;
 
@@ -18,6 +21,11 @@ pub struct Config {
     #[serde(rename = "unverifiedUser")]
     pub unverified_user: Option<UnverifiedUser>,
     pub login: Option<Login>,
+    /// Users can add or remove the `dev` role of themselves.
+    #[serde(rename = "selfDev")]
+    pub self_dev: Option<bool>,
+    #[serde(rename = "signUp")]
+    pub sign_up: Option<SignUp>,
 }
 
 /// Database configuration object.
@@ -71,6 +79,27 @@ pub struct Login {
     pub ip_max_attempts: Option<u32>,
 }
 
+/// Sign-up configuration object.
+#[derive(Default, Deserialize)]
+pub struct SignUp {
+    /// Users can create accounts by themselves on the sign-up page.
+    pub enabled: Option<bool>,
+    /// Creates verified users. Otherwise administrators or services verify the users.
+    #[serde(rename = "autoVerify")]
+    pub auto_verify: Option<bool>,
+    /// Seconds before an unverified user expires.
+    pub expires: Option<u64>,
+    /// Maximum unverified users to accept sign-ups. 0 disables the limit.
+    #[serde(rename = "maxPending")]
+    pub max_pending: Option<u64>,
+    /// Maximum sign-ups of one IP address per minute. 0 disables the limit.
+    #[serde(rename = "ipMaxAttempts")]
+    pub ip_max_attempts: Option<u32>,
+    /// Maximum sign-ups of all IP addresses per minute. 0 disables the limit.
+    #[serde(rename = "maxAttempts")]
+    pub max_attempts: Option<u32>,
+}
+
 pub const DEF_ENGINE: &'static str = DbEngine::SQLITE;
 pub const DEF_MONGODB_URL: &'static str = "mongodb://localhost:27017";
 pub const DEF_MONGODB_DB: &'static str = "auth";
@@ -79,6 +108,10 @@ pub const DEF_UNVERIFIED_USER_RETENTION: u64 = 30 * 86400;
 pub const DEF_UNVERIFIED_USER_INTERVAL: u64 = 3600;
 pub const DEF_LOGIN_ACCOUNT_MAX_FAILURES: u32 = 5;
 pub const DEF_LOGIN_IP_MAX_ATTEMPTS: u32 = 20;
+pub const DEF_SIGN_UP_EXPIRES: u64 = 3600;
+pub const DEF_SIGN_UP_MAX_PENDING: u64 = 1000;
+pub const DEF_SIGN_UP_IP_MAX_ATTEMPTS: u32 = 5;
+pub const DEF_SIGN_UP_MAX_ATTEMPTS: u32 = 60;
 
 /// To register Clap arguments.
 pub fn reg_args(cmd: Command) -> Command {
@@ -157,6 +190,55 @@ pub fn reg_args(cmd: Command) -> Command {
         Arg::new("auth.login.ip-max-attempts")
             .long("auth.login.ip-max-attempts")
             .help("maximum attempts of one IP address per minute, 0 to disable")
+            .num_args(1)
+            .value_parser(RangedU64ValueParser::<u64>::new().range(0..=u32::MAX as u64)),
+    )
+    .arg(
+        Arg::new("auth.self-dev")
+            .long("auth.self-dev")
+            .help("users can add or remove the dev role of themselves")
+            .num_args(1)
+            .value_parser(BoolValueParser::new()),
+    )
+    .arg(
+        Arg::new("auth.sign-up.enabled")
+            .long("auth.sign-up.enabled")
+            .help("users can create accounts by themselves")
+            .num_args(1)
+            .value_parser(BoolValueParser::new()),
+    )
+    .arg(
+        Arg::new("auth.sign-up.auto-verify")
+            .long("auth.sign-up.auto-verify")
+            .help("create verified users when signing up")
+            .num_args(1)
+            .value_parser(BoolValueParser::new()),
+    )
+    .arg(
+        Arg::new("auth.sign-up.expires")
+            .long("auth.sign-up.expires")
+            .help("seconds before an unverified user expires")
+            .num_args(1)
+            .value_parser(RangedU64ValueParser::<u64>::new().range(1..)),
+    )
+    .arg(
+        Arg::new("auth.sign-up.max-pending")
+            .long("auth.sign-up.max-pending")
+            .help("maximum unverified users to accept sign-ups, 0 to disable")
+            .num_args(1)
+            .value_parser(RangedU64ValueParser::<u64>::new()),
+    )
+    .arg(
+        Arg::new("auth.sign-up.ip-max-attempts")
+            .long("auth.sign-up.ip-max-attempts")
+            .help("maximum sign-ups of one IP address per minute, 0 to disable")
+            .num_args(1)
+            .value_parser(RangedU64ValueParser::<u64>::new().range(0..=u32::MAX as u64)),
+    )
+    .arg(
+        Arg::new("auth.sign-up.max-attempts")
+            .long("auth.sign-up.max-attempts")
+            .help("maximum sign-ups of all IP addresses per minute, 0 to disable")
             .num_args(1)
             .value_parser(RangedU64ValueParser::<u64>::new().range(0..=u32::MAX as u64)),
     )
@@ -286,6 +368,57 @@ pub fn read_args(args: &ArgMatches) -> Config {
                 Some(v) => Some(*v as u32),
             },
         }),
+        self_dev: match args.get_one::<bool>("auth.self-dev") {
+            None => match env::var("AUTH_SELF_DEV") {
+                Err(_) => None,
+                Ok(v) => v.parse::<bool>().ok(),
+            },
+            Some(v) => Some(*v),
+        },
+        sign_up: Some(SignUp {
+            enabled: match args.get_one::<bool>("auth.sign-up.enabled") {
+                None => match env::var("AUTH_SIGN_UP_ENABLED") {
+                    Err(_) => None,
+                    Ok(v) => v.parse::<bool>().ok(),
+                },
+                Some(v) => Some(*v),
+            },
+            auto_verify: match args.get_one::<bool>("auth.sign-up.auto-verify") {
+                None => match env::var("AUTH_SIGN_UP_AUTO_VERIFY") {
+                    Err(_) => None,
+                    Ok(v) => v.parse::<bool>().ok(),
+                },
+                Some(v) => Some(*v),
+            },
+            expires: match args.get_one::<u64>("auth.sign-up.expires") {
+                None => match env::var("AUTH_SIGN_UP_EXPIRES") {
+                    Err(_) => None,
+                    Ok(v) => v.parse::<u64>().ok(),
+                },
+                Some(v) => Some(*v),
+            },
+            max_pending: match args.get_one::<u64>("auth.sign-up.max-pending") {
+                None => match env::var("AUTH_SIGN_UP_MAX_PENDING") {
+                    Err(_) => None,
+                    Ok(v) => v.parse::<u64>().ok(),
+                },
+                Some(v) => Some(*v),
+            },
+            ip_max_attempts: match args.get_one::<u64>("auth.sign-up.ip-max-attempts") {
+                None => match env::var("AUTH_SIGN_UP_IP_MAX_ATTEMPTS") {
+                    Err(_) => None,
+                    Ok(v) => v.parse::<u32>().ok(),
+                },
+                Some(v) => Some(*v as u32),
+            },
+            max_attempts: match args.get_one::<u64>("auth.sign-up.max-attempts") {
+                None => match env::var("AUTH_SIGN_UP_MAX_ATTEMPTS") {
+                    Err(_) => None,
+                    Ok(v) => v.parse::<u32>().ok(),
+                },
+                Some(v) => Some(*v as u32),
+            },
+        }),
     })
 }
 
@@ -379,6 +512,30 @@ pub fn apply_default(config: &Config) -> Config {
                 ip_max_attempts: Some(
                     conf.and_then(|c| c.ip_max_attempts)
                         .unwrap_or(DEF_LOGIN_IP_MAX_ATTEMPTS),
+                ),
+            })
+        },
+        self_dev: Some(config.self_dev.unwrap_or(false)),
+        sign_up: {
+            let conf = config.sign_up.as_ref();
+            Some(SignUp {
+                enabled: Some(conf.and_then(|c| c.enabled).unwrap_or(false)),
+                auto_verify: Some(conf.and_then(|c| c.auto_verify).unwrap_or(false)),
+                expires: Some(match conf.and_then(|c| c.expires) {
+                    None | Some(0) => DEF_SIGN_UP_EXPIRES,
+                    Some(expires) => expires,
+                }),
+                max_pending: Some(
+                    conf.and_then(|c| c.max_pending)
+                        .unwrap_or(DEF_SIGN_UP_MAX_PENDING),
+                ),
+                ip_max_attempts: Some(
+                    conf.and_then(|c| c.ip_max_attempts)
+                        .unwrap_or(DEF_SIGN_UP_IP_MAX_ATTEMPTS),
+                ),
+                max_attempts: Some(
+                    conf.and_then(|c| c.max_attempts)
+                        .unwrap_or(DEF_SIGN_UP_MAX_ATTEMPTS),
                 ),
             })
         },

@@ -8,7 +8,7 @@ use url::Url;
 use sylvia_iot_auth::{
     libs::{
         config::{self, Config},
-        limiter::LoginLimiter,
+        limiter::{LoginLimiter, SignUpLimiter},
     },
     models::{self, ConnOptions, SqliteOptions, client::QueryCond as ClientQueryCond},
     routes,
@@ -131,6 +131,39 @@ fn fn_new_state(context: &mut SpecContext<TestState>) -> Result<(), String> {
         },
     };
     expect(state.scope_path).to_equal("scope")?;
+    expect(state.self_dev).to_equal(false)?;
+    expect(state.sign_up.is_none()).to_equal(true)?;
+
+    let conf = Config {
+        db: Some(config::Db {
+            engine: Some(DbEngine::SQLITE.to_string()),
+            ..Default::default()
+        }),
+        self_dev: Some(true),
+        sign_up: Some(config::SignUp {
+            enabled: Some(true),
+            auto_verify: Some(true),
+            expires: Some(10),
+            max_pending: Some(20),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let state = match runtime.block_on(async { routes::new_state("scope", &conf).await }) {
+        Err(e) => return Err(format!("sign-up config error: {}", e)),
+        Ok(state) => match runtime.block_on(async { state.model.close().await }) {
+            Err(e) => return Err(format!("disconnect sign-up model error: {}", e)),
+            Ok(_) => state,
+        },
+    };
+    expect(state.self_dev).to_equal(true)?;
+    let sign_up = match state.sign_up.as_ref() {
+        None => return Err("sign-up should be enabled".to_string()),
+        Some(sign_up) => sign_up,
+    };
+    expect(sign_up.auto_verify).to_equal(true)?;
+    expect(sign_up.expires).to_equal(Duration::from_secs(10))?;
+    expect(sign_up.max_pending).to_equal(20)?;
 
     let conf = Config {
         db: Some(config::Db {
@@ -262,6 +295,8 @@ fn fn_new_service(context: &mut SpecContext<TestState>) -> Result<(), String> {
         templates: HashMap::new(),
         model: model.clone(),
         login_limiter: Arc::new(LoginLimiter::new(&[], 5, 20).unwrap()),
+        self_dev: false,
+        sign_up: None,
     });
     if let Err(e) = runtime.block_on(async { model.close().await }) {
         return Err(format!("close model error: {}", e));
@@ -314,6 +349,10 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
         "grant".to_string(),
         template_path.to_str().unwrap().to_string(),
     );
+    templates.insert(
+        "signup".to_string(),
+        template_path.to_str().unwrap().to_string(),
+    );
 
     let _ = routes::new_service(&routes::State {
         scope_path: "/test",
@@ -321,6 +360,13 @@ fn fn_api_scopes(context: &mut SpecContext<TestState>) -> Result<(), String> {
         templates,
         model: model.clone(),
         login_limiter: Arc::new(LoginLimiter::new(&[], 5, 20).unwrap()),
+        self_dev: true,
+        sign_up: Some(routes::SignUpOptions {
+            auto_verify: false,
+            expires: Duration::from_secs(60),
+            max_pending: 0,
+            limiter: Arc::new(SignUpLimiter::new(0, 0)),
+        }),
     });
     if let Err(e) = runtime.block_on(async { model.close().await }) {
         return Err(format!("close model error: {}", e));
