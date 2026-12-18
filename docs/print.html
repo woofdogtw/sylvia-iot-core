@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "rust";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-f696a851.js";
+            window.path_to_searchindex_js = "searchindex-fcab0bd7.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-1b1d87f7.js"></script>
@@ -311,8 +311,8 @@ sudo usermod -aG docker $USER
 </blockquote>
 <h2 id="install-mongodbrabbitmqemqx"><a class="header" href="#install-mongodbrabbitmqemqx">Install MongoDB、RabbitMQ、EMQX</a></h2>
 <p>Start the services (versions and data storage folders can be adjusted as needed):</p>
-<pre><code class="language-shell">export MONGODB_VER=9.0.8
-export RABBITMQ_VER=4.4.1
+<pre><code class="language-shell">export MONGODB_VER=9.0.9
+export RABBITMQ_VER=4.4.2
 export EMQX_VER=6.3.3
 
 export MONGODB_DIR=$HOME/db/mongodb
@@ -611,12 +611,27 @@ provided in the <strong>Authentication Service</strong> section for more details
 <tr><td>auth.db.sqlite.path</td><td>auth.db.sqlite.path</td><td>AUTH_DB_SQLITE_PATH</td><td>auth.db</td><td>SQLite file location</td></tr>
 <tr><td>auth.templates.login</td><td>auth.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Login page template file location</td></tr>
 <tr><td>auth.templates.grant</td><td>auth.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Authorization page template file location</td></tr>
+<tr><td>auth.templates.signup</td><td>auth.templates</td><td>AUTH_TEMPLATES</td><td></td><td>Sign-up page template file location</td></tr>
 <tr><td>auth.apiScopes</td><td>auth.api-scopes</td><td>AUTH_API_SCOPES</td><td></td><td>API scope settings</td></tr>
 <tr><td>auth.unverifiedUser.retention</td><td>auth.unverified-user.retention</td><td>AUTH_UNVERIFIED_USER_RETENTION</td><td>2592000</td><td>Seconds to keep expired unverified users before deleting them</td></tr>
 <tr><td>auth.unverifiedUser.interval</td><td>auth.unverified-user.interval</td><td>AUTH_UNVERIFIED_USER_INTERVAL</td><td>3600</td><td>Seconds between checks of expired unverified users</td></tr>
 <tr><td>auth.login.trustedProxies</td><td>auth.login.trusted-proxies</td><td>AUTH_LOGIN_TRUSTED_PROXIES</td><td></td><td>Trusted reverse proxies</td></tr>
 <tr><td>auth.login.accountMaxFailures</td><td>auth.login.account-max-failures</td><td>AUTH_LOGIN_ACCOUNT_MAX_FAILURES</td><td>5</td><td>Consecutive failures to lock an account, 0 to disable</td></tr>
 <tr><td>auth.login.ipMaxAttempts</td><td>auth.login.ip-max-attempts</td><td>AUTH_LOGIN_IP_MAX_ATTEMPTS</td><td>20</td><td>Maximum attempts of one IP address per minute, 0 to disable</td></tr>
+<tr><td>auth.selfDev</td><td>auth.self-dev</td><td>AUTH_SELF_DEV</td><td>false</td><td>Users can add or remove the <code>dev</code> role of themselves</td></tr>
+<tr><td>auth.signUp.enabled</td><td>auth.sign-up.enabled</td><td>AUTH_SIGN_UP_ENABLED</td><td>false</td><td>Users can create accounts on the sign-up page</td></tr>
+<tr><td>auth.signUp.autoVerify</td><td>auth.sign-up.auto-verify</td><td>AUTH_SIGN_UP_AUTO_VERIFY</td><td>false</td><td>Create verified users when signing up</td></tr>
+<tr><td>auth.signUp.expires</td><td>auth.sign-up.expires</td><td>AUTH_SIGN_UP_EXPIRES</td><td>3600</td><td>Seconds before an unverified user expires</td></tr>
+<tr><td>auth.signUp.maxPending</td><td>auth.sign-up.max-pending</td><td>AUTH_SIGN_UP_MAX_PENDING</td><td>1000</td><td>Maximum unverified users to accept sign-ups, 0 to disable</td></tr>
+<tr><td>auth.signUp.ipMaxAttempts</td><td>auth.sign-up.ip-max-attempts</td><td>AUTH_SIGN_UP_IP_MAX_ATTEMPTS</td><td>5</td><td>Maximum sign-ups of one IP address per minute, 0 to disable</td></tr>
+<tr><td>auth.signUp.maxAttempts</td><td>auth.sign-up.max-attempts</td><td>AUTH_SIGN_UP_MAX_ATTEMPTS</td><td>60</td><td>Maximum sign-ups of all IP addresses per minute, 0 to disable</td></tr>
+<tr><td>auth.oidc.{id}.name</td><td>auth.oidc</td><td>AUTH_OIDC</td><td>provider ID</td><td>Provider name on the login page</td></tr>
+<tr><td>auth.oidc.{id}.issuer</td><td>auth.oidc</td><td>AUTH_OIDC</td><td></td><td>Issuer URL to discover endpoints</td></tr>
+<tr><td>auth.oidc.{id}.clientId</td><td>auth.oidc</td><td>AUTH_OIDC</td><td></td><td>Client ID registered at the provider</td></tr>
+<tr><td>auth.oidc.{id}.clientSecret</td><td>auth.oidc</td><td>AUTH_OIDC</td><td></td><td>Client secret registered at the provider</td></tr>
+<tr><td>auth.oidc.{id}.redirectUri</td><td>auth.oidc</td><td>AUTH_OIDC</td><td></td><td>Callback URL registered at the provider</td></tr>
+<tr><td>auth.oidc.{id}.autoCreate</td><td>auth.oidc</td><td>AUTH_OIDC</td><td>true</td><td>Create users for new external accounts</td></tr>
+<tr><td>auth.oidc.{id}.allowedDomains</td><td>auth.oidc</td><td>AUTH_OIDC</td><td></td><td>Domains of verified emails to accept</td></tr>
 </tbody>
 </table>
 </div>
@@ -657,6 +672,62 @@ variable.</li>
 <li>The counters are kept in memory of each instance.</li>
 </ul>
 </li>
+<li>Self-service <code>dev</code> role:
+<ul>
+<li>When <code>selfDev</code> is <strong>true</strong>, users can add or remove the <code>dev</code> role of themselves with
+<code>PATCH /api/v1/user</code>. The <code>dev</code> role lets users create and manage their own OAuth2 clients.</li>
+<li>Enable it only when you accept the phishing risk: developers can create clients with any
+names, and the authorization page shows the client name.</li>
+<li>Removing the <code>dev</code> role keeps the clients of the user, but the user cannot manage them.</li>
+</ul>
+</li>
+<li>Sign-up:
+<ul>
+<li>When <code>signUp.enabled</code> is <strong>true</strong>, the login page shows a “Sign up” link and users can create
+accounts on the sign-up page. Users created by signing up have no roles.</li>
+<li>When <code>signUp.autoVerify</code> is <strong>true</strong>, users can log in after signing up. Otherwise, users are
+unverified and expire after <code>signUp.expires</code> seconds. Administrators, managers or services
+verify them with <code>PATCH /api/v1/user/{userId}</code>, even after they expire, until the cleanup of
+unverified users deletes them.</li>
+<li>Sign-ups are rejected with <strong>429 Too Many Requests</strong> when unverified users reach
+<code>signUp.maxPending</code> (only when <code>autoVerify</code> is <strong>false</strong>), or when one IP address or all IP
+addresses exceed the limits per minute. The limits are checked before hashing passwords.</li>
+<li><code>signUp.maxPending</code> counts all unverified users, including the expired ones that are not
+deleted yet, so it bounds the database growth. Delete them or shorten
+<code>unverifiedUser.retention</code> to accept sign-ups again sooner.</li>
+<li>The client IP address follows <code>login.trustedProxies</code>. The counters are kept in memory of each
+instance.</li>
+</ul>
+</li>
+<li>External accounts (OpenID Connect):
+<ul>
+<li>Each key of <code>oidc</code> is a provider ID with lowercase letters, digits or <code>-</code>, such as <code>google</code>.
+The login page shows a “Log in with {name}” button for each provider.</li>
+<li>Register a web application client at the provider with the redirect URI
+<code>SCHEME://SERVER_HOST/auth/oauth2/oidc/{id}/callback</code>, and set the same <code>redirectUri</code>. For
+Google, the <code>issuer</code> is <code>https://accounts.google.com</code>, and the redirect URI must use HTTPS
+and a public domain name.</li>
+<li>Users are identified by the <code>sub</code> claim of the provider. When an external account logs in for
+the first time and <code>autoCreate</code> is <strong>true</strong>, a verified user is created with the verified email
+(in lowercase) as the account, the <code>name</code> claim as the name, no roles and no password.</li>
+<li>The login is refused when the external account has no verified email, or when the account of
+the email exists. Users are never bound by emails, because the existing account may belong to
+someone else.</li>
+<li>Set <code>autoCreate</code> to <strong>false</strong> to stop creating users. Users created before can still log in.</li>
+<li><code>allowedDomains</code> limits the domains of verified emails on every login. For example,
+<code>["gmail.com"]</code> accepts personal Gmail accounts only. Empty or not set accepts all domains.</li>
+<li>Users without passwords cannot log in with passwords. Users can set their passwords with
+<code>PATCH /api/v1/user</code>, and administrators with <code>PATCH /api/v1/user/{userId}</code>.</li>
+<li>The server connects to the provider to discover endpoints, get keys and exchange codes, with
+the system CA certificates. Redirections to providers of one IP address are limited by
+<code>login.ipMaxAttempts</code>.</li>
+<li>Both command-line parameters and environment variables should use JSON strings. For example:</li>
+</ul>
+</li>
+</ul>
+<pre><code>        --auth.oidc='{"google":{"name":"Google","issuer":"https://accounts.google.com","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/google/callback","allowedDomains":["gmail.com"]}}'
+</code></pre>
+<ul>
 <li>Trusted proxies:
 <ul>
 <li>IP addresses or CIDR networks of reverse proxies, such as <code>["10.0.0.0/8", "127.0.0.1"]</code>.</li>
@@ -1607,7 +1678,7 @@ used to retain the previous page information for returning after login.</li>
 successful.</li>
 <li>HTTP body parameters:
 <ul>
-<li><code>account</code>: Account username.</li>
+<li><code>account</code>: Account username. Spaces around it are ignored.</li>
 <li><code>password</code>: Password.
 <ul>
 <li>Since plaintext is used, it is recommended to use HTTPS and a trusted browser
@@ -1620,6 +1691,84 @@ component (webview).</li>
 <li>Login attempts are limited by account and IP address. The endpoint responds
 <code>429 Too Many Requests</code> with the login page when exceeding the limits. See <code>auth.login</code> in
 the <a href="#configuration"><strong>Configuration File</strong></a>.</li>
+</ul>
+</li>
+<li><code>GET /auth/oauth2/signup</code>
+<ul>
+<li>Displays the sign-up page. Available only when <code>auth.signUp.enabled</code> is <strong>true</strong>, and the
+login page shows a “Sign up” link to it.</li>
+<li>Query parameters:
+<ul>
+<li><code>state</code>: Content of the state of the login page.</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><code>POST /auth/oauth2/signup</code>
+<ul>
+<li>Creates an account and shows the result on the sign-up page.</li>
+<li>HTTP body parameters:
+<ul>
+<li><code>account</code>: Account username. Spaces around it are ignored.</li>
+<li><code>password</code>: Password.</li>
+<li><code>confirm</code>: Password again. It must be the same as <code>password</code>.</li>
+<li><code>name</code>: (<strong>Optional</strong>) The display name.</li>
+<li><code>state</code>: Content of the state of the login page.</li>
+</ul>
+</li>
+<li>The account is verified or waits for verification by <code>auth.signUp.autoVerify</code>. Sign-ups are
+limited by IP address and the number of unverified users. The endpoint responds
+<code>429 Too Many Requests</code> with the sign-up page when exceeding the limits. See <code>auth.signUp</code> in
+the <a href="#configuration"><strong>Configuration File</strong></a>.</li>
+<li>Programs can send <code>Accept: application/json</code> to get JSON instead of the page with the same
+status codes:
+<ul>
+<li>Success: <code>{"data":{"userId":"...","verified":true}}</code>. <code>verified</code> is <strong>false</strong> when the
+user waits for verification.</li>
+<li>Failure: <code>{"error":"invalid_request","error_description":"..."}</code>, or <code>error</code> is
+<code>temporarily_unavailable</code> for <code>429 Too Many Requests</code>.</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><code>GET /auth/oauth2/oidc/{provider}</code>
+<ul>
+<li>Redirects to the OpenID Connect provider to log in with an external account. Available only
+when <code>auth.oidc</code> has providers, and the login page shows a “Log in with …” button for each
+provider.</li>
+<li>Query parameters:
+<ul>
+<li><code>state</code>: Content of the state of the login page.</li>
+</ul>
+</li>
+<li>Redirections of one IP address are limited by <code>auth.login.ipMaxAttempts</code>. The endpoint
+responds <code>429 Too Many Requests</code> with the login page when exceeding the limit, and
+<code>503 Service Unavailable</code> with the login page when the provider cannot be connected.</li>
+</ul>
+</li>
+<li><code>GET /auth/oauth2/oidc/{provider}/callback</code>
+<ul>
+<li>The provider redirects here after the user logs in. <strong>sylvia-iot-auth</strong> exchanges the code,
+verifies the ID token, and redirects to <code>GET /auth/oauth2/authorize</code> like
+<code>POST /auth/oauth2/login</code>.</li>
+<li>Query parameters (from the provider):
+<ul>
+<li><code>state</code>: The state created by <code>GET /auth/oauth2/oidc/{provider}</code>. It is used only once
+within 10 minutes.</li>
+<li><code>code</code>: The authorization code of the provider.</li>
+<li><code>error</code>, <code>error_description</code>: The error of the provider.</li>
+</ul>
+</li>
+<li>Errors are shown on the login page:
+<ul>
+<li><code>401 Unauthorized</code>: The provider rejects the login or the ID token is invalid.</li>
+<li><code>403 Forbidden</code>: The email domain is not allowed, the external account is not registered
+(<code>autoCreate</code> is <strong>false</strong>), it has no verified email, or the user is not available.</li>
+<li><code>400 Bad Request</code>: The account of the email exists.</li>
+<li><code>503 Service Unavailable</code>: The provider cannot be connected.</li>
+</ul>
+</li>
+<li>See <code>auth.oidc</code> in the <a href="#configuration"><strong>Configuration File</strong></a>.</li>
 </ul>
 </li>
 <li><code>GET /auth/oauth2/authorize</code>
@@ -1717,6 +1866,21 @@ corresponds to the information from the <code>GET /auth</code> endpoint.</li>
 includes it in the template.</li>
 <li><code>error</code>: (optional) The error message such as “too many attempts” when login attempts exceed
 the limits. It is undefined otherwise.</li>
+<li><code>signup</code>: <strong>true</strong> when sign-up is enabled to show the “Sign up” link.</li>
+<li><code>state_query</code>: The URL query string <code>state=...</code> of the state for the links such as
+<code>{{scope_path}}/oauth2/signup?{{state_query}}</code>.</li>
+<li><code>oidc</code>: The list of OpenID Connect providers with <code>id</code> and <code>name</code>. Show a link
+<code>{{scope_path}}/oauth2/oidc/{{provider.id}}?{{state_query}}</code> for each provider.</li>
+</ul>
+<p>For the sign-up page, please reserve the following variables:</p>
+<ul>
+<li><code>scope_path</code>: This will determine the endpoint to send the <code>POST /signup</code> request.</li>
+<li><code>state</code> and <code>state_query</code>: The same as the login page. Use <code>state_query</code> for the link back to
+the login page <code>{{scope_path}}/oauth2/login?{{state_query}}</code>.</li>
+<li><code>account</code> and <code>name</code>: The submitted values to fill the form again when the sign-up fails.</li>
+<li><code>error</code>: (optional) The error message when the sign-up fails.</li>
+<li><code>message</code>: (optional) The result message when the account is created. Hide the form when it is
+defined.</li>
 </ul>
 <p>For the client authorization page, please reserve the following variables:</p>
 <ul>
@@ -1740,6 +1904,7 @@ parameters in the <a href="#configuration"><strong>Configuration File</strong></
 <ul>
 <li><code>auth.templates.login</code>: The file path to the login page template.</li>
 <li><code>auth.templates.grant</code>: The file path to the authorization page template.</li>
+<li><code>auth.templates.signup</code>: The file path to the sign-up page template.</li>
 </ul>
 <div style="break-before: page; page-break-before: always;"></div>
 <h1 id="network-services"><a class="header" href="#network-services">Network Services</a></h1>

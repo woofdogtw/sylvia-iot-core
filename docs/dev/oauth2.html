@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "rust";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-f696a851.js";
+            window.path_to_searchindex_js = "../searchindex-fcab0bd7.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-1b1d87f7.js"></script>
@@ -324,7 +324,7 @@ used to retain the previous page information for returning after login.</li>
 successful.</li>
 <li>HTTP body parameters:
 <ul>
-<li><code>account</code>: Account username.</li>
+<li><code>account</code>: Account username. Spaces around it are ignored.</li>
 <li><code>password</code>: Password.
 <ul>
 <li>Since plaintext is used, it is recommended to use HTTPS and a trusted browser
@@ -337,6 +337,84 @@ component (webview).</li>
 <li>Login attempts are limited by account and IP address. The endpoint responds
 <code>429 Too Many Requests</code> with the login page when exceeding the limits. See <code>auth.login</code> in
 the <a href="../guide/configuration.html"><strong>Configuration File</strong></a>.</li>
+</ul>
+</li>
+<li><code>GET /auth/oauth2/signup</code>
+<ul>
+<li>Displays the sign-up page. Available only when <code>auth.signUp.enabled</code> is <strong>true</strong>, and the
+login page shows a “Sign up” link to it.</li>
+<li>Query parameters:
+<ul>
+<li><code>state</code>: Content of the state of the login page.</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><code>POST /auth/oauth2/signup</code>
+<ul>
+<li>Creates an account and shows the result on the sign-up page.</li>
+<li>HTTP body parameters:
+<ul>
+<li><code>account</code>: Account username. Spaces around it are ignored.</li>
+<li><code>password</code>: Password.</li>
+<li><code>confirm</code>: Password again. It must be the same as <code>password</code>.</li>
+<li><code>name</code>: (<strong>Optional</strong>) The display name.</li>
+<li><code>state</code>: Content of the state of the login page.</li>
+</ul>
+</li>
+<li>The account is verified or waits for verification by <code>auth.signUp.autoVerify</code>. Sign-ups are
+limited by IP address and the number of unverified users. The endpoint responds
+<code>429 Too Many Requests</code> with the sign-up page when exceeding the limits. See <code>auth.signUp</code> in
+the <a href="../guide/configuration.html"><strong>Configuration File</strong></a>.</li>
+<li>Programs can send <code>Accept: application/json</code> to get JSON instead of the page with the same
+status codes:
+<ul>
+<li>Success: <code>{"data":{"userId":"...","verified":true}}</code>. <code>verified</code> is <strong>false</strong> when the
+user waits for verification.</li>
+<li>Failure: <code>{"error":"invalid_request","error_description":"..."}</code>, or <code>error</code> is
+<code>temporarily_unavailable</code> for <code>429 Too Many Requests</code>.</li>
+</ul>
+</li>
+</ul>
+</li>
+<li><code>GET /auth/oauth2/oidc/{provider}</code>
+<ul>
+<li>Redirects to the OpenID Connect provider to log in with an external account. Available only
+when <code>auth.oidc</code> has providers, and the login page shows a “Log in with …” button for each
+provider.</li>
+<li>Query parameters:
+<ul>
+<li><code>state</code>: Content of the state of the login page.</li>
+</ul>
+</li>
+<li>Redirections of one IP address are limited by <code>auth.login.ipMaxAttempts</code>. The endpoint
+responds <code>429 Too Many Requests</code> with the login page when exceeding the limit, and
+<code>503 Service Unavailable</code> with the login page when the provider cannot be connected.</li>
+</ul>
+</li>
+<li><code>GET /auth/oauth2/oidc/{provider}/callback</code>
+<ul>
+<li>The provider redirects here after the user logs in. <strong>sylvia-iot-auth</strong> exchanges the code,
+verifies the ID token, and redirects to <code>GET /auth/oauth2/authorize</code> like
+<code>POST /auth/oauth2/login</code>.</li>
+<li>Query parameters (from the provider):
+<ul>
+<li><code>state</code>: The state created by <code>GET /auth/oauth2/oidc/{provider}</code>. It is used only once
+within 10 minutes.</li>
+<li><code>code</code>: The authorization code of the provider.</li>
+<li><code>error</code>, <code>error_description</code>: The error of the provider.</li>
+</ul>
+</li>
+<li>Errors are shown on the login page:
+<ul>
+<li><code>401 Unauthorized</code>: The provider rejects the login or the ID token is invalid.</li>
+<li><code>403 Forbidden</code>: The email domain is not allowed, the external account is not registered
+(<code>autoCreate</code> is <strong>false</strong>), it has no verified email, or the user is not available.</li>
+<li><code>400 Bad Request</code>: The account of the email exists.</li>
+<li><code>503 Service Unavailable</code>: The provider cannot be connected.</li>
+</ul>
+</li>
+<li>See <code>auth.oidc</code> in the <a href="../guide/configuration.html"><strong>Configuration File</strong></a>.</li>
 </ul>
 </li>
 <li><code>GET /auth/oauth2/authorize</code>
@@ -434,6 +512,21 @@ corresponds to the information from the <code>GET /auth</code> endpoint.</li>
 includes it in the template.</li>
 <li><code>error</code>: (optional) The error message such as “too many attempts” when login attempts exceed
 the limits. It is undefined otherwise.</li>
+<li><code>signup</code>: <strong>true</strong> when sign-up is enabled to show the “Sign up” link.</li>
+<li><code>state_query</code>: The URL query string <code>state=...</code> of the state for the links such as
+<code>{{scope_path}}/oauth2/signup?{{state_query}}</code>.</li>
+<li><code>oidc</code>: The list of OpenID Connect providers with <code>id</code> and <code>name</code>. Show a link
+<code>{{scope_path}}/oauth2/oidc/{{provider.id}}?{{state_query}}</code> for each provider.</li>
+</ul>
+<p>For the sign-up page, please reserve the following variables:</p>
+<ul>
+<li><code>scope_path</code>: This will determine the endpoint to send the <code>POST /signup</code> request.</li>
+<li><code>state</code> and <code>state_query</code>: The same as the login page. Use <code>state_query</code> for the link back to
+the login page <code>{{scope_path}}/oauth2/login?{{state_query}}</code>.</li>
+<li><code>account</code> and <code>name</code>: The submitted values to fill the form again when the sign-up fails.</li>
+<li><code>error</code>: (optional) The error message when the sign-up fails.</li>
+<li><code>message</code>: (optional) The result message when the account is created. Hide the form when it is
+defined.</li>
 </ul>
 <p>For the client authorization page, please reserve the following variables:</p>
 <ul>
@@ -457,6 +550,7 @@ parameters in the <a href="../guide/configuration.html"><strong>Configuration Fi
 <ul>
 <li><code>auth.templates.login</code>: The file path to the login page template.</li>
 <li><code>auth.templates.grant</code>: The file path to the authorization page template.</li>
+<li><code>auth.templates.signup</code>: The file path to the sign-up page template.</li>
 </ul>
 
                     </main>
