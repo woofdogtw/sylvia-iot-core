@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 - 2026-12-18
 
 ### Added
 
@@ -23,6 +23,7 @@
 
 ### Changed
 
+- Update dependencies.
 - **Account input**: The login and sign-up pages ignore spaces around the account that users may type by mistake.
   - **sylvia-iot-auth**: `POST /oauth2/login` and `POST /oauth2/signup` trim the account. Passwords are not trimmed.
 - **Login timing**: Users without passwords take the same time to fail password logins as nonexistent users.

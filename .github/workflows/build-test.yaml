@@ -33,7 +33,7 @@ jobs:
           -p 5671:5671 -p 5672:5672 -p 15672:15672
           -v "$(pwd)/.github/workflows/files/certs":/conf/certs:ro
           -v "$(pwd)/.github/workflows/files/rabbitmq-tls.conf":/etc/rabbitmq/conf.d/20-tls.conf:ro
-          rabbitmq:4.4.1-management-alpine
+          rabbitmq:4.4.2-management-alpine
       - name: Run EMQX with the test certificate
         run: >
           docker run -d --rm --name emqx
@@ -141,7 +141,7 @@ jobs:
         ports:
           - 27017:27017
       rabbitmq:
-        image: rabbitmq:4.4.1-management-alpine
+        image: rabbitmq:4.4.2-management-alpine
         ports:
           - 5671:5671
           - 5672:5672
@@ -254,7 +254,7 @@ jobs:
         ports:
           - 27017:27017
       rabbitmq:
-        image: rabbitmq:4.4.1-management-alpine
+        image: rabbitmq:4.4.2-management-alpine
         ports:
           - 5671:5671
           - 5672:5672
@@ -334,7 +334,7 @@ jobs:
         ports:
           - 27017:27017
       rabbitmq:
-        image: rabbitmq:4.4.1-management-alpine
+        image: rabbitmq:4.4.2-management-alpine
         ports:
           - 5671:5671
           - 5672:5672
@@ -395,7 +395,7 @@ jobs:
     runs-on: ubuntu-26.04
     services:
       rabbitmq:
-        image: rabbitmq:4.4.1-management-alpine
+        image: rabbitmq:4.4.2-management-alpine
         ports:
           - 5671:5671
           - 5672:5672

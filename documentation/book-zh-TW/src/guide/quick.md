@@ -28,8 +28,8 @@ sudo usermod -aG docker $USER
 啟動服務（版本和資料保存的資料夾可以視情形調整）：
 
 ```shell
-export MONGODB_VER=9.0.8
-export RABBITMQ_VER=4.4.1
+export MONGODB_VER=9.0.9
+export RABBITMQ_VER=4.4.2
 export EMQX_VER=6.3.3
 
 export MONGODB_DIR=$HOME/db/mongodb
