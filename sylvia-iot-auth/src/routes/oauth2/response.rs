@@ -16,6 +16,19 @@ pub struct OAuth2Error {
     error_description: Option<String>,
 }
 
+/// The JSON response of `POST /oauth2/signup`.
+#[derive(Serialize)]
+pub struct PostSignUp {
+    pub data: PostSignUpData,
+}
+
+#[derive(Serialize)]
+pub struct PostSignUpData {
+    #[serde(rename = "userId")]
+    pub user_id: String,
+    pub verified: bool,
+}
+
 const INVALID_REQUEST: &'static str = "invalid_request";
 
 impl OAuth2Error {

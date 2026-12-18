@@ -12,9 +12,11 @@ pub mod access_token;
 pub mod authorization_code;
 pub mod client;
 pub mod login_session;
+pub mod oidc_state;
 pub mod redis;
 pub mod refresh_token;
 pub mod user;
+pub mod user_identity;
 
 mod model_mongodb;
 mod model_sqlite;
@@ -37,6 +39,13 @@ pub enum ConnOptions {
     /// Pure SQLite model implementation.
     Sqlite(SqliteOptions),
 }
+
+/// The model that does not support the operations.
+struct Unsupported;
+
+const ERR_UNSUPPORTED: &'static str = "not supported by the model";
+
+static UNSUPPORTED: Unsupported = Unsupported;
 
 /// The top level trait to get all models (tables/collections).
 #[async_trait]
@@ -61,6 +70,16 @@ pub trait Model: Send + Sync {
 
     /// To get the refresh token model.
     fn refresh_token(&self) -> &dyn refresh_token::RefreshTokenModel;
+
+    /// To get the OpenID Connect state model. The default model does not support it.
+    fn oidc_state(&self) -> &dyn oidc_state::OidcStateModel {
+        &UNSUPPORTED
+    }
+
+    /// To get the user identity model. The default model does not support it.
+    fn user_identity(&self) -> &dyn user_identity::UserIdentityModel {
+        &UNSUPPORTED
+    }
 }
 
 /// To create the database model with the specified database implementation.
@@ -75,5 +94,59 @@ pub async fn new(opts: &ConnOptions) -> Result<Arc<dyn Model>, Box<dyn StdError>
     model.authorization_code().init().await?;
     model.access_token().init().await?;
     model.refresh_token().init().await?;
+    model.oidc_state().init().await?;
+    model.user_identity().init().await?;
     Ok(model)
+}
+
+#[async_trait]
+impl oidc_state::OidcStateModel for Unsupported {
+    async fn init(&self) -> Result<(), Box<dyn StdError>> {
+        Ok(())
+    }
+
+    async fn get(
+        &self,
+        _state_id: &str,
+    ) -> Result<Option<oidc_state::OidcState>, Box<dyn StdError>> {
+        Ok(None)
+    }
+
+    async fn add(&self, _state: &oidc_state::OidcState) -> Result<(), Box<dyn StdError>> {
+        Err(ERR_UNSUPPORTED.into())
+    }
+
+    async fn del(&self, _state_id: &str) -> Result<(), Box<dyn StdError>> {
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl user_identity::UserIdentityModel for Unsupported {
+    async fn init(&self) -> Result<(), Box<dyn StdError>> {
+        Ok(())
+    }
+
+    async fn list(
+        &self,
+        _cond: &user_identity::QueryCond,
+    ) -> Result<Vec<user_identity::UserIdentity>, Box<dyn StdError>> {
+        Ok(vec![])
+    }
+
+    async fn get(
+        &self,
+        _provider: &str,
+        _subject: &str,
+    ) -> Result<Option<user_identity::UserIdentity>, Box<dyn StdError>> {
+        Ok(None)
+    }
+
+    async fn add(&self, _identity: &user_identity::UserIdentity) -> Result<(), Box<dyn StdError>> {
+        Err(ERR_UNSUPPORTED.into())
+    }
+
+    async fn del(&self, _cond: &user_identity::QueryCond) -> Result<(), Box<dyn StdError>> {
+        Ok(())
+    }
 }

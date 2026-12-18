@@ -131,6 +131,20 @@ struct GetResData {
     info: Map<String, Value>,
 }
 
+#[derive(Deserialize)]
+struct GetIdentityRes {
+    data: Vec<GetIdentityResData>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct GetIdentityResData {
+    provider: String,
+    subject: String,
+    email: String,
+    #[serde(rename = "createdAt")]
+    created_at: String,
+}
+
 pub fn reg_args(cmd: Command) -> Command {
     cmd.about("User management")
         .subcommand(
@@ -269,6 +283,17 @@ pub fn reg_args(cmd: Command) -> Command {
                 ),
         )
         .subcommand(
+            Command::new("identity")
+                .about("List bound external accounts")
+                .arg(
+                    Arg::new("userid")
+                        .short('i')
+                        .long("userid")
+                        .help("User ID (only useful for administrators and managers)")
+                        .num_args(1),
+                ),
+        )
+        .subcommand(
             Command::new("update")
                 .about("Update user information")
                 .arg(
@@ -355,6 +380,11 @@ pub async fn run(conf: &Config, args: &ArgMatches) -> Result<Option<()>, Box<dyn
         }
         Some(("get", args)) => {
             let data = get(conf, args).await?;
+            println!("{}", serde_json::to_string_pretty(&data)?);
+            Ok(Some(()))
+        }
+        Some(("identity", args)) => {
+            let data = identity(conf, args).await?;
             println!("{}", serde_json::to_string_pretty(&data)?);
             Ok(Some(()))
         }
@@ -703,6 +733,69 @@ async fn get(config: &Config, args: &ArgMatches) -> Result<GetResData, ErrResp> 
             return Err(ErrResp::ErrIntMsg(Some(msg)));
         }
         match serde_json::from_str::<GetRes>(body.as_str()) {
+            Err(e) => {
+                let msg = format!("[API] unexpected token error: {}, body: {}", e, body);
+                return Err(ErrResp::ErrIntMsg(Some(msg)));
+            }
+            Ok(res) => return Ok(res.data),
+        }
+    }
+}
+
+async fn identity(config: &Config, args: &ArgMatches) -> Result<Vec<GetIdentityResData>, ErrResp> {
+    let storage = match config::read_storage() {
+        Err(e) => {
+            let msg = format!("[storage] read storage error: {}", e);
+            return Err(ErrResp::ErrRsc(Some(msg)));
+        }
+        Ok(storage) => storage,
+    };
+
+    let client = Client::new();
+    let uri = match args.get_one::<String>("userid") {
+        None => format!("{}/api/v1/user/identity", config.coremgr),
+        Some(id) => format!("{}/api/v1/user/{}/identity", config.coremgr, id),
+    };
+    let mut token = storage.access_token;
+
+    let mut retry = 0;
+    loop {
+        let req = match client
+            .request(Method::GET, uri.as_str())
+            .header(header::AUTHORIZATION, format!("Bearer {}", token))
+            .build()
+        {
+            Err(e) => {
+                let msg = format!("[API] create request error: {}", e);
+                return Err(ErrResp::ErrRsc(Some(msg)));
+            }
+            Ok(req) => req,
+        };
+        let resp = match client.execute(req).await {
+            Err(e) => {
+                let msg = format!("[API] execute request error: {}", e);
+                return Err(ErrResp::ErrRsc(Some(msg)));
+            }
+            Ok(resp) => resp,
+        };
+        let status_code = resp.status();
+        let body = match resp.bytes().await {
+            Err(e) => format!("(wrong body: {})", e),
+            Ok(bytes) => match String::from_utf8(bytes.to_vec()) {
+                Err(e) => format!("(body not UTF-8: {})", e),
+                Ok(body) => body,
+            },
+        };
+        if status_code != StatusCode::OK {
+            retry += 1;
+            if retry <= API_RETRY && status_code == StatusCode::UNAUTHORIZED {
+                token = refresh(config).await?.access_token;
+                continue;
+            }
+            let msg = format!("[API] unexpected status: {}, body: {}", status_code, body);
+            return Err(ErrResp::ErrIntMsg(Some(msg)));
+        }
+        match serde_json::from_str::<GetIdentityRes>(body.as_str()) {
             Err(e) => {
                 let msg = format!("[API] unexpected token error: {}, body: {}", e, body);
                 return Err(ErrResp::ErrIntMsg(Some(msg)));

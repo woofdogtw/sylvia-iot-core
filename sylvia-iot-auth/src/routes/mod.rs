@@ -2,13 +2,14 @@ use std::{collections::HashMap, error::Error as StdError, sync::Arc, time::Durat
 
 use axum::Router;
 
-use sylvia_iot_corelib::constants::DbEngine;
+use sylvia_iot_corelib::{client_config, constants::DbEngine};
 
 use crate::{
     libs::{
         client,
         config::{self, Config},
-        limiter::LoginLimiter,
+        limiter::{LoginLimiter, SignUpLimiter},
+        oidc::Provider as OidcProvider,
         user,
     },
     models::{self, ConnOptions, Model, MongoDbOptions, SqliteOptions},
@@ -36,6 +37,34 @@ pub struct State {
     pub model: Arc<dyn Model>,
     /// The login attempt limiter.
     pub login_limiter: Arc<LoginLimiter>,
+    /// Users can add or remove the `dev` role of themselves.
+    pub self_dev: bool,
+    /// The sign-up options. `None` disables sign-up.
+    pub sign_up: Option<SignUpOptions>,
+    /// The OpenID Connect options. `None` disables logging in with external accounts.
+    pub oidc: Option<OidcOptions>,
+}
+
+/// The sign-up options.
+#[derive(Clone)]
+pub struct SignUpOptions {
+    /// Creates verified users. Otherwise administrators or services verify the users.
+    pub auto_verify: bool,
+    /// The time before an unverified user expires.
+    pub expires: Duration,
+    /// Maximum unverified users to accept sign-ups. 0 disables the limit.
+    pub max_pending: u64,
+    /// The sign-up limiter.
+    pub limiter: Arc<SignUpLimiter>,
+}
+
+/// The OpenID Connect options.
+#[derive(Clone)]
+pub struct OidcOptions {
+    /// The providers sorted by their IDs.
+    pub providers: Vec<Arc<OidcProvider>>,
+    /// The limiter of redirections to providers for each IP address.
+    pub limiter: Arc<SignUpLimiter>,
 }
 
 /// The sylvia-iot module specific error codes in addition to standard
@@ -77,6 +106,39 @@ pub async fn new_state(
         login.account_max_failures.unwrap(),
         login.ip_max_attempts.unwrap(),
     )?;
+    let sign_up = conf.sign_up.as_ref().unwrap();
+    let sign_up = match sign_up.enabled.unwrap() {
+        false => None,
+        true => Some(SignUpOptions {
+            auto_verify: sign_up.auto_verify.unwrap(),
+            expires: Duration::from_secs(sign_up.expires.unwrap()),
+            max_pending: sign_up.max_pending.unwrap(),
+            limiter: Arc::new(SignUpLimiter::new(
+                sign_up.ip_max_attempts.unwrap(),
+                sign_up.max_attempts.unwrap(),
+            )),
+        }),
+    };
+    let oidc_conf = conf.oidc.as_ref().unwrap();
+    let oidc = match oidc_conf.is_empty() {
+        true => None,
+        false => {
+            let client = client_config::http_client(&Default::default(), None)?;
+            let mut providers = vec![];
+            for (id, provider) in oidc_conf.iter() {
+                providers.push(Arc::new(OidcProvider::new(
+                    id.as_str(),
+                    provider,
+                    client.clone(),
+                )?));
+            }
+            providers.sort_by(|a, b| a.id().cmp(b.id()));
+            Some(OidcOptions {
+                providers,
+                limiter: Arc::new(SignUpLimiter::new(login.ip_max_attempts.unwrap(), 0)),
+            })
+        }
+    };
     let unverified_user = conf.unverified_user.as_ref().unwrap();
     user::spawn_cleanup(
         model.clone(),
@@ -92,6 +154,9 @@ pub async fn new_state(
         templates: conf.templates.as_ref().unwrap().clone(),
         model,
         login_limiter: Arc::new(login_limiter),
+        self_dev: conf.self_dev.unwrap(),
+        sign_up,
+        oidc,
     })
 }
 

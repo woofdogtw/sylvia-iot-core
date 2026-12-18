@@ -99,12 +99,27 @@ provided in the **Authentication Service** section for more details.
 | auth.db.sqlite.path           | auth.db.sqlite.path             | AUTH_DB_SQLITE_PATH             | auth.db                   | SQLite file location |
 | auth.templates.login          | auth.templates                  | AUTH_TEMPLATES                  |                           | Login page template file location |
 | auth.templates.grant          | auth.templates                  | AUTH_TEMPLATES                  |                           | Authorization page template file location |
+| auth.templates.signup         | auth.templates                  | AUTH_TEMPLATES                  |                           | Sign-up page template file location |
 | auth.apiScopes                | auth.api-scopes                 | AUTH_API_SCOPES                 |                           | API scope settings |
 | auth.unverifiedUser.retention | auth.unverified-user.retention  | AUTH_UNVERIFIED_USER_RETENTION  | 2592000                   | Seconds to keep expired unverified users before deleting them |
 | auth.unverifiedUser.interval  | auth.unverified-user.interval   | AUTH_UNVERIFIED_USER_INTERVAL   | 3600                      | Seconds between checks of expired unverified users |
 | auth.login.trustedProxies     | auth.login.trusted-proxies      | AUTH_LOGIN_TRUSTED_PROXIES      |                           | Trusted reverse proxies |
 | auth.login.accountMaxFailures | auth.login.account-max-failures | AUTH_LOGIN_ACCOUNT_MAX_FAILURES | 5                         | Consecutive failures to lock an account, 0 to disable |
 | auth.login.ipMaxAttempts      | auth.login.ip-max-attempts      | AUTH_LOGIN_IP_MAX_ATTEMPTS      | 20                        | Maximum attempts of one IP address per minute, 0 to disable |
+| auth.selfDev                  | auth.self-dev                   | AUTH_SELF_DEV                   | false                     | Users can add or remove the `dev` role of themselves |
+| auth.signUp.enabled           | auth.sign-up.enabled            | AUTH_SIGN_UP_ENABLED            | false                     | Users can create accounts on the sign-up page |
+| auth.signUp.autoVerify        | auth.sign-up.auto-verify        | AUTH_SIGN_UP_AUTO_VERIFY        | false                     | Create verified users when signing up |
+| auth.signUp.expires           | auth.sign-up.expires            | AUTH_SIGN_UP_EXPIRES            | 3600                      | Seconds before an unverified user expires |
+| auth.signUp.maxPending        | auth.sign-up.max-pending        | AUTH_SIGN_UP_MAX_PENDING        | 1000                      | Maximum unverified users to accept sign-ups, 0 to disable |
+| auth.signUp.ipMaxAttempts     | auth.sign-up.ip-max-attempts    | AUTH_SIGN_UP_IP_MAX_ATTEMPTS    | 5                         | Maximum sign-ups of one IP address per minute, 0 to disable |
+| auth.signUp.maxAttempts       | auth.sign-up.max-attempts       | AUTH_SIGN_UP_MAX_ATTEMPTS       | 60                        | Maximum sign-ups of all IP addresses per minute, 0 to disable |
+| auth.oidc.{id}.name           | auth.oidc                       | AUTH_OIDC                       | provider ID               | Provider name on the login page |
+| auth.oidc.{id}.issuer         | auth.oidc                       | AUTH_OIDC                       |                           | Issuer URL to discover endpoints |
+| auth.oidc.{id}.clientId       | auth.oidc                       | AUTH_OIDC                       |                           | Client ID registered at the provider |
+| auth.oidc.{id}.clientSecret   | auth.oidc                       | AUTH_OIDC                       |                           | Client secret registered at the provider |
+| auth.oidc.{id}.redirectUri    | auth.oidc                       | AUTH_OIDC                       |                           | Callback URL registered at the provider |
+| auth.oidc.{id}.autoCreate     | auth.oidc                       | AUTH_OIDC                       | true                      | Create users for new external accounts |
+| auth.oidc.{id}.allowedDomains | auth.oidc                       | AUTH_OIDC                       |                           | Domains of verified emails to accept |
 
 ### Detailed Explanation
 
@@ -134,6 +149,52 @@ provided in the **Authentication Service** section for more details.
       reached, whether the account exists or not. Custom login templates can show the `error`
       variable.
     - The counters are kept in memory of each instance.
+- Self-service `dev` role:
+    - When `selfDev` is **true**, users can add or remove the `dev` role of themselves with
+      `PATCH /api/v1/user`. The `dev` role lets users create and manage their own OAuth2 clients.
+    - Enable it only when you accept the phishing risk: developers can create clients with any
+      names, and the authorization page shows the client name.
+    - Removing the `dev` role keeps the clients of the user, but the user cannot manage them.
+- Sign-up:
+    - When `signUp.enabled` is **true**, the login page shows a "Sign up" link and users can create
+      accounts on the sign-up page. Users created by signing up have no roles.
+    - When `signUp.autoVerify` is **true**, users can log in after signing up. Otherwise, users are
+      unverified and expire after `signUp.expires` seconds. Administrators, managers or services
+      verify them with `PATCH /api/v1/user/{userId}`, even after they expire, until the cleanup of
+      unverified users deletes them.
+    - Sign-ups are rejected with **429 Too Many Requests** when unverified users reach
+      `signUp.maxPending` (only when `autoVerify` is **false**), or when one IP address or all IP
+      addresses exceed the limits per minute. The limits are checked before hashing passwords.
+    - `signUp.maxPending` counts all unverified users, including the expired ones that are not
+      deleted yet, so it bounds the database growth. Delete them or shorten
+      `unverifiedUser.retention` to accept sign-ups again sooner.
+    - The client IP address follows `login.trustedProxies`. The counters are kept in memory of each
+      instance.
+- External accounts (OpenID Connect):
+    - Each key of `oidc` is a provider ID with lowercase letters, digits or `-`, such as `google`.
+      The login page shows a "Log in with {name}" button for each provider.
+    - Register a web application client at the provider with the redirect URI
+      `SCHEME://SERVER_HOST/auth/oauth2/oidc/{id}/callback`, and set the same `redirectUri`. For
+      Google, the `issuer` is `https://accounts.google.com`, and the redirect URI must use HTTPS
+      and a public domain name.
+    - Users are identified by the `sub` claim of the provider. When an external account logs in for
+      the first time and `autoCreate` is **true**, a verified user is created with the verified email
+      (in lowercase) as the account, the `name` claim as the name, no roles and no password.
+    - The login is refused when the external account has no verified email, or when the account of
+      the email exists. Users are never bound by emails, because the existing account may belong to
+      someone else.
+    - Set `autoCreate` to **false** to stop creating users. Users created before can still log in.
+    - `allowedDomains` limits the domains of verified emails on every login. For example,
+      `["gmail.com"]` accepts personal Gmail accounts only. Empty or not set accepts all domains.
+    - Users without passwords cannot log in with passwords. Users can set their passwords with
+      `PATCH /api/v1/user`, and administrators with `PATCH /api/v1/user/{userId}`.
+    - The server connects to the provider to discover endpoints, get keys and exchange codes, with
+      the system CA certificates. Redirections to providers of one IP address are limited by
+      `login.ipMaxAttempts`.
+    - Both command-line parameters and environment variables should use JSON strings. For example:
+```
+        --auth.oidc='{"google":{"name":"Google","issuer":"https://accounts.google.com","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/google/callback","allowedDomains":["gmail.com"]}}'
+```
 - Trusted proxies:
     - IP addresses or CIDR networks of reverse proxies, such as `["10.0.0.0/8", "127.0.0.1"]`.
     - The client IP address is read from `X-Forwarded-For` only when the request comes from a

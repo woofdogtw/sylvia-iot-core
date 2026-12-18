@@ -88,12 +88,27 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 | auth.db.sqlite.path           | auth.db.sqlite.path             | AUTH_DB_SQLITE_PATH             | auth.db                   | SQLite 檔案位置 |
 | auth.templates.login          | auth.templates                  | AUTH_TEMPLATES                  |                           | 登入頁面樣板位址 |
 | auth.templates.grant          | auth.templates                  | AUTH_TEMPLATES                  |                           | 授權頁面樣板位址 |
+| auth.templates.signup         | auth.templates                  | AUTH_TEMPLATES                  |                           | 註冊頁面樣板位址 |
 | auth.apiScopes                | auth.api-scopes                 | AUTH_API_SCOPES                 |                           | API 權限設定 |
 | auth.unverifiedUser.retention | auth.unverified-user.retention  | AUTH_UNVERIFIED_USER_RETENTION  | 2592000                   | 過期的未驗證使用者保留多少秒後刪除 |
 | auth.unverifiedUser.interval  | auth.unverified-user.interval   | AUTH_UNVERIFIED_USER_INTERVAL   | 3600                      | 檢查過期未驗證使用者的間隔秒數 |
 | auth.login.trustedProxies     | auth.login.trusted-proxies      | AUTH_LOGIN_TRUSTED_PROXIES      |                           | 可信任的 reverse proxy |
 | auth.login.accountMaxFailures | auth.login.account-max-failures | AUTH_LOGIN_ACCOUNT_MAX_FAILURES | 5                         | 帳號連續失敗幾次後鎖定，0 表示關閉 |
 | auth.login.ipMaxAttempts      | auth.login.ip-max-attempts      | AUTH_LOGIN_IP_MAX_ATTEMPTS      | 20                        | 同一 IP 每分鐘最多嘗試次數，0 表示關閉 |
+| auth.selfDev                  | auth.self-dev                   | AUTH_SELF_DEV                   | false                     | 使用者可以自行加上或取消 `dev` 角色 |
+| auth.signUp.enabled           | auth.sign-up.enabled            | AUTH_SIGN_UP_ENABLED            | false                     | 使用者可以在註冊頁面自行建立帳號 |
+| auth.signUp.autoVerify        | auth.sign-up.auto-verify        | AUTH_SIGN_UP_AUTO_VERIFY        | false                     | 註冊時直接建立已驗證的使用者 |
+| auth.signUp.expires           | auth.sign-up.expires            | AUTH_SIGN_UP_EXPIRES            | 3600                      | 未驗證使用者多少秒後過期 |
+| auth.signUp.maxPending        | auth.sign-up.max-pending        | AUTH_SIGN_UP_MAX_PENDING        | 1000                      | 未驗證使用者達到此數量後拒絕註冊，0 表示關閉 |
+| auth.signUp.ipMaxAttempts     | auth.sign-up.ip-max-attempts    | AUTH_SIGN_UP_IP_MAX_ATTEMPTS    | 5                         | 同一 IP 每分鐘最多註冊次數，0 表示關閉 |
+| auth.signUp.maxAttempts       | auth.sign-up.max-attempts       | AUTH_SIGN_UP_MAX_ATTEMPTS       | 60                        | 所有 IP 每分鐘最多註冊次數，0 表示關閉 |
+| auth.oidc.{id}.name           | auth.oidc                       | AUTH_OIDC                       | provider ID               | 登入頁面上的 provider 名稱 |
+| auth.oidc.{id}.issuer         | auth.oidc                       | AUTH_OIDC                       |                           | 用來 discovery 端點的 issuer URL |
+| auth.oidc.{id}.clientId       | auth.oidc                       | AUTH_OIDC                       |                           | 在 provider 註冊的 client ID |
+| auth.oidc.{id}.clientSecret   | auth.oidc                       | AUTH_OIDC                       |                           | 在 provider 註冊的 client secret |
+| auth.oidc.{id}.redirectUri    | auth.oidc                       | AUTH_OIDC                       |                           | 在 provider 註冊的 callback URL |
+| auth.oidc.{id}.autoCreate     | auth.oidc                       | AUTH_OIDC                       | true                      | 為新的外部帳號建立使用者 |
+| auth.oidc.{id}.allowedDomains | auth.oidc                       | AUTH_OIDC                       |                           | 接受的已驗證 email 網域 |
 
 ### 詳細說明
 
@@ -114,6 +129,29 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
     - `accountMaxFailures` 或 `ipMaxAttempts` 設為 0 可以關閉該項限制。
     - 超過限制時，不論帳號是否存在，登入頁都會顯示「嘗試次數太多」，並回應 **429 Too Many Requests**。自訂的登入樣板可以顯示 `error` 變數。
     - 計數存放在各 instance 的記憶體。
+- 自助 `dev` 角色
+    - `selfDev` 為 **true** 時，使用者可以用 `PATCH /api/v1/user` 自行加上或取消 `dev` 角色。`dev` 角色可以建立和管理自己的 OAuth2 client。
+    - 只有接受釣魚風險時才打開：開發者可以建立任意名稱的 client，而授權頁面會顯示 client 名稱。
+    - 取消 `dev` 角色會保留使用者的 client，只是使用者不能再管理它們。
+- 註冊
+    - `signUp.enabled` 為 **true** 時，登入頁面會出現「Sign up」連結，使用者可以在註冊頁面自行建立帳號。自行註冊的使用者沒有任何角色。
+    - `signUp.autoVerify` 為 **true** 時，註冊完就可以登入；否則使用者是未驗證的，`signUp.expires` 秒後過期，由管理員、manager 或 service 用 `PATCH /api/v1/user/{userId}` 驗證；過期之後、被未驗證使用者的清理刪除之前，仍然可以驗證。
+    - 未驗證使用者達到 `signUp.maxPending`（只在 `autoVerify` 為 **false** 時檢查），或同一 IP、所有 IP 超過每分鐘的限制時，註冊會回應 **429 Too Many Requests**。限制在雜湊密碼之前檢查。
+    - `signUp.maxPending` 計算所有未驗證使用者，包含已過期但還沒刪除的，所以能限制資料庫的成長。刪除它們或縮短 `unverifiedUser.retention` 可以更快恢復註冊。
+    - client 的 IP 依照 `login.trustedProxies` 判斷。計數存放在各 instance 的記憶體。
+- 外部帳號（OpenID Connect）
+    - `oidc` 的每個 key 是 provider ID，由小寫字母、數字或 `-` 組成，例如 `google`。登入頁面會為每個 provider 顯示「Log in with {name}」按鈕。
+    - 在 provider 註冊網頁應用程式的 client，redirect URI 為 `SCHEME://SERVER_HOST/auth/oauth2/oidc/{id}/callback`，`redirectUri` 也設定相同的值。Google 的 `issuer` 是 `https://accounts.google.com`，redirect URI 必須使用 HTTPS 和公開的網域名稱。
+    - 使用者以 provider 的 `sub` claim 識別。外部帳號第一次登入且 `autoCreate` 為 **true** 時，會建立已驗證的使用者：帳號是已驗證的 email（小寫），名稱取 `name` claim，沒有角色也沒有密碼。
+    - 外部帳號沒有已驗證的 email，或 email 對應的帳號已存在時，拒絕登入。絕不用 email 綁定使用者，因為現有的帳號可能屬於別人。
+    - `autoCreate` 設為 **false** 會停止建立使用者，之前建立的使用者仍然可以登入。
+    - `allowedDomains` 在每次登入時限制已驗證 email 的網域。例如 `["gmail.com"]` 只接受個人的 Gmail 帳號。沒有設定或空陣列表示接受所有網域。
+    - 沒有密碼的使用者不能用密碼登入。使用者可以用 `PATCH /api/v1/user` 設定自己的密碼，管理員則用 `PATCH /api/v1/user/{userId}`。
+    - 伺服器會連到 provider discovery 端點、取得金鑰和交換 code，使用系統的 CA 憑證。同一 IP 導向 provider 的次數依 `login.ipMaxAttempts` 限制。
+    - 命令列參數和環境變數都要用 JSON string，比如
+```
+        --auth.oidc='{"google":{"name":"Google","issuer":"https://accounts.google.com","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/google/callback","allowedDomains":["gmail.com"]}}'
+```
 - 可信任的 proxy
     - reverse proxy 的 IP 位址或 CIDR 網段，例如 `["10.0.0.0/8", "127.0.0.1"]`。
     - 只有來自可信任 proxy 的請求，才會從 `X-Forwarded-For` 取得 client 的 IP，否則使用連線的來源位址。

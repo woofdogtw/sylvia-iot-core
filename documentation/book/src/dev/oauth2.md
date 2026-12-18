@@ -171,7 +171,7 @@ Here are the endpoints involved in the OAuth2 authentication flow:
     - Logs in with the account username and password and redirects to the next endpoint if
       successful.
     - HTTP body parameters:
-        - `account`: Account username.
+        - `account`: Account username. Spaces around it are ignored.
         - `password`: Password.
             - Since plaintext is used, it is recommended to use HTTPS and a trusted browser
               component (webview).
@@ -179,6 +179,54 @@ Here are the endpoints involved in the OAuth2 authentication flow:
     - Login attempts are limited by account and IP address. The endpoint responds
       `429 Too Many Requests` with the login page when exceeding the limits. See `auth.login` in
       the [**Configuration File**](../guide/configuration.md).
+- `GET /auth/oauth2/signup`
+    - Displays the sign-up page. Available only when `auth.signUp.enabled` is **true**, and the
+      login page shows a "Sign up" link to it.
+    - Query parameters:
+        - `state`: Content of the state of the login page.
+- `POST /auth/oauth2/signup`
+    - Creates an account and shows the result on the sign-up page.
+    - HTTP body parameters:
+        - `account`: Account username. Spaces around it are ignored.
+        - `password`: Password.
+        - `confirm`: Password again. It must be the same as `password`.
+        - `name`: (**Optional**) The display name.
+        - `state`: Content of the state of the login page.
+    - The account is verified or waits for verification by `auth.signUp.autoVerify`. Sign-ups are
+      limited by IP address and the number of unverified users. The endpoint responds
+      `429 Too Many Requests` with the sign-up page when exceeding the limits. See `auth.signUp` in
+      the [**Configuration File**](../guide/configuration.md).
+    - Programs can send `Accept: application/json` to get JSON instead of the page with the same
+      status codes:
+        - Success: `{"data":{"userId":"...","verified":true}}`. `verified` is **false** when the
+          user waits for verification.
+        - Failure: `{"error":"invalid_request","error_description":"..."}`, or `error` is
+          `temporarily_unavailable` for `429 Too Many Requests`.
+- `GET /auth/oauth2/oidc/{provider}`
+    - Redirects to the OpenID Connect provider to log in with an external account. Available only
+      when `auth.oidc` has providers, and the login page shows a "Log in with ..." button for each
+      provider.
+    - Query parameters:
+        - `state`: Content of the state of the login page.
+    - Redirections of one IP address are limited by `auth.login.ipMaxAttempts`. The endpoint
+      responds `429 Too Many Requests` with the login page when exceeding the limit, and
+      `503 Service Unavailable` with the login page when the provider cannot be connected.
+- `GET /auth/oauth2/oidc/{provider}/callback`
+    - The provider redirects here after the user logs in. **sylvia-iot-auth** exchanges the code,
+      verifies the ID token, and redirects to `GET /auth/oauth2/authorize` like
+      `POST /auth/oauth2/login`.
+    - Query parameters (from the provider):
+        - `state`: The state created by `GET /auth/oauth2/oidc/{provider}`. It is used only once
+          within 10 minutes.
+        - `code`: The authorization code of the provider.
+        - `error`, `error_description`: The error of the provider.
+    - Errors are shown on the login page:
+        - `401 Unauthorized`: The provider rejects the login or the ID token is invalid.
+        - `403 Forbidden`: The email domain is not allowed, the external account is not registered
+          (`autoCreate` is **false**), it has no verified email, or the user is not available.
+        - `400 Bad Request`: The account of the email exists.
+        - `503 Service Unavailable`: The provider cannot be connected.
+    - See `auth.oidc` in the [**Configuration File**](../guide/configuration.md).
 - `GET /auth/oauth2/authorize`
     - Authenticates the client parameters and session ID, and displays the client's permission
       requirements.
@@ -243,6 +291,21 @@ For the account login page, please reserve the following variables:
   includes it in the template.
 - `error`: (optional) The error message such as "too many attempts" when login attempts exceed
   the limits. It is undefined otherwise.
+- `signup`: **true** when sign-up is enabled to show the "Sign up" link.
+- `state_query`: The URL query string `state=...` of the state for the links such as
+  `{{scope_path}}/oauth2/signup?{{state_query}}`.
+- `oidc`: The list of OpenID Connect providers with `id` and `name`. Show a link
+  `{{scope_path}}/oauth2/oidc/{{provider.id}}?{{state_query}}` for each provider.
+
+For the sign-up page, please reserve the following variables:
+
+- `scope_path`: This will determine the endpoint to send the `POST /signup` request.
+- `state` and `state_query`: The same as the login page. Use `state_query` for the link back to
+  the login page `{{scope_path}}/oauth2/login?{{state_query}}`.
+- `account` and `name`: The submitted values to fill the form again when the sign-up fails.
+- `error`: (optional) The error message when the sign-up fails.
+- `message`: (optional) The result message when the account is created. Hide the form when it is
+  defined.
 
 For the client authorization page, please reserve the following variables:
 
@@ -260,3 +323,4 @@ parameters in the [**Configuration File**](../guide/configuration.md):
 
 - `auth.templates.login`: The file path to the login page template.
 - `auth.templates.grant`: The file path to the authorization page template.
+- `auth.templates.signup`: The file path to the sign-up page template.

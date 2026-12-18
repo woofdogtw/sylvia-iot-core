@@ -16,6 +16,7 @@ use super::{
 use crate::TestState;
 
 mod api;
+mod oidc;
 mod request;
 mod response;
 
@@ -31,6 +32,10 @@ pub fn suite(db_engine: &'static str) -> Suite<TestState> {
         context.it("user status and password hash upgrade", api::user_status);
         context.it("POST /oauth2/login limits", api::post_login_limit);
         context.it("delete expired unverified users", api::unverified_cleanup);
+        context.it("GET and POST /oauth2/signup", api::signup);
+        context.it("POST /oauth2/signup limits", api::signup_limit);
+        context.it("GET /oauth2/oidc login", oidc::oidc_login);
+        context.it("GET /oauth2/oidc errors", oidc::oidc_errors);
         context.it(
             "POST /oauth2/token with authorization code",
             api::post_token,

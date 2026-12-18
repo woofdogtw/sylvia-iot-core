@@ -12,8 +12,10 @@ pub mod authorization_code;
 pub mod client;
 pub mod conn;
 pub mod login_session;
+pub mod oidc_state;
 pub mod refresh_token;
 pub mod user;
+pub mod user_identity;
 
 /// SQL statement builder that binds values as parameters.
 struct Sql {

@@ -23,6 +23,7 @@ mod dldata_buffer;
 mod login;
 mod network;
 mod network_route;
+mod signup;
 mod unit;
 mod user;
 
@@ -68,6 +69,7 @@ const API_RETRY: usize = 3;
 /// To register Clap arguments.
 pub fn reg_args(cmd: Command) -> Command {
     cmd.subcommand(login::reg_args(Command::new("login")))
+        .subcommand(signup::reg_args(Command::new("signup")))
         .subcommand(auth::reg_args(Command::new("auth")))
         .subcommand(user::reg_args(Command::new("user")))
         .subcommand(client::reg_args(Command::new("client")))
@@ -90,6 +92,7 @@ pub fn reg_args(cmd: Command) -> Command {
 pub async fn run(conf: &Config, args: &ArgMatches) -> Result<Option<()>, Box<dyn StdError>> {
     match args.subcommand() {
         Some(("login", args)) => login::run(conf, args).await,
+        Some(("signup", args)) => signup::run(conf, args).await,
         Some(("auth", args)) => auth::run(conf, args).await,
         Some(("user", args)) => user::run(conf, args).await,
         Some(("client", args)) => client::run(conf, args).await,

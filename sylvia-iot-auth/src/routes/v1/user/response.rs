@@ -23,6 +23,20 @@ pub struct GetUserData {
 }
 
 #[derive(Serialize)]
+pub struct GetUserIdentityList {
+    pub data: Vec<GetUserIdentityData>,
+}
+
+#[derive(Serialize)]
+pub struct GetUserIdentityData {
+    pub provider: String,
+    pub subject: String,
+    pub email: String,
+    #[serde(rename = "createdAt")]
+    pub created_at: String,
+}
+
+#[derive(Serialize)]
 pub struct PostAdminUser {
     pub data: PostAdminUserData,
 }
