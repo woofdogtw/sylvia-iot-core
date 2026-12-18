@@ -16,6 +16,7 @@ pub struct PatchUserBody {
 
 #[derive(Deserialize)]
 pub struct PatchUserData {
+    pub roles: Option<HashMap<String, bool>>,
     pub password: Option<String>,
     pub name: Option<String>,
     pub info: Option<Map<String, Value>>,

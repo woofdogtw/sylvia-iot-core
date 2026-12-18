@@ -18,13 +18,17 @@ pub fn new_service(scope_path: &str, state: &State) -> Router {
     let mut role_scopes_count: HashMap<Method, RoleScopeType> = HashMap::new();
     let mut role_scopes_list: HashMap<Method, RoleScopeType> = HashMap::new();
     let mut role_scopes_param: HashMap<Method, RoleScopeType> = HashMap::new();
+    let mut role_scopes_identity: HashMap<Method, RoleScopeType> = HashMap::new();
+    let mut role_scopes_param_identity: HashMap<Method, RoleScopeType> = HashMap::new();
 
     match state.api_scopes.get("user.get") {
         None => {
             role_scopes_root.insert(Method::GET, (vec![], vec![]));
+            role_scopes_identity.insert(Method::GET, (vec![], vec![]));
         }
         Some(scopes) => {
             role_scopes_root.insert(Method::GET, (vec![], scopes.clone()));
+            role_scopes_identity.insert(Method::GET, (vec![], scopes.clone()));
         }
     }
     match state.api_scopes.get("user.patch") {
@@ -51,6 +55,8 @@ pub fn new_service(scope_path: &str, state: &State) -> Router {
             role_scopes_count.insert(Method::GET, (vec![Role::ADMIN, Role::MANAGER], vec![]));
             role_scopes_list.insert(Method::GET, (vec![Role::ADMIN, Role::MANAGER], vec![]));
             role_scopes_param.insert(Method::GET, (vec![Role::ADMIN, Role::MANAGER], vec![]));
+            role_scopes_param_identity
+                .insert(Method::GET, (vec![Role::ADMIN, Role::MANAGER], vec![]));
         }
         Some(scopes) => {
             role_scopes_count.insert(
@@ -62,6 +68,10 @@ pub fn new_service(scope_path: &str, state: &State) -> Router {
                 (vec![Role::ADMIN, Role::MANAGER], scopes.clone()),
             );
             role_scopes_param.insert(
+                Method::GET,
+                (vec![Role::ADMIN, Role::MANAGER], scopes.clone()),
+            );
+            role_scopes_param_identity.insert(
                 Method::GET,
                 (vec![Role::ADMIN, Role::MANAGER], scopes.clone()),
             );
@@ -112,6 +122,16 @@ pub fn new_service(scope_path: &str, state: &State) -> Router {
                 "/list",
                 routing::get(api::get_admin_user_list)
                     .layer(AuthService::new(&state.model, role_scopes_list)),
+            )
+            .route(
+                "/identity",
+                routing::get(api::get_user_identity)
+                    .layer(AuthService::new(&state.model, role_scopes_identity)),
+            )
+            .route(
+                "/{user_id}/identity",
+                routing::get(api::get_admin_user_identity)
+                    .layer(AuthService::new(&state.model, role_scopes_param_identity)),
             )
             .route(
                 "/{user_id}",

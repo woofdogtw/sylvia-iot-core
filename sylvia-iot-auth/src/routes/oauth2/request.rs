@@ -40,6 +40,23 @@ pub struct PostLoginRequest {
     pub state: String,
 }
 
+#[derive(Deserialize)]
+pub struct PostSignUpRequest {
+    pub account: String,
+    pub password: String,
+    pub confirm: String,
+    pub name: Option<String>,
+    pub state: String,
+}
+
+#[derive(Deserialize)]
+pub struct GetOidcCallbackRequest {
+    pub code: Option<String>,
+    pub state: Option<String>,
+    pub error: Option<String>,
+    pub error_description: Option<String>,
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct AuthorizationRequest {
     response_type: String,
@@ -112,6 +129,21 @@ where
     }
 }
 
+impl<S> FromRequest<S> for GetOidcCallbackRequest
+where
+    S: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        reject_nul_query(&req)?;
+        match Query::<GetOidcCallbackRequest>::from_request(req, state).await {
+            Err(e) => Err(OAuth2Error::new_request(Some(e.to_string())).into_response()),
+            Ok(request) => Ok(request.0),
+        }
+    }
+}
+
 impl<S> FromRequest<S> for PostLoginRequest
 where
     Bytes: FromRequest<S>,
@@ -122,6 +154,22 @@ where
     async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
         let req = reject_nul_form(req, state).await?;
         match Form::<PostLoginRequest>::from_request(req, state).await {
+            Err(e) => Err(OAuth2Error::new_request(Some(e.to_string())).into_response()),
+            Ok(body) => Ok(body.0),
+        }
+    }
+}
+
+impl<S> FromRequest<S> for PostSignUpRequest
+where
+    Bytes: FromRequest<S>,
+    S: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let req = reject_nul_form(req, state).await?;
+        match Form::<PostSignUpRequest>::from_request(req, state).await {
             Err(e) => Err(OAuth2Error::new_request(Some(e.to_string())).into_response()),
             Ok(body) => Ok(body.0),
         }

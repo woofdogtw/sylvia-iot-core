@@ -6,17 +6,19 @@ use async_trait::async_trait;
 use sqlx::SqlitePool;
 
 use super::{
-    access_token, authorization_code, client, login_session, refresh_token,
+    access_token, authorization_code, client, login_session, oidc_state, refresh_token,
     sqlite::{
         access_token::Model as AccessTokenModel,
         authorization_code::Model as AuthorizationCodeModel,
         client::Model as ClientModel,
         conn::{self, Options},
         login_session::Model as LoginSessionModel,
+        oidc_state::Model as OidcStateModel,
         refresh_token::Model as RefreshTokenModel,
         user::Model as UserModel,
+        user_identity::Model as UserIdentityModel,
     },
-    user,
+    user, user_identity,
 };
 
 /// Pure SQLite model.
@@ -29,6 +31,8 @@ pub struct Model {
     authorization_code: Arc<AuthorizationCodeModel>,
     access_token: Arc<AccessTokenModel>,
     refresh_token: Arc<RefreshTokenModel>,
+    oidc_state: Arc<OidcStateModel>,
+    user_identity: Arc<UserIdentityModel>,
 }
 
 impl Model {
@@ -43,6 +47,8 @@ impl Model {
             authorization_code: Arc::new(AuthorizationCodeModel::new(conn.clone()).await?),
             access_token: Arc::new(AccessTokenModel::new(conn.clone()).await?),
             refresh_token: Arc::new(RefreshTokenModel::new(conn.clone()).await?),
+            oidc_state: Arc::new(OidcStateModel::new(conn.clone()).await?),
+            user_identity: Arc::new(UserIdentityModel::new(conn.clone()).await?),
         })
     }
 
@@ -81,5 +87,13 @@ impl super::Model for Model {
 
     fn refresh_token(&self) -> &dyn refresh_token::RefreshTokenModel {
         self.refresh_token.as_ref()
+    }
+
+    fn oidc_state(&self) -> &dyn oidc_state::OidcStateModel {
+        self.oidc_state.as_ref()
+    }
+
+    fn user_identity(&self) -> &dyn user_identity::UserIdentityModel {
+        self.user_identity.as_ref()
     }
 }

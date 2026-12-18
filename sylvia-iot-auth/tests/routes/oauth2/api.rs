@@ -16,13 +16,15 @@ use tower::ServiceExt;
 
 use sylvia_iot_auth::{
     libs::config::{
-        Config, Db as DbConfig, Login, MongoDb as MongoDbConfig, Sqlite as SqliteConfig,
+        Config, Db as DbConfig, Login, MongoDb as MongoDbConfig, SignUp, Sqlite as SqliteConfig,
     },
     models::{
         access_token::AccessToken,
         login_session::LoginSession,
         refresh_token::RefreshToken,
-        user::{QueryCond as UserQueryCond, Updates as UserUpdates},
+        user::{
+            ListQueryCond as UserListQueryCond, QueryCond as UserQueryCond, Updates as UserUpdates,
+        },
     },
     routes::{
         self,
@@ -47,6 +49,8 @@ const UNSUPPORTED_GRANT_TYPE: &'static str = "unsupported_grant_type";
 const UNSUPPORTED_RESPONSE_TYPE: &'static str = "unsupported_response_type";
 const ALLOW_VALUE: &'static str = "yes";
 const TOO_MANY_ATTEMPTS: &'static str = "Too many attempts";
+const TOO_MANY_PENDING: &'static str = "Too many accounts are waiting for verification";
+const SIGN_UP_LINK: &'static str = "/auth/oauth2/signup?state=";
 
 pub fn get_auth(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let state = context.state.borrow();
@@ -1351,6 +1355,12 @@ pub fn post_login_limit(context: &mut SpecContext<TestState>) -> Result<(), Stri
         StatusCode::TOO_MANY_REQUESTS,
         TOO_MANY_ATTEMPTS,
     )?;
+    // Spaces around the account are ignored.
+    login(
+        (" limit\t", "limit"),
+        StatusCode::TOO_MANY_REQUESTS,
+        TOO_MANY_ATTEMPTS,
+    )?;
     // Nonexistent accounts get the same response.
     for _ in 0..5 {
         login(("nobody", "wrong"), StatusCode::BAD_REQUEST, INVALID_AUTH)?;
@@ -1574,6 +1584,305 @@ pub fn unverified_cleanup(context: &mut SpecContext<TestState>) -> Result<(), St
         }
     }
     Ok(())
+}
+
+/// Test `GET /oauth2/signup` and `POST /oauth2/signup`.
+pub fn signup(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+    let routes_state = state.routes_state.as_ref().unwrap();
+    let model = routes_state.model.clone();
+
+    let params = request::GetAuthRequest {
+        response_type: "code".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        client_id: "public".to_string(),
+        scope: None,
+        state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
+    };
+    let login_state = serde_urlencoded::to_string(&params).unwrap();
+    let query = serde_urlencoded::to_string(&[("state", login_state.as_str())]).unwrap();
+
+    // Disabled by default: no link and no page.
+    let (status, body) = test_get_page(runtime, routes_state, "login", query.as_str())?;
+    expect(status).to_equal(StatusCode::OK)?;
+    expect_contains(&body, SIGN_UP_LINK, false)?;
+    let (status, _) = test_get_page(runtime, routes_state, "signup", query.as_str())?;
+    expect(status).to_equal(StatusCode::NOT_FOUND)?;
+
+    // Unverified users are limited by `maxPending`.
+    let cond = UserListQueryCond {
+        verified_at: Some(false),
+        ..Default::default()
+    };
+    let pending = match runtime.block_on(async { model.user().count(&cond).await }) {
+        Err(e) => return Err(format!("count user error: {}", e)),
+        Ok(count) => count,
+    };
+    let sign_up = SignUp {
+        enabled: Some(true),
+        expires: Some(3600),
+        max_pending: Some(pending + 1),
+        ip_max_attempts: Some(0),
+        ..Default::default()
+    };
+    let pending_state = new_signup_state(runtime, state, sign_up)?;
+    let (status, body) = test_get_page(runtime, &pending_state, "login", query.as_str())?;
+    expect(status).to_equal(StatusCode::OK)?;
+    // The link carries the encoded login state.
+    let link_query = match body.find(SIGN_UP_LINK) {
+        None => return Err("no sign-up link in the login page".to_string()),
+        Some(i) => {
+            let link = &body[i + SIGN_UP_LINK.len() - "state=".len()..];
+            match link.find('"') {
+                None => return Err("unterminated sign-up link".to_string()),
+                Some(end) => link[..end].to_string(),
+            }
+        }
+    };
+    let (status, body) = test_get_page(runtime, &pending_state, "signup", link_query.as_str())?;
+    expect(status).to_equal(StatusCode::OK)?;
+    expect_contains(&body, "name=\"confirm\"", true)?;
+    expect_contains(
+        &body,
+        format!("/auth/oauth2/login?{}", link_query).as_str(),
+        true,
+    )?;
+    let (status, _) = test_get_page(runtime, &pending_state, "signup", "state=")?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+
+    let signup = |state: &routes::State, form: (&str, &str, &str), login_state: &str| {
+        test_post_signup(
+            runtime,
+            state,
+            &[
+                ("account", form.0),
+                ("password", form.1),
+                ("confirm", form.2),
+                ("name", "Sign Up"),
+                ("state", login_state),
+            ],
+            "192.0.2.1:1234",
+            false,
+        )
+    };
+    let (status, _) = signup(&pending_state, ("signup1", "pass", "pass"), "")?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    let ls = login_state.as_str();
+    for (form, error) in [
+        (("-bad", "pass", "pass"), "The account must be"),
+        (("signup1", "", ""), "The password must not be empty"),
+        (("signup1", "pass", "pass2"), "The passwords do not match"),
+        (("USER", "pass", "pass"), "The account already exists"),
+    ] {
+        let (status, body) = signup(&pending_state, form, ls)?;
+        expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+        expect_contains(&body, error, true)?;
+    }
+    let (status, body) = signup(&pending_state, ("SignUp1", "pass", "pass"), ls)?;
+    expect(status).to_equal(StatusCode::OK)?;
+    expect_contains(&body, "Please wait for an administrator", true)?;
+    let user = get_user(runtime, routes_state, "signup1")?;
+    expect(user.verified_at.is_none()).to_equal(true)?;
+    let expired_at = match user.expired_at {
+        None => return Err("unverified user without expired_at".to_string()),
+        Some(expired_at) => expired_at,
+    };
+    let expires = expired_at.duration_since(Timestamp::now()).as_secs();
+    if expires <= 3500 || expires > 3600 {
+        return Err(format!("unexpected expiration: {} seconds", expires));
+    }
+    expect(user.roles.len()).to_equal(0)?;
+    expect(user.name.as_str()).to_equal("Sign Up")?;
+    test_post_login(
+        runtime,
+        routes_state,
+        Some(&params),
+        None,
+        ("signup1", "pass"),
+        StatusCode::BAD_REQUEST,
+        INVALID_AUTH,
+    )?;
+    let (status, body) = signup(&pending_state, ("signup2", "pass", "pass"), ls)?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    expect_contains(&body, TOO_MANY_PENDING, true)?;
+
+    // Verified users can log in immediately.
+    let sign_up = SignUp {
+        enabled: Some(true),
+        auto_verify: Some(true),
+        max_pending: Some(pending),
+        ip_max_attempts: Some(0),
+        ..Default::default()
+    };
+    let verify_state = new_signup_state(runtime, state, sign_up)?;
+    let (status, body) = signup(&verify_state, ("signup2", "pass", "pass"), ls)?;
+    expect(status).to_equal(StatusCode::OK)?;
+    expect_contains(&body, "Please log in", true)?;
+    let user = get_user(runtime, routes_state, "signup2")?;
+    expect(user.verified_at.is_some()).to_equal(true)?;
+    expect(user.expired_at.is_none()).to_equal(true)?;
+    test_post_login(
+        runtime,
+        routes_state,
+        Some(&params),
+        None,
+        (" signup2 ", "pass"),
+        StatusCode::FOUND,
+        "",
+    )?;
+
+    // JSON responses for programs.
+    let signup_json = |state: &routes::State, account: &str, confirm: &str| {
+        let form = [
+            ("account", account),
+            ("password", "pass"),
+            ("confirm", confirm),
+            ("state", ls),
+        ];
+        let (status, body) = test_post_signup(runtime, state, &form, "192.0.2.1:1234", true)?;
+        match serde_json::from_str::<serde_json::Value>(body.as_str()) {
+            Err(e) => Err(format!("JSON body error: {}, body: {}", e, body)),
+            Ok(body) => Ok((status, body)),
+        }
+    };
+    let (status, body) = signup_json(&verify_state, " SignUp3\t", "pass")?;
+    expect(status).to_equal(StatusCode::OK)?;
+    expect(body["data"]["verified"].as_bool()).to_equal(Some(true))?;
+    let user = get_user(runtime, routes_state, "signup3")?;
+    expect(body["data"]["userId"].as_str()).to_equal(Some(user.user_id.as_str()))?;
+    let (status, body) = signup_json(&verify_state, "signup4", "pass2")?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    expect(body["error"].as_str()).to_equal(Some(INVALID_REQUEST))?;
+    expect(body["error_description"].as_str()).to_equal(Some("The passwords do not match."))?;
+    let (status, body) = signup_json(&pending_state, "signup4", "pass")?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    expect(body["error"].as_str()).to_equal(Some("temporarily_unavailable"))?;
+    let sign_up = SignUp {
+        enabled: Some(true),
+        ..Default::default()
+    };
+    let unverified_state = new_signup_state(runtime, state, sign_up)?;
+    let (status, body) = signup_json(&unverified_state, "signup4", "pass")?;
+    expect(status).to_equal(StatusCode::OK)?;
+    expect(body["data"]["verified"].as_bool()).to_equal(Some(false))?;
+    let expires = match get_user(runtime, routes_state, "signup4")?.expired_at {
+        None => return Err("unverified user without expired_at".to_string()),
+        Some(expired_at) => expired_at.duration_since(Timestamp::now()).as_secs(),
+    };
+    if expires <= 3500 || expires > 3600 {
+        return Err(format!(
+            "unexpected default expiration: {} seconds",
+            expires
+        ));
+    }
+
+    // Missing form fields.
+    let form = [("account", "signup5"), ("password", "pass"), ("state", ls)];
+    let (status, _) = test_post_signup(runtime, &verify_state, &form, "192.0.2.1:1234", false)?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+
+    // The expiration time overflows.
+    let sign_up = SignUp {
+        enabled: Some(true),
+        expires: Some(u64::MAX),
+        ..Default::default()
+    };
+    let overflow_state = new_signup_state(runtime, state, sign_up)?;
+    let (status, _) = signup(&overflow_state, ("signup5", "pass", "pass"), ls)?;
+    expect(status).to_equal(StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    // Template rendering errors.
+    let template_path = std::env::temp_dir().join("signup-error.html");
+    if let Err(e) = std::fs::write(template_path.as_path(), "{{ scope_path | abs }}") {
+        return Err(format!("write template error: {}", e));
+    }
+    let conf = Config {
+        templates: Some(HashMap::from([(
+            "signup".to_string(),
+            template_path.to_str().unwrap().to_string(),
+        )])),
+        sign_up: Some(SignUp {
+            enabled: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let template_state = new_routes_state_conf(runtime, state, conf)?;
+    let (status, _) = test_get_page(runtime, &template_state, "signup", query.as_str())?;
+    let _ = std::fs::remove_file(template_path.as_path());
+    expect(status).to_equal(StatusCode::SERVICE_UNAVAILABLE)?;
+
+    for user_id in ["signup1", "signup2", "signup3", "signup4"] {
+        let user = get_user(runtime, routes_state, user_id)?;
+        if let Err(e) = runtime.block_on(async { model.user().del(&user.user_id).await }) {
+            return Err(format!("delete user error: {}", e));
+        }
+    }
+    Ok(())
+}
+
+/// Test limits of `POST /oauth2/signup`.
+pub fn signup_limit(context: &mut SpecContext<TestState>) -> Result<(), String> {
+    let state = context.state.borrow();
+    let state = state.get(STATE).unwrap();
+    let runtime = state.runtime.as_ref().unwrap();
+
+    let params = request::GetAuthRequest {
+        response_type: "code".to_string(),
+        redirect_uri: crate::TEST_REDIRECT_URI.to_string(),
+        client_id: "public".to_string(),
+        scope: None,
+        state: None,
+        code_challenge: Some(crate::TEST_CODE_CHALLENGE.to_string()),
+        code_challenge_method: Some("S256".to_string()),
+    };
+    let login_state = serde_urlencoded::to_string(&params).unwrap();
+    let signup = |state: &routes::State, peer: &str| {
+        let form = [
+            ("account", "-bad"),
+            ("password", "pass"),
+            ("confirm", "pass"),
+            ("state", login_state.as_str()),
+        ];
+        test_post_signup(runtime, state, &form, peer, false)
+    };
+
+    // One IP address.
+    let sign_up = SignUp {
+        enabled: Some(true),
+        ip_max_attempts: Some(2),
+        max_attempts: Some(0),
+        ..Default::default()
+    };
+    let ip_state = new_signup_state(runtime, state, sign_up)?;
+    for _ in 0..2 {
+        let (status, _) = signup(&ip_state, "192.0.2.1:1234")?;
+        expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    }
+    let (status, body) = signup(&ip_state, "192.0.2.1:1235")?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)?;
+    expect_contains(&body, TOO_MANY_ATTEMPTS, true)?;
+    let (status, _) = signup(&ip_state, "192.0.2.2:1234")?;
+    expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+
+    // All IP addresses.
+    let sign_up = SignUp {
+        enabled: Some(true),
+        ip_max_attempts: Some(0),
+        max_attempts: Some(2),
+        ..Default::default()
+    };
+    let all_state = new_signup_state(runtime, state, sign_up)?;
+    for peer in ["192.0.2.1:1234", "192.0.2.2:1234"] {
+        let (status, _) = signup(&all_state, peer)?;
+        expect(status).to_equal(StatusCode::BAD_REQUEST)?;
+    }
+    let (status, _) = signup(&all_state, "192.0.2.3:1234")?;
+    expect(status).to_equal(StatusCode::TOO_MANY_REQUESTS)
 }
 
 pub fn post_token(context: &mut SpecContext<TestState>) -> Result<(), String> {
@@ -2990,6 +3299,30 @@ fn new_routes_state(
     state: &TestState,
     login: Login,
 ) -> Result<routes::State, String> {
+    let conf = Config {
+        login: Some(login),
+        ..Default::default()
+    };
+    new_routes_state_conf(runtime, state, conf)
+}
+
+fn new_signup_state(
+    runtime: &Runtime,
+    state: &TestState,
+    sign_up: SignUp,
+) -> Result<routes::State, String> {
+    let conf = Config {
+        sign_up: Some(sign_up),
+        ..Default::default()
+    };
+    new_routes_state_conf(runtime, state, conf)
+}
+
+fn new_routes_state_conf(
+    runtime: &Runtime,
+    state: &TestState,
+    conf: Config,
+) -> Result<routes::State, String> {
     let mut sqlite_path = std::env::temp_dir();
     sqlite_path.push(crate::TEST_SQLITE_PATH);
     let conf = Config {
@@ -3007,12 +3340,99 @@ fn new_routes_state(
                 path: Some(sqlite_path.to_str().unwrap().to_string()),
             }),
         }),
-        login: Some(login),
-        ..Default::default()
+        ..conf
     };
     match runtime.block_on(async { routes::new_state("/auth", &conf).await }) {
         Err(e) => Err(format!("create route state error: {}", e)),
         Ok(state) => Ok(state),
+    }
+}
+
+/// Returns the status code and the body of `GET /auth/oauth2/{page}?{query}`.
+fn test_get_page(
+    runtime: &Runtime,
+    state: &routes::State,
+    page: &str,
+    query: &str,
+) -> Result<(StatusCode, String), String> {
+    let app = Router::new().merge(routes::new_service(&state));
+    let req = match Request::builder()
+        .method(Method::GET)
+        .uri(format!("/auth/oauth2/{}?{}", page, query))
+        .body(Body::empty())
+    {
+        Err(e) => return Err(format!("build request error: {}", e)),
+        Ok(req) => req,
+    };
+    read_response(runtime, app, req)
+}
+
+/// Returns the status code and the body of `POST /auth/oauth2/signup`.
+fn test_post_signup(
+    runtime: &Runtime,
+    state: &routes::State,
+    form: &[(&str, &str)],
+    peer: &str,
+    json: bool,
+) -> Result<(StatusCode, String), String> {
+    let app = Router::new().merge(routes::new_service(&state));
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri("/auth/oauth2/signup")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+    if json {
+        builder = builder.header(header::ACCEPT, "application/json, text/plain");
+    }
+    let req = match builder.body(Body::from(serde_urlencoded::to_string(form).unwrap())) {
+        Err(e) => return Err(format!("build request error: {}", e)),
+        Ok(req) => req,
+    };
+    read_response(runtime, app, req)
+}
+
+fn read_response(
+    runtime: &Runtime,
+    app: Router,
+    req: Request,
+) -> Result<(StatusCode, String), String> {
+    runtime.block_on(async {
+        let resp = match app.oneshot(req).await {
+            Err(e) => return Err(format!("request error: {}", e)),
+            Ok(resp) => resp,
+        };
+        let status = resp.status();
+        match axum::body::to_bytes(resp.into_body(), usize::MAX).await {
+            Err(e) => Err(format!("read body error: {}", e)),
+            Ok(body) => Ok((status, String::from_utf8_lossy(&body).to_string())),
+        }
+    })
+}
+
+fn get_user(
+    runtime: &Runtime,
+    state: &routes::State,
+    account: &str,
+) -> Result<sylvia_iot_auth::models::user::User, String> {
+    let cond = UserQueryCond {
+        user_id: None,
+        account: Some(account),
+    };
+    match runtime.block_on(async { state.model.user().get(&cond).await }) {
+        Err(e) => Err(format!("get user error: {}", e)),
+        Ok(None) => Err(format!("user {} not found", account)),
+        Ok(Some(user)) => Ok(user),
+    }
+}
+
+/// To check whether the page contains the text.
+fn expect_contains(body: &str, text: &str, contains: bool) -> Result<(), String> {
+    match body.contains(text) == contains {
+        false => Err(format!(
+            "contains {} not {}, body: {}",
+            text, contains, body
+        )),
+        true => Ok(()),
     }
 }
 

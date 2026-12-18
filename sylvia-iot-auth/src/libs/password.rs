@@ -55,6 +55,8 @@ pub async fn verify(
         Err(e) => return Err(format!("acquire hash permit error: {}", e)),
         Ok(permit) => permit,
     };
+    // Users without passwords (empty hashes) verify with the dummy hash too.
+    let user = user.filter(|(_, hash)| !hash.is_empty());
     let result = task::spawn_blocking(move || match user {
         None => {
             let _ = strings::password_verify(password.as_str(), "", DUMMY_HASH.as_str());

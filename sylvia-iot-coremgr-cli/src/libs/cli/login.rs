@@ -2,7 +2,7 @@ use std::error::Error as StdError;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use clap::{Arg, ArgMatches, Command};
-use reqwest::{ClientBuilder, Method, Response, StatusCode, header, redirect::Policy};
+use reqwest::{Client, ClientBuilder, Method, Response, StatusCode, header, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json;
 use serde_urlencoded;
@@ -93,17 +93,12 @@ pub async fn run(conf: &Config, args: &ArgMatches) -> Result<Option<()>, Box<dyn
     Ok(Some(()))
 }
 
-/// Log-in and get access token from account and password.
-async fn login(account: &str, password: &str, config: &Config) -> Result<AccessToken, ErrResp> {
-    let client = match ClientBuilder::new().redirect(Policy::none()).build() {
-        Err(e) => {
-            let msg = format!("[auth] create client error: {}", e);
-            return Err(ErrResp::ErrRsc(Some(msg)));
-        }
-        Ok(client) => client,
-    };
-    let code_verifier = strings::randomstring(CODE_VERIFIER_LEN);
-    let code_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
+/// Starts the authorization code grant flow and returns the login state.
+pub(super) async fn get_login_state(
+    client: &Client,
+    config: &Config,
+    code_challenge: &str,
+) -> Result<String, ErrResp> {
     let uri = format!(
         "{}/oauth2/auth?response_type=code&redirect_uri={}&client_id={}\
          &code_challenge={}&code_challenge_method=S256",
@@ -135,7 +130,7 @@ async fn login(account: &str, password: &str, config: &Config) -> Result<AccessT
         let msg = format!("[auth] unexpected status: {}, body: {}", status_code, body);
         return Err(ErrResp::ErrIntMsg(Some(msg)));
     }
-    let state = match read_location(&resp) {
+    match read_location(&resp) {
         Err(e) => {
             let msg = format!("[auth] response location header error: {}", e);
             return Err(ErrResp::ErrIntMsg(Some(msg)));
@@ -148,12 +143,26 @@ async fn login(account: &str, password: &str, config: &Config) -> Result<AccessT
             Some(query) => match serde_urlencoded::from_str::<GetAuthResponse>(query) {
                 Err(e) => {
                     let msg = format!("[auth] response location format error: {}", e);
-                    return Err(ErrResp::ErrIntMsg(Some(msg)));
+                    Err(ErrResp::ErrIntMsg(Some(msg)))
                 }
-                Ok(req) => req.state,
+                Ok(req) => Ok(req.state),
             },
         },
+    }
+}
+
+/// Log-in and get access token from account and password.
+async fn login(account: &str, password: &str, config: &Config) -> Result<AccessToken, ErrResp> {
+    let client = match ClientBuilder::new().redirect(Policy::none()).build() {
+        Err(e) => {
+            let msg = format!("[auth] create client error: {}", e);
+            return Err(ErrResp::ErrRsc(Some(msg)));
+        }
+        Ok(client) => client,
     };
+    let code_verifier = strings::randomstring(CODE_VERIFIER_LEN);
+    let code_challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()));
+    let state = get_login_state(&client, config, code_challenge.as_str()).await?;
 
     let uri = format!("{}/oauth2/login", config.auth);
     let body = PostLoginRequest {
