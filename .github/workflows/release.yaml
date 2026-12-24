@@ -11,6 +11,7 @@ on:
 env:
   GHR_VER: v0.18.6
   BIN_DIR: dist
+  LLVM_MINGW_VER: "20261215"
   SBOM_VER: v0.10.0
   SBOM_DIR: sbom
 jobs:
@@ -75,6 +76,11 @@ jobs:
             target: x86_64-pc-windows-gnu
             builder: cargo
             windows: true
+          - arch: arm64-windows
+            target: aarch64-pc-windows-gnullvm
+            builder: cargo
+            windows: true
+            llvm: true
     steps:
       - name: Install tools
         if: ${{ !matrix.windows }}
@@ -88,6 +94,11 @@ jobs:
           sudo apt update
           sudo apt -y install mingw-w64 nasm wine64 zip
           rustup target add ${{ matrix.target }}
+      - name: Install llvm-mingw
+        if: ${{ matrix.llvm }}
+        run: |
+          curl -fsSL https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VER}/llvm-mingw-${LLVM_MINGW_VER}-ucrt-ubuntu-22.04-x86_64.tar.xz | tar xJ -C ${RUNNER_TEMP}
+          echo "${RUNNER_TEMP}/llvm-mingw-${LLVM_MINGW_VER}-ucrt-ubuntu-22.04-x86_64/bin" >> ${GITHUB_PATH}
       - name: Check out repository
         uses: actions/checkout@v7
       - name: Build general-mq
@@ -132,8 +143,17 @@ jobs:
           BINARIES="sylvia-iot-auth sylvia-iot-broker sylvia-iot-coremgr sylvia-iot-coremgr-cli sylvia-iot-data sylvia-iot-core"
           for BIN in $BINARIES; do
             echo "Packing $BIN for ${{ matrix.arch }}"
-            wine64 target/${{ matrix.target }}/release/$BIN.exe --version
-            zip -j -9 ${BIN_DIR}/${BIN}-${{ matrix.arch }}.zip target/${{ matrix.target }}/release/$BIN.exe
+            EXE=target/${{ matrix.target }}/release/$BIN.exe
+            if ${{ matrix.llvm == true }}; then
+              # Wine cannot run ARM64, so check the machine type and the MinGW runtime DLLs instead.
+              llvm-readobj --file-headers $EXE | grep IMAGE_FILE_MACHINE_ARM64
+              if llvm-readobj --coff-imports $EXE | grep -iE 'Name: (libunwind|libc\+\+|libwinpthread)'; then
+                exit 1
+              fi
+            else
+              wine64 $EXE --version
+            fi
+            zip -j -9 ${BIN_DIR}/${BIN}-${{ matrix.arch }}.zip $EXE
           done
       - name: Upload assets
         uses: actions/upload-artifact@v7

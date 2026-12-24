@@ -18,6 +18,18 @@ echo -e "[target.x86_64-pc-windows-gnu]\nlinker = \"/usr/bin/x86_64-w64-mingw32-
 cargo build --target=x86_64-pc-windows-gnu -p sylvia-iot-coremgr
 ```
 
+## Windows 11 ARM64
+
+> 正式發布的 Windows ARM64 可執行檔也是以這個方式編譯。
+
+下載 [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases)（`ucrt-ubuntu-22.04-x86_64` 套件）並將 `bin` 目錄加到 `PATH`。
+
+```shell
+rustup target add aarch64-pc-windows-gnullvm
+export PATH=/path/to/llvm-mingw/bin:$PATH
+cargo build --target=aarch64-pc-windows-gnullvm -p sylvia-iot-coremgr
+```
+
 ## Raspberry Pi OS 64-bit
 
 ```shell

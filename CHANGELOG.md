@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Windows ARM64 binaries**: Release ARM64 Windows binaries of `sylvia-iot-auth`, `sylvia-iot-broker`, `sylvia-iot-coremgr`, `sylvia-iot-coremgr-cli`, `sylvia-iot-data` and `sylvia-iot-core` as `{name}-arm64-windows.zip`.
+  - Binaries target `aarch64-pc-windows-gnullvm`, are cross-compiled with llvm-mingw and depend only on system DLLs.
+  - CI checks that all packages except `sylvia-router` build for Windows ARM64.
+
 ## 0.6.1 - 2026-12-18
 
 ### Added

@@ -8,6 +8,7 @@ on:
       - main
 env:
   GRCOV_VER: v0.10.9
+  LLVM_MINGW_VER: "20261215"
   MDBOOK_VER: v0.5.4
 jobs:
   general-mq:
@@ -461,16 +462,27 @@ jobs:
         run: cargo build -p $PROJ
 
   windows:
-    name: Check Windows build
+    name: Check Windows build (${{ matrix.target }})
     runs-on: ubuntu-26.04
     env:
-      TARGET: x86_64-pc-windows-gnu
+      TARGET: ${{ matrix.target }}
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-pc-windows-gnu
+          - target: aarch64-pc-windows-gnullvm
+            llvm: true
     steps:
       - name: Install tools
         run: |
           sudo apt update
           sudo apt -y install mingw-w64 nasm
           rustup target add $TARGET
+      - name: Install llvm-mingw
+        if: ${{ matrix.llvm }}
+        run: |
+          curl -fsSL https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VER}/llvm-mingw-${LLVM_MINGW_VER}-ucrt-ubuntu-22.04-x86_64.tar.xz | tar xJ -C ${RUNNER_TEMP}
+          echo "${RUNNER_TEMP}/llvm-mingw-${LLVM_MINGW_VER}-ucrt-ubuntu-22.04-x86_64/bin" >> ${GITHUB_PATH}
       - name: Check out repository
         uses: actions/checkout@v7
       # The router depends on Linux network management.
