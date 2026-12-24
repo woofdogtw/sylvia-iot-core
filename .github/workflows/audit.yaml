@@ -1,0 +1,55 @@
+name: Audit release
+# Checks the SBOMs and the Docker images of the latest release for security advisories every day.
+# Advisories fail the job so that GitHub sends a notification email.
+on:
+  schedule:
+    - cron: "10 0 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/audit.yaml
+      - .github/workflows/files/audit/**
+permissions:
+  contents: read
+env:
+  OSV_SCANNER_VER: v2.8.1
+  TRIVY_VER: 0.77.0
+jobs:
+  audit:
+    name: Audit the latest release
+    runs-on: ubuntu-26.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Install tools
+        run: |
+          mkdir -p ~/bin
+          echo ~/bin >> $GITHUB_PATH
+          cd ${{ runner.temp }}
+          gh release download ${OSV_SCANNER_VER} -R google/osv-scanner \
+            -p osv-scanner_linux_amd64 -p osv-scanner_SHA256SUMS
+          grep ' osv-scanner_linux_amd64$' osv-scanner_SHA256SUMS | sha256sum -c
+          install -m 755 osv-scanner_linux_amd64 ~/bin/osv-scanner
+          FILE=trivy_${TRIVY_VER}_Linux-64bit.tar.gz
+          gh release download v${TRIVY_VER} -R aquasecurity/trivy \
+            -p ${FILE} -p trivy_${TRIVY_VER}_checksums.txt
+          grep " ${FILE}$" trivy_${TRIVY_VER}_checksums.txt | sha256sum -c
+          tar xzf ${FILE} -C ~/bin trivy
+      - name: Audit
+        run: |
+          .github/workflows/files/audit/audit.sh ${{ runner.temp }}/audit
+          cat ${{ runner.temp }}/audit/report.md >> $GITHUB_STEP_SUMMARY
+      - name: Check advisories
+        run: |
+          if [ ! -f ${{ runner.temp }}/audit/advisories ]; then
+            exit 0
+          fi
+          # Pull requests only check the scripts.
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "::warning::$(cat ${{ runner.temp }}/audit/title.txt)"
+            exit 0
+          fi
+          echo "::error::$(cat ${{ runner.temp }}/audit/title.txt)"
+          exit 1
