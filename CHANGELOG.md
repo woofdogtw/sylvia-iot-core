@@ -7,6 +7,10 @@
 - **Windows ARM64 binaries**: Release ARM64 Windows binaries of `sylvia-iot-auth`, `sylvia-iot-broker`, `sylvia-iot-coremgr`, `sylvia-iot-coremgr-cli`, `sylvia-iot-data` and `sylvia-iot-core` as `{name}-arm64-windows.zip`.
   - Binaries target `aarch64-pc-windows-gnullvm`, are cross-compiled with llvm-mingw and depend only on system DLLs.
   - CI checks that all packages except `sylvia-router` build for Windows ARM64.
+- **Microsoft accounts**: Users can log in with Microsoft Entra ID accounts, including multi-tenant applications.
+  - **sylvia-iot-auth**: OIDC issuers with the `{tenantid}` template such as `https://login.microsoftonline.com/organizations/v2.0` are accepted. The `iss` claim must be the template with the `tid` claim.
+  - **sylvia-iot-auth**: Emails are also verified by the `xms_edov` claim. Boolean claims accept `1` and `"1"` such as `"xms_edov": "1"` of Entra ID.
+  - **sylvia-iot-auth**: Client credentials that need URL encoding are sent in the request body when the provider supports `client_secret_post`.
 
 ## 0.6.1 - 2026-12-18
 

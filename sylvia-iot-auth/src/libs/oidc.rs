@@ -67,6 +67,8 @@ struct Metadata {
     jwks_uri: String,
     #[serde(default)]
     id_token_signing_alg_values_supported: Vec<String>,
+    #[serde(default)]
+    token_endpoint_auth_methods_supported: Vec<String>,
 }
 
 /// The token response.
@@ -82,15 +84,21 @@ struct ErrorResponse {
     error_description: Option<String>,
 }
 
-/// The ID token claims to use. `exp`, `iss` and `aud` are validated by [`Validation`].
+/// The ID token claims to use. `exp` and `aud` are validated by [`Validation`].
 #[derive(Deserialize)]
 struct Claims {
+    iss: String,
     sub: String,
     nonce: Option<String>,
     azp: Option<String>,
     email: Option<String>,
     #[serde(default, deserialize_with = "bool_or_string")]
     email_verified: bool,
+    /// Microsoft Entra ID: the tenant ID.
+    tid: Option<String>,
+    /// Microsoft Entra ID: the email domain is verified by the tenant.
+    #[serde(default, deserialize_with = "bool_or_string")]
+    xms_edov: bool,
     name: Option<String>,
 }
 
@@ -107,6 +115,8 @@ const ALGORITHMS: &'static [Algorithm] = &[
     Algorithm::EdDSA,
 ];
 const SCOPE: &'static str = "openid email profile";
+/// The issuer template of multi-tenant Microsoft Entra ID.
+const TENANT_ID: &'static str = "{tenantid}";
 const JWKS_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 const LEEWAY: u64 = 60;
 
@@ -216,9 +226,7 @@ impl Provider {
         nonce: &str,
     ) -> Result<Identity, Error> {
         let metadata = self.metadata().await?;
-        let id_token = self
-            .exchange(metadata.token_endpoint.as_str(), code, code_verifier)
-            .await?;
+        let id_token = self.exchange(&metadata, code, code_verifier).await?;
         let claims = self.verify(&metadata, id_token.as_str()).await?;
         if claims.nonce.as_deref() != Some(nonce) {
             return Err(Error::Invalid("nonce mismatch".to_string()));
@@ -231,7 +239,7 @@ impl Provider {
         }
         Ok(Identity {
             subject: claims.sub,
-            email: match claims.email_verified {
+            email: match claims.email_verified || claims.xms_edov {
                 false => None,
                 true => claims.email.map(|email| email.to_lowercase()),
             },
@@ -254,7 +262,7 @@ impl Provider {
             self.issuer.trim_end_matches('/')
         );
         let metadata: Metadata = self.get_json(uri.as_str()).await?;
-        if metadata.issuer.trim_end_matches('/') != self.issuer.trim_end_matches('/') {
+        if !issuer_matches(metadata.issuer.as_str(), self.issuer.as_str()) {
             return Err(Error::Unavailable(format!(
                 "issuer mismatch: {}",
                 metadata.issuer
@@ -293,25 +301,39 @@ impl Provider {
     /// To exchange the authorization code for the ID token.
     async fn exchange(
         &self,
-        token_endpoint: &str,
+        metadata: &Metadata,
         code: &str,
         code_verifier: &str,
     ) -> Result<String, Error> {
-        let body = form_urlencoded::Serializer::new(String::new())
-            .append_pair("grant_type", "authorization_code")
-            .append_pair("code", code)
-            .append_pair("redirect_uri", self.redirect_uri.as_str())
-            .append_pair("code_verifier", code_verifier)
-            .finish();
         // Client credentials are form-encoded before HTTP Basic authentication (RFC 6749 2.3.1).
         let client_id: String =
             form_urlencoded::byte_serialize(self.client_id.as_bytes()).collect();
         let client_secret: String =
             form_urlencoded::byte_serialize(self.client_secret.as_bytes()).collect();
-        let resp = match self
-            .client
-            .post(token_endpoint)
-            .basic_auth(client_id, Some(client_secret))
+        // Some providers do not decode them, so send encoded ones in the body if supported.
+        let encoded = client_id != self.client_id || client_secret != self.client_secret;
+        let post = encoded
+            && metadata
+                .token_endpoint_auth_methods_supported
+                .iter()
+                .any(|m| m == "client_secret_post");
+        let body = {
+            let mut body = form_urlencoded::Serializer::new(String::new());
+            body.append_pair("grant_type", "authorization_code")
+                .append_pair("code", code)
+                .append_pair("redirect_uri", self.redirect_uri.as_str())
+                .append_pair("code_verifier", code_verifier);
+            if post {
+                body.append_pair("client_id", self.client_id.as_str())
+                    .append_pair("client_secret", self.client_secret.as_str());
+            }
+            body.finish()
+        };
+        let mut req = self.client.post(metadata.token_endpoint.as_str());
+        if !post {
+            req = req.basic_auth(client_id, Some(client_secret));
+        }
+        let resp = match req
             .header(
                 reqwest::header::CONTENT_TYPE,
                 "application/x-www-form-urlencoded",
@@ -350,7 +372,8 @@ impl Provider {
         }
     }
 
-    /// To verify the ID token signature, `exp`, `iss` and `aud`.
+    /// To verify the ID token signature, `exp`, `iss` and `aud`. The `{tenantid}` of the issuer
+    /// template is replaced with the `tid` claim.
     async fn verify(&self, metadata: &Metadata, id_token: &str) -> Result<Claims, Error> {
         let header = match decode_header(id_token) {
             Err(e) => return Err(Error::Invalid(format!("ID token header error: {}", e))),
@@ -365,8 +388,11 @@ impl Provider {
         if !ALGORITHMS.contains(&alg) || !supported {
             return Err(Error::Invalid(format!("unsupported algorithm {:?}", alg)));
         }
+        let template = metadata.issuer.contains(TENANT_ID);
         let mut validation = Validation::new(alg);
-        validation.set_issuer(&[metadata.issuer.as_str()]);
+        if !template {
+            validation.set_issuer(&[metadata.issuer.as_str()]);
+        }
         validation.set_audience(&[self.client_id.as_str()]);
         validation.set_required_spec_claims(&["exp", "iss", "aud", "sub"]);
         validation.leeway = LEEWAY;
@@ -386,10 +412,24 @@ impl Provider {
                 }
                 Ok(key) => key,
             };
-            match decode::<Claims>(id_token, &key, &validation) {
-                Err(e) => last_err = e.to_string(),
-                Ok(data) => return Ok(data.claims),
+            let claims = match decode::<Claims>(id_token, &key, &validation) {
+                Err(e) => {
+                    last_err = e.to_string();
+                    continue;
+                }
+                Ok(data) => data.claims,
+            };
+            if template {
+                let issuer = claims
+                    .tid
+                    .as_deref()
+                    .filter(|tid| is_tenant(tid))
+                    .map(|tid| metadata.issuer.replace(TENANT_ID, tid));
+                if issuer.as_deref() != Some(claims.iss.as_str()) {
+                    return Err(Error::Invalid("issuer mismatch".to_string()));
+                }
             }
+            return Ok(claims);
         }
         Err(Error::Invalid(format!("ID token error: {}", last_err)))
     }
@@ -431,21 +471,45 @@ impl std::fmt::Display for Error {
     }
 }
 
+/// To check if the configured issuer matches the discovered issuer. The `{tenantid}` template
+/// matches one tenant segment such as `organizations` or `common`.
+fn issuer_matches(discovered: &str, configured: &str) -> bool {
+    let discovered = discovered.trim_end_matches('/');
+    let configured = configured.trim_end_matches('/');
+    match discovered.split_once(TENANT_ID) {
+        None => discovered == configured,
+        Some((prefix, suffix)) => configured
+            .strip_prefix(prefix)
+            .and_then(|tenant| tenant.strip_suffix(suffix))
+            .is_some_and(is_tenant),
+    }
+}
+
+/// To check if the value is a tenant ID or name without path characters.
+fn is_tenant(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'.')
+}
+
 /// To get the PKCE S256 code challenge.
 fn code_challenge(code_verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(code_verifier.as_bytes()))
 }
 
-/// To accept `email_verified` as a boolean or a string.
+/// To accept boolean claims as booleans, numbers or strings such as `"true"` and `"1"`.
 fn bool_or_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Value {
         Bool(bool),
+        Number(i64),
         String(String),
     }
     Ok(match Value::deserialize(deserializer)? {
         Value::Bool(value) => value,
-        Value::String(value) => value == "true",
+        Value::Number(value) => value == 1,
+        Value::String(value) => value == "true" || value == "1",
     })
 }
