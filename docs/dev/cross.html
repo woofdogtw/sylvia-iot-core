@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "rust";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fcab0bd7.js";
+            window.path_to_searchindex_js = "../searchindex-dbf58e6d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-1b1d87f7.js"></script>
@@ -192,6 +192,16 @@ executable should also be executable on Windows 11.</p>
 sudo apt -y install mingw-w64
 echo -e "[target.x86_64-pc-windows-gnu]\nlinker = \"/usr/bin/x86_64-w64-mingw32-gcc\"\nar = \"/usr/bin/x86_64-w64-mingw32-ar\"\n" &gt;&gt; ~/.cargo/config.toml
 cargo build --target=x86_64-pc-windows-gnu -p sylvia-iot-coremgr
+</code></pre>
+<h2 id="windows-11-arm64"><a class="header" href="#windows-11-arm64">Windows 11 ARM64</a></h2>
+<blockquote>
+<p>The Windows ARM64 binaries of the releases are also built in this way.</p>
+</blockquote>
+<p>Download <a href="https://github.com/mstorsjo/llvm-mingw/releases">llvm-mingw</a> (the
+<code>ucrt-ubuntu-22.04-x86_64</code> package) and add its <code>bin</code> directory to <code>PATH</code>.</p>
+<pre><code class="language-shell">rustup target add aarch64-pc-windows-gnullvm
+export PATH=/path/to/llvm-mingw/bin:$PATH
+cargo build --target=aarch64-pc-windows-gnullvm -p sylvia-iot-coremgr
 </code></pre>
 <h2 id="raspberry-pi-os-64-bit"><a class="header" href="#raspberry-pi-os-64-bit">Raspberry Pi OS 64-bit</a></h2>
 <pre><code class="language-shell">rustup target add aarch64-unknown-linux-gnu

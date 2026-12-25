@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "rust";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-fcab0bd7.js";
+            window.path_to_searchindex_js = "../searchindex-dbf58e6d.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-1b1d87f7.js"></script>
@@ -383,6 +383,13 @@ The login page shows a “Log in with {name}” button for each provider.</li>
 <code>SCHEME://SERVER_HOST/auth/oauth2/oidc/{id}/callback</code>, and set the same <code>redirectUri</code>. For
 Google, the <code>issuer</code> is <code>https://accounts.google.com</code>, and the redirect URI must use HTTPS
 and a public domain name.</li>
+<li>For Microsoft Entra ID, register a <strong>Web</strong> platform redirect URI and a client secret, and add
+the optional claims <code>email</code> and <code>xms_edov</code> to the ID token in <strong>Token configuration</strong>. The
+<code>issuer</code> is <code>https://login.microsoftonline.com/{tenant ID}/v2.0</code> for one organization, or
+<code>https://login.microsoftonline.com/organizations/v2.0</code> for all organizations (multi-tenant
+applications). The <code>tid</code> claim of the ID token must match its issuer. The email is verified
+when <code>xms_edov</code> is <strong>true</strong>, which means the tenant verified the email domain. Use
+<code>allowedDomains</code> to accept the domains of your organizations only.</li>
 <li>Users are identified by the <code>sub</code> claim of the provider. When an external account logs in for
 the first time and <code>autoCreate</code> is <strong>true</strong>, a verified user is created with the verified email
 (in lowercase) as the account, the <code>name</code> claim as the name, no roles and no password.</li>
@@ -397,11 +404,14 @@ someone else.</li>
 <li>The server connects to the provider to discover endpoints, get keys and exchange codes, with
 the system CA certificates. Redirections to providers of one IP address are limited by
 <code>login.ipMaxAttempts</code>.</li>
+<li>The client ID and secret are sent with HTTP Basic authentication. When they need URL encoding,
+such as secrets with <code>~</code>, they are sent in the request body if the provider supports
+<code>client_secret_post</code>.</li>
 <li>Both command-line parameters and environment variables should use JSON strings. For example:</li>
 </ul>
 </li>
 </ul>
-<pre><code>        --auth.oidc='{"google":{"name":"Google","issuer":"https://accounts.google.com","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/google/callback","allowedDomains":["gmail.com"]}}'
+<pre><code>        --auth.oidc='{"google":{"name":"Google","issuer":"https://accounts.google.com","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/google/callback","allowedDomains":["gmail.com"]},"microsoft":{"name":"Microsoft","issuer":"https://login.microsoftonline.com/organizations/v2.0","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/microsoft/callback","allowedDomains":["example.com"]}}'
 </code></pre>
 <ul>
 <li>Trusted proxies:
