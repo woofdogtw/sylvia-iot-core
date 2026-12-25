@@ -11,7 +11,10 @@ on:
 env:
   GHR_VER: v0.18.6
   BIN_DIR: dist
+  LLVM_MINGW_VER: "20261215"
   SBOM_VER: v0.10.0
+  CYCLONEDX_VER: "0.5.10"
+  CYCLONEDX_SPEC: "1.6"
   SBOM_DIR: sbom
 jobs:
   crates:
@@ -75,6 +78,11 @@ jobs:
             target: x86_64-pc-windows-gnu
             builder: cargo
             windows: true
+          - arch: arm64-windows
+            target: aarch64-pc-windows-gnullvm
+            builder: cargo
+            windows: true
+            llvm: true
     steps:
       - name: Install tools
         if: ${{ !matrix.windows }}
@@ -88,6 +96,11 @@ jobs:
           sudo apt update
           sudo apt -y install mingw-w64 nasm wine64 zip
           rustup target add ${{ matrix.target }}
+      - name: Install llvm-mingw
+        if: ${{ matrix.llvm }}
+        run: |
+          curl -fsSL https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VER}/llvm-mingw-${LLVM_MINGW_VER}-ucrt-ubuntu-22.04-x86_64.tar.xz | tar xJ -C ${RUNNER_TEMP}
+          echo "${RUNNER_TEMP}/llvm-mingw-${LLVM_MINGW_VER}-ucrt-ubuntu-22.04-x86_64/bin" >> ${GITHUB_PATH}
       - name: Check out repository
         uses: actions/checkout@v7
       - name: Build general-mq
@@ -132,8 +145,17 @@ jobs:
           BINARIES="sylvia-iot-auth sylvia-iot-broker sylvia-iot-coremgr sylvia-iot-coremgr-cli sylvia-iot-data sylvia-iot-core"
           for BIN in $BINARIES; do
             echo "Packing $BIN for ${{ matrix.arch }}"
-            wine64 target/${{ matrix.target }}/release/$BIN.exe --version
-            zip -j -9 ${BIN_DIR}/${BIN}-${{ matrix.arch }}.zip target/${{ matrix.target }}/release/$BIN.exe
+            EXE=target/${{ matrix.target }}/release/$BIN.exe
+            if ${{ matrix.llvm == true }}; then
+              # Wine cannot run ARM64, so check the machine type and the MinGW runtime DLLs instead.
+              llvm-readobj --file-headers $EXE | grep IMAGE_FILE_MACHINE_ARM64
+              if llvm-readobj --coff-imports $EXE | grep -iE 'Name: (libunwind|libc\+\+|libwinpthread)'; then
+                exit 1
+              fi
+            else
+              wine64 $EXE --version
+            fi
+            zip -j -9 ${BIN_DIR}/${BIN}-${{ matrix.arch }}.zip $EXE
           done
       - name: Upload assets
         uses: actions/upload-artifact@v7
@@ -162,21 +184,26 @@ jobs:
       - name: Prepare SBOM
         run: |
           mkdir -p ${SBOM_DIR}
-          curl -kLo cargo-sbom https://github.com/psastras/sbom-rs/releases/download/cargo-sbom-${SBOM_VER}/cargo-sbom-x86_64-unknown-linux-gnu
+          curl -fsSLo cargo-sbom https://github.com/psastras/sbom-rs/releases/download/cargo-sbom-${SBOM_VER}/cargo-sbom-x86_64-unknown-linux-gnu
           chmod +x cargo-sbom
+          FILE=cargo-cyclonedx-x86_64-unknown-linux-gnu.tar.xz
+          URL=https://github.com/CycloneDX/cyclonedx-rust-cargo/releases/download/cargo-cyclonedx-${CYCLONEDX_VER}
+          curl -fsSLO ${URL}/${FILE}
+          curl -fsSLO ${URL}/${FILE}.sha256
+          sha256sum -c ${FILE}.sha256
+          tar xJf ${FILE} --strip-components=1 cargo-cyclonedx-x86_64-unknown-linux-gnu/cargo-cyclonedx
           PKGS="general-mq sylvia-iot-auth sylvia-iot-broker sylvia-iot-corelib sylvia-iot-coremgr sylvia-iot-coremgr-cli sylvia-iot-data sylvia-iot-sdk sylvia-router"
-          FORMATS="spdx_json_2_3 cyclone_dx_json_1_4"
+          # CycloneDX files are generated beside Cargo.toml of all workspace members.
+          CDX_OPTS="-q --format json --spec-version ${CYCLONEDX_SPEC} --target all --no-build-deps"
+          ./cargo-cyclonedx cyclonedx ${CDX_OPTS}
           for PKG in $PKGS; do
-            for FMT in $FORMATS; do
-              EXT=$(echo $FMT | grep -q spdx && echo "spdx.json" || echo "cdx.json")
-              ./cargo-sbom --cargo-package $PKG --output-format $FMT > ${SBOM_DIR}/$PKG.$EXT
-            done
+            mv $PKG/$PKG.cdx.json ${SBOM_DIR}/
+            ./cargo-sbom --cargo-package $PKG --output-format spdx_json_2_3 > ${SBOM_DIR}/$PKG.spdx.json
           done
-          # sylvia-iot-core (workspace root)
-          for FMT in $FORMATS; do
-            EXT=$(echo $FMT | grep -q spdx && echo "spdx.json" || echo "cdx.json")
-            ./cargo-sbom --output-format $FMT > ${SBOM_DIR}/sylvia-iot-core.$EXT
-          done
+          # The sylvia-iot-core binary is built from sylvia-iot-data.
+          ./cargo-cyclonedx cyclonedx ${CDX_OPTS} --describe binaries
+          mv sylvia-iot-data/sylvia-iot-core_bin.cdx.json ${SBOM_DIR}/sylvia-iot-core.cdx.json
+          ./cargo-sbom --cargo-package sylvia-iot-data --output-format spdx_json_2_3 > ${SBOM_DIR}/sylvia-iot-core.spdx.json
           tar cf sbom.tar sbom
           xz -z -9 -e sbom.tar
           mv sbom.tar.xz ${BIN_DIR}/

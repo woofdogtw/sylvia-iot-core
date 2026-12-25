@@ -162,6 +162,8 @@ const UNIT_OWNER: &'static str = "manager";
 const UNIT_CODE: &'static str = "manager";
 const APP_CODE: &'static str = "manager";
 const APP2_CODE: &'static str = "manager2";
+const DLDATA_RESP_RETRY: usize = 6;
+const DLDATA_RESP_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn after_each_fn(state: &mut HashMap<&'static str, TestState>) -> () {
     let state = state.get_mut(STATE).unwrap();
@@ -1242,11 +1244,22 @@ pub fn dldata(context: &mut SpecContext<TestState>) -> Result<(), String> {
     let topic = format!("broker.{}.dldata-resp", username);
     let mut receiver =
         runtime.block_on(async { TopicReceiver::new(uri.as_str(), topic.as_str()).await })?;
-    let result = test_dldata(runtime, routes_state, application_id, &body, is_rumqttd);
-    let result = match result {
-        Err(e) => Err(e),
-        Ok(_) => runtime.block_on(async { receiver.wait_for("correlationId").await }),
-    };
+    // The broker drops responses until its dldata-resp queue is connected, so send again.
+    let mut result = Ok(());
+    for _ in 0..DLDATA_RESP_RETRY {
+        result = test_dldata(runtime, routes_state, application_id, &body, is_rumqttd);
+        if result.is_err() {
+            break;
+        }
+        result = runtime.block_on(async {
+            receiver
+                .wait_for("correlationId", DLDATA_RESP_TIMEOUT)
+                .await
+        });
+        if result.is_ok() {
+            break;
+        }
+    }
     runtime.block_on(async { receiver.close().await });
     result
 }

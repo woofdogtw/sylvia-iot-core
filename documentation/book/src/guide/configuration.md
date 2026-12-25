@@ -177,6 +177,13 @@ provided in the **Authentication Service** section for more details.
       `SCHEME://SERVER_HOST/auth/oauth2/oidc/{id}/callback`, and set the same `redirectUri`. For
       Google, the `issuer` is `https://accounts.google.com`, and the redirect URI must use HTTPS
       and a public domain name.
+    - For Microsoft Entra ID, register a **Web** platform redirect URI and a client secret, and add
+      the optional claims `email` and `xms_edov` to the ID token in **Token configuration**. The
+      `issuer` is `https://login.microsoftonline.com/{tenant ID}/v2.0` for one organization, or
+      `https://login.microsoftonline.com/organizations/v2.0` for all organizations (multi-tenant
+      applications). The `tid` claim of the ID token must match its issuer. The email is verified
+      when `xms_edov` is **true**, which means the tenant verified the email domain. Use
+      `allowedDomains` to accept the domains of your organizations only.
     - Users are identified by the `sub` claim of the provider. When an external account logs in for
       the first time and `autoCreate` is **true**, a verified user is created with the verified email
       (in lowercase) as the account, the `name` claim as the name, no roles and no password.
@@ -191,9 +198,12 @@ provided in the **Authentication Service** section for more details.
     - The server connects to the provider to discover endpoints, get keys and exchange codes, with
       the system CA certificates. Redirections to providers of one IP address are limited by
       `login.ipMaxAttempts`.
+    - The client ID and secret are sent with HTTP Basic authentication. When they need URL encoding,
+      such as secrets with `~`, they are sent in the request body if the provider supports
+      `client_secret_post`.
     - Both command-line parameters and environment variables should use JSON strings. For example:
 ```
-        --auth.oidc='{"google":{"name":"Google","issuer":"https://accounts.google.com","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/google/callback","allowedDomains":["gmail.com"]}}'
+        --auth.oidc='{"google":{"name":"Google","issuer":"https://accounts.google.com","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/google/callback","allowedDomains":["gmail.com"]},"microsoft":{"name":"Microsoft","issuer":"https://login.microsoftonline.com/organizations/v2.0","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/microsoft/callback","allowedDomains":["example.com"]}}'
 ```
 - Trusted proxies:
     - IP addresses or CIDR networks of reverse proxies, such as `["10.0.0.0/8", "127.0.0.1"]`.
