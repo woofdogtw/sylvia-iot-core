@@ -71,6 +71,20 @@
                     "gmail.com"
                 ],
             },
+            "microsoft": {              // Entra ID: add optional claims `email` and `xms_edov` to ID tokens
+                "name": "Microsoft",
+                // `common` for all organizations and personal accounts, `organizations` for
+                // organizations only, or the tenant ID for one organization
+                "issuer": "https://login.microsoftonline.com/common/v2.0",
+                "clientId": "00000000-0000-0000-0000-000000000000",
+                "clientSecret": "xxx",
+                "redirectUri": "https://localhost/auth/oauth2/oidc/microsoft/callback",
+                "allowedDomains": [
+                    "example.com",
+                    "hotmail.com",
+                    "outlook.com"
+                ],
+            },
         },
         "apiScopes": {
             "auth.tokeninfo.get": [],

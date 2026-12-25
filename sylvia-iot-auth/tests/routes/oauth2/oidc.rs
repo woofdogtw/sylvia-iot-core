@@ -75,6 +75,9 @@ struct Resp {
 
 const CLIENT_ID: &'static str = "client";
 const CLIENT_SECRET: &'static str = "secret";
+/// The secret that needs form encoding, so `client_secret_post` is used.
+const ENTRA_SECRET: &'static str = "secret~entra";
+const TENANT_ID: &'static str = "11111111-2222-3333-4444-555555555555";
 const KID: &'static str = "key1";
 const LOGIN_PATH: &'static str = "/auth/oauth2/authorize?";
 const ERR_FAILED: &'static str = "Failed to log in with the external account.";
@@ -220,10 +223,32 @@ pub fn oidc_login(context: &mut SpecContext<TestState>) -> Result<(), String> {
     })?;
     expect_login(&resp)?;
 
+    // Multi-tenant Microsoft Entra ID with `xms_edov` and `client_secret_post`.
+    let resp = login(runtime, &oidc_state, &mock, "entra", |nonce| {
+        entra_claims(
+            &mock,
+            nonce,
+            TENANT_ID,
+            Some("Entra.User@Example.com"),
+            json!("1"),
+        )
+    })?;
+    expect_login(&resp)?;
+    let user = get_user(runtime, &oidc_state, "entra.user@example.com")?;
+    expect(user.verified_at.is_some()).to_equal(true)?;
+    let resp = login(runtime, &oidc_state, &mock, "entra", |nonce| {
+        entra_claims(&mock, nonce, TENANT_ID, None, json!(1))
+    })?;
+    expect_login(&resp)?;
+
     clean_users(
         runtime,
         &oidc_state,
-        &["new.user@example.com", "someone@gmail.com"],
+        &[
+            "new.user@example.com",
+            "someone@gmail.com",
+            "entra.user@example.com",
+        ],
     )
 }
 
@@ -261,7 +286,14 @@ pub fn oidc_errors(context: &mut SpecContext<TestState>) -> Result<(), String> {
     expect(resp.status).to_equal(StatusCode::BAD_REQUEST)?;
 
     // Unavailable providers.
-    for provider in ["down", "missing", "badjson", "badauth", "badissuer"] {
+    for provider in [
+        "down",
+        "missing",
+        "badjson",
+        "badauth",
+        "badissuer",
+        "badentra",
+    ] {
         let path = format!("/auth/oauth2/oidc/{}", provider);
         let resp = send(runtime, &oidc_state, path.as_str(), &query, None)?;
         expect(resp.status).to_equal(StatusCode::SERVICE_UNAVAILABLE)?;
@@ -404,6 +436,39 @@ pub fn oidc_errors(context: &mut SpecContext<TestState>) -> Result<(), String> {
         }
     }
 
+    // Invalid ID tokens of the issuer template.
+    let invalid: Vec<(&str, Box<dyn Fn(&str) -> Value>)> = vec![
+        (
+            "iss",
+            Box::new(|nonce| {
+                let mut c = entra_claims(&mock, nonce, TENANT_ID, None, json!(true));
+                c["tid"] = json!("other");
+                c
+            }),
+        ),
+        (
+            "tid",
+            Box::new(|nonce| {
+                let mut c = entra_claims(&mock, nonce, TENANT_ID, None, json!(true));
+                c.as_object_mut().unwrap().remove("tid");
+                c
+            }),
+        ),
+        (
+            "tid path",
+            Box::new(|nonce| entra_claims(&mock, nonce, "a/b", None, json!(true))),
+        ),
+    ];
+    for (name, claims) in invalid.iter() {
+        let resp = login(runtime, &oidc_state, &mock, "entra", |nonce| claims(nonce))?;
+        if resp.status != StatusCode::UNAUTHORIZED || !resp.body.contains(ERR_FAILED) {
+            return Err(format!(
+                "invalid entra {} token status {}",
+                name, resp.status
+            ));
+        }
+    }
+
     // Domains, emails and accounts.
     let resp = login(runtime, &oidc_state, &mock, "gmail", |nonce| {
         claims(
@@ -440,6 +505,20 @@ pub fn oidc_errors(context: &mut SpecContext<TestState>) -> Result<(), String> {
             "sub-unverified",
             Some("unverified@example.com"),
             json!(false),
+        )
+    })?;
+    expect_page(
+        &resp,
+        StatusCode::FORBIDDEN,
+        "The external account has no verified email.",
+    )?;
+    let resp = login(runtime, &oidc_state, &mock, "entra", |nonce| {
+        entra_claims(
+            &mock,
+            nonce,
+            TENANT_ID,
+            Some("unverified@example.com"),
+            json!("0"),
         )
     })?;
     expect_page(
@@ -585,11 +664,26 @@ fn new_oidc_state(
             "badissuer",
             provider("Bad", format!("{}/bad", mock.base).as_str()),
         ),
+        (
+            "entra",
+            provider(
+                "Entra",
+                format!("{}/entra/organizations", mock.base).as_str(),
+            ),
+        ),
+        (
+            "badentra",
+            provider(
+                "Bad Entra",
+                format!("{}/badentra/organizations", mock.base).as_str(),
+            ),
+        ),
     ] {
         p.redirect_uri = Some(redirect_uri(id));
         match id {
             "gmail" => p.allowed_domains = Some(vec!["GMAIL.com".to_string()]),
             "manual" => p.auto_create = Some(false),
+            "entra" => p.client_secret = Some(ENTRA_SECRET.to_string()),
             _ => (),
         }
         providers.insert(id.to_string(), p);
@@ -664,6 +758,14 @@ fn start_mock(runtime: &Runtime) -> Result<Mock, String> {
             "/badauth/.well-known/openid-configuration",
             routing::get(mock_badauth_discovery),
         )
+        .route(
+            "/entra/organizations/.well-known/openid-configuration",
+            routing::get(mock_entra_discovery),
+        )
+        .route(
+            "/badentra/organizations/.well-known/openid-configuration",
+            routing::get(mock_entra_discovery),
+        )
         .route("/jwks", routing::get(mock_jwks))
         .route("/token", routing::post(mock_token))
         .with_state(mock.clone());
@@ -699,6 +801,17 @@ async fn mock_badauth_discovery(State(mock): State<Mock>) -> impl IntoResponse {
     }))
 }
 
+/// Multi-tenant Microsoft Entra ID: the issuer template and `client_secret_post`.
+async fn mock_entra_discovery(State(mock): State<Mock>) -> impl IntoResponse {
+    Json(json!({
+        "issuer": format!("{}/entra/{{tenantid}}", mock.base),
+        "authorization_endpoint": format!("{}/authorize", mock.base),
+        "token_endpoint": format!("{}/token", mock.base),
+        "jwks_uri": format!("{}/jwks", mock.base),
+        "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
+    }))
+}
+
 async fn mock_jwks(State(mock): State<Mock>) -> impl IntoResponse {
     let public = mock.key.public_key().as_ref();
     Json(json!({
@@ -727,10 +840,14 @@ async fn mock_token(State(mock): State<Mock>, headers: HeaderMap, body: String) 
     let challenge = form
         .get("code_verifier")
         .map(|v| URL_SAFE_NO_PAD.encode(Sha256::digest(v.as_bytes())));
-    let valid = headers
+    let basic = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        == Some(auth.as_str())
+        == Some(auth.as_str());
+    let post = !headers.contains_key(header::AUTHORIZATION)
+        && form.get("client_id").map(|v| v.as_str()) == Some(CLIENT_ID)
+        && form.get("client_secret").map(|v| v.as_str()) == Some(ENTRA_SECRET);
+    let valid = (basic || post)
         && form.get("grant_type").map(|v| v.as_str()) == Some("authorization_code")
         && form.get("code").map(|v| v.as_str()) == Some("code")
         && form
@@ -767,6 +884,20 @@ fn claims(mock: &Mock, nonce: &str, sub: &str, email: Option<&str>, verified: Va
     if let Some(email) = email {
         claims["email"] = json!(email);
     }
+    claims
+}
+
+/// Returns ID token claims of Microsoft Entra ID without `email_verified`.
+fn entra_claims(mock: &Mock, nonce: &str, tid: &str, email: Option<&str>, edov: Value) -> Value {
+    let mut claims = claims(mock, nonce, "sub-entra", email, json!(false));
+    let claims_map = claims.as_object_mut().unwrap();
+    claims_map.remove("email_verified");
+    claims_map.insert(
+        "iss".to_string(),
+        json!(format!("{}/entra/{}", mock.base, tid)),
+    );
+    claims_map.insert("tid".to_string(), json!(tid));
+    claims_map.insert("xms_edov".to_string(), edov);
     claims
 }
 

@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use async_trait::async_trait;
@@ -76,6 +76,9 @@ struct TopicHandler {
 }
 
 pub const STATE: &'static str = "routes/v1";
+
+/// The time to wait for the delayed statistics of RabbitMQ.
+const PUBLISH_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub fn suite(mqtt_engine: &'static str) -> Suite<TestState> {
     describe(format!("routes.v1 - {}", mqtt_engine), move |context| {
@@ -342,9 +345,10 @@ impl TopicReceiver {
         Ok(receiver)
     }
 
-    /// To wait for a message that contains the content.
-    async fn wait_for(&self, content: &str) -> Result<(), String> {
-        for _ in 0..2 * WAIT_COUNT {
+    /// To wait for a message that contains the content within the timeout.
+    async fn wait_for(&self, content: &str, timeout: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
             let found = {
                 self.handler
                     .payloads
@@ -375,6 +379,29 @@ impl MessageHandler for TopicHandler {
         }
         let _ = msg.ack().await;
     }
+}
+
+/// Wait until a message is published to the RabbitMQ queue `broker.{username}.{queue}`.
+async fn wait_rabbitmq_published(
+    client: &Client,
+    opts: &RabbitMqOpts,
+    host: &str,
+    username: &str,
+    queue: &str,
+) -> Result<(), String> {
+    let deadline = Instant::now() + PUBLISH_TIMEOUT;
+    while Instant::now() < deadline {
+        time::sleep(Duration::from_millis(WAIT_TICK)).await;
+        match rabbitmq_published(client, opts, host, username, queue).await {
+            Err(e) => return Err(format!("get RabbitMQ stats error: {}", e)),
+            Ok(published) => {
+                if published > 0 {
+                    return Ok(());
+                }
+            }
+        }
+    }
+    Err("publish AMQP error".to_string())
 }
 
 /// Get the total number of messages published to the RabbitMQ queue `broker.{username}.{queue}`.

@@ -142,15 +142,17 @@ JSON5 可以參考範例檔案，該檔案提供了完整的設定項目。
 - 外部帳號（OpenID Connect）
     - `oidc` 的每個 key 是 provider ID，由小寫字母、數字或 `-` 組成，例如 `google`。登入頁面會為每個 provider 顯示「Log in with {name}」按鈕。
     - 在 provider 註冊網頁應用程式的 client，redirect URI 為 `SCHEME://SERVER_HOST/auth/oauth2/oidc/{id}/callback`，`redirectUri` 也設定相同的值。Google 的 `issuer` 是 `https://accounts.google.com`，redirect URI 必須使用 HTTPS 和公開的網域名稱。
+    - Microsoft Entra ID 要註冊 **Web** 平台的 redirect URI 和 client secret，並在 **Token configuration** 為 ID token 加上 optional claim `email` 和 `xms_edov`。單一組織的 `issuer` 是 `https://login.microsoftonline.com/{tenant ID}/v2.0`，所有組織（多租戶應用程式）則是 `https://login.microsoftonline.com/organizations/v2.0`，ID token 的 `tid` claim 必須符合它的 issuer。`xms_edov` 為 **true** 表示 tenant 驗證過 email 的網域，email 才視為已驗證。請用 `allowedDomains` 只接受自己組織的網域。
     - 使用者以 provider 的 `sub` claim 識別。外部帳號第一次登入且 `autoCreate` 為 **true** 時，會建立已驗證的使用者：帳號是已驗證的 email（小寫），名稱取 `name` claim，沒有角色也沒有密碼。
     - 外部帳號沒有已驗證的 email，或 email 對應的帳號已存在時，拒絕登入。絕不用 email 綁定使用者，因為現有的帳號可能屬於別人。
     - `autoCreate` 設為 **false** 會停止建立使用者，之前建立的使用者仍然可以登入。
     - `allowedDomains` 在每次登入時限制已驗證 email 的網域。例如 `["gmail.com"]` 只接受個人的 Gmail 帳號。沒有設定或空陣列表示接受所有網域。
     - 沒有密碼的使用者不能用密碼登入。使用者可以用 `PATCH /api/v1/user` 設定自己的密碼，管理員則用 `PATCH /api/v1/user/{userId}`。
     - 伺服器會連到 provider discovery 端點、取得金鑰和交換 code，使用系統的 CA 憑證。同一 IP 導向 provider 的次數依 `login.ipMaxAttempts` 限制。
+    - client ID 和 secret 以 HTTP Basic 認證送出。需要 URL 編碼時（例如含有 `~` 的 secret），若 provider 支援 `client_secret_post`，改放在請求的 body。
     - 命令列參數和環境變數都要用 JSON string，比如
 ```
-        --auth.oidc='{"google":{"name":"Google","issuer":"https://accounts.google.com","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/google/callback","allowedDomains":["gmail.com"]}}'
+        --auth.oidc='{"google":{"name":"Google","issuer":"https://accounts.google.com","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/google/callback","allowedDomains":["gmail.com"]},"microsoft":{"name":"Microsoft","issuer":"https://login.microsoftonline.com/organizations/v2.0","clientId":"xxx","clientSecret":"xxx","redirectUri":"https://iot.example.com/auth/oauth2/oidc/microsoft/callback","allowedDomains":["example.com"]}}'
 ```
 - 可信任的 proxy
     - reverse proxy 的 IP 位址或 CIDR 網段，例如 `["10.0.0.0/8", "127.0.0.1"]`。

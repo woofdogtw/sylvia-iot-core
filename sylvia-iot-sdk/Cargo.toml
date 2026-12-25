@@ -1,6 +1,6 @@
 [package]
 name = "sylvia-iot-sdk"
-version = "0.6.1"
+version = "0.6.2"
 authors = ["Chien-Hong Chan"]
 categories = ["web-programming::http-server"]
 description = "SDK for developing networks (adapters) and applications on Sylvia-IoT."
@@ -31,7 +31,7 @@ rustls = { version = "0.23.49", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sylvia-iot-corelib = "0.6.1"
-tokio = { version = "1.54.2", features = [
+tokio = { version = "1.55.0", features = [
     "io-util",
     "macros",
     "rt-multi-thread",

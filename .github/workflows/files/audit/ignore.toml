@@ -1,0 +1,6 @@
+# Advisories that do not affect this project. Each entry is reported again after `until`.
+#
+# [[ignore]]
+# id = "RUSTSEC-0000-0000"  # the ID or any alias of the advisory
+# until = 2027-01-31
+# reason = "Why this project is not affected."

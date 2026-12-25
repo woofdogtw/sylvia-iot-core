@@ -1,6 +1,6 @@
 [package]
 name = "sylvia-iot-coremgr"
-version = "0.6.1"
+version = "0.6.2"
 authors = ["Chien-Hong Chan"]
 categories = ["web-programming::http-server"]
 description = "The manager of Sylvia-IoT core modules."
@@ -47,7 +47,7 @@ serde_urlencoded = "0.7.1"
 sylvia-iot-auth = "0.6.1"
 sylvia-iot-broker = "0.6.1"
 sylvia-iot-corelib = "0.6.1"
-tokio = { version = "1.54.2", features = [
+tokio = { version = "1.55.0", features = [
     "io-util",
     "macros",
     "rt-multi-thread",
@@ -64,7 +64,7 @@ tracing = "0.1.45"
 url = "2.5.9"
 
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = "0.1.52"
+mimalloc = "3.7.3"
 
 [dev-dependencies]
 axum-test = "21.1.0"
