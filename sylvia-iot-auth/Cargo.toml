@@ -1,6 +1,6 @@
 [package]
 name = "sylvia-iot-auth"
-version = "0.6.1"
+version = "0.6.2"
 authors = ["Chien-Hong Chan"]
 categories = ["web-programming::http-server"]
 description = "The authentication/authorization module of the Sylvia-IoT platform."
@@ -15,7 +15,7 @@ rust-version = "1.95.0"
 async-stream = "0.3.6"
 async-trait = "0.1.92"
 axum = "0.8.9"
-axum-extra = { version = "0.12.6", default-features = false, features = [
+axum-extra = { version = "0.12.7", default-features = false, features = [
     "tracing",
     "typed-header",
 ] }
@@ -64,7 +64,7 @@ sqlx = { version = "0.9.1", default-features = false, features = [
 ] }
 sylvia-iot-corelib = { path = "../sylvia-iot-corelib" }
 tera = "2.4.0"
-tokio = { version = "1.54.2", features = [
+tokio = { version = "1.55.0", features = [
     "io-util",
     "macros",
     "rt-multi-thread",
@@ -82,7 +82,7 @@ tracing = "0.1.45"
 url = "2.5.9"
 
 [target.'cfg(target_env = "musl")'.dependencies]
-mimalloc = "0.1.52"
+mimalloc = "3.7.3"
 
 [dev-dependencies]
 aws-lc-rs = { version = "1.20.0", default-features = false, features = [
