@@ -42,7 +42,7 @@ jobs:
           -e EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__CERTFILE=/conf/certs/server.crt
           -e EMQX_LISTENERS__SSL__DEFAULT__SSL_OPTIONS__KEYFILE=/conf/certs/server.key
           -v "$(pwd)/.github/workflows/files/certs":/conf/certs:ro
-          emqx/emqx:6.3.3
+          emqx/emqx:6.3.4
       - name: Build bin/lib
         run: cargo build -p $PROJ
       - name: Print system info
@@ -148,7 +148,7 @@ jobs:
           - 5672:5672
           - 15672:15672
       emqx:
-        image: emqx/emqx:6.3.3
+        image: emqx/emqx:6.3.4
         ports:
           - 1883:1883
           - 8883:8883
@@ -279,7 +279,7 @@ jobs:
           -e EMQX_LOADED_MODULES="emqx_mod_acl_internal,emqx_mod_presence,emqx_mod_topic_metrics"
           -p 1883:1883 -p 8883:8883 -p 18083:18083
           -v "$(pwd)/.github/workflows/files/emqx.conf":"/opt/emqx/etc/emqx.conf"
-          emqx/emqx:6.3.3
+          emqx/emqx:6.3.4
       - name: Build bin/lib
         run: cargo build -p $PROJ
       - name: Print system info
@@ -341,7 +341,7 @@ jobs:
           - 5672:5672
           - 15672:15672
       emqx:
-        image: emqx/emqx:6.3.3
+        image: emqx/emqx:6.3.4
         ports:
           - 1883:1883
           - 8883:8883
@@ -402,7 +402,7 @@ jobs:
           - 5672:5672
           - 15672:15672
       emqx:
-        image: emqx/emqx:6.3.3
+        image: emqx/emqx:6.3.4
         ports:
           - 1883:1883
           - 8883:8883
